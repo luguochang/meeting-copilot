@@ -562,10 +562,13 @@ describe("TranscriptPane", () => {
       index * 3_000,
       index * 3_000 + 1_000,
     ));
-    render(<TranscriptPane {...baseProps} segments={segments} mergeSegments={false} />);
+    const { rerender } = render(<TranscriptPane {...baseProps} segments={segments} mergeSegments={false} />);
 
     expect(document.querySelectorAll(".transcript-segment")).toHaveLength(500);
     expect(screen.getByText(/较早的 700 段已折叠/)).toBeVisible();
+    rerender(<TranscriptPane {...baseProps} segments={segments} mergeSegments={false} evidenceSegmentId="long-21" />);
+    expect(screen.getByText("需要回看较早的容量结论")).toBeVisible();
+    expect(document.querySelectorAll(".transcript-segment")).toHaveLength(500);
 
     fireEvent.change(screen.getByRole("textbox", { name: "搜索会议文字" }), {
       target: { value: "容量结论" },

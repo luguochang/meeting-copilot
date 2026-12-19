@@ -3774,10 +3774,12 @@ def test_incremental_chunk_endpoint_accumulates_explicit_chunks_without_affectin
     ["worker_seg_009", "{session_id}_worker_seg_009"],
     ids=["unscoped", "already_scoped"],
 )
+@pytest.mark.parametrize("capture_epoch", [0, 1])
 def test_asr_stream_funasr_end_final_keeps_worker_source_segment_id(
     monkeypatch,
     tmp_path,
     source_segment_id_template,
+    capture_epoch,
 ):
     sid = f"sess_funasr_end_source_{source_segment_id_template.count('{')}"
     source_segment_id = source_segment_id_template.format(session_id=sid)
@@ -3812,13 +3814,14 @@ def test_asr_stream_funasr_end_final_keeps_worker_source_segment_id(
     monkeypatch.setattr(asr_stream, "get_recognizer", lambda sid: FinalOnlyFunasrRecognizer(sid))
     client = TestClient(create_app(data_dir=tmp_path))
 
-    with client.websocket_connect(f"/live/asr/stream/ws/{sid}") as ws:
+    with client.websocket_connect(f"/live/asr/stream/ws/{sid}?audio_source=browser_live_mic&capture_epoch={capture_epoch}") as ws:
         ws.send_bytes(struct.pack("<f", 0.05) * 4_800)
         ws.send_text("END")
         final = json.loads(ws.receive_text())
 
     assert final["event_type"] == "final"
-    assert final["segment_id"] == "vad_endpoint_001"
+    expected_id = "microphone:e1:vad_endpoint_001" if capture_epoch else "vad_endpoint_001"
+    assert final["segment_id"] == expected_id
     assert final["source_segment_id"] == f"{sid}_worker_seg_009"
 
     events_response = client.get(f"/live/asr/sessions/{sid}/events")
@@ -3827,6 +3830,7 @@ def test_asr_stream_funasr_end_final_keeps_worker_source_segment_id(
         event for event in events_response.json()["events"] if event["event_type"] == "transcript_final"
     )
     assert transcript_final["payload"]["source_segment_id"] == f"{sid}_worker_seg_009"
+    assert transcript_final["payload"]["segment_id"] == expected_id
 
 
 @pytest.mark.parametrize("l3_normalize_enabled", [False, True], ids=["raw", "normalized"])

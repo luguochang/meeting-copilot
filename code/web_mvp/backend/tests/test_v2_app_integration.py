@@ -13,6 +13,7 @@ import threading
 import time
 import wave
 
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp.app import (
     ProviderRuntimeNotConfiguredDeferred,
     _commit_v2_transcript_revisions,
@@ -135,7 +136,7 @@ def test_realtime_coach_request_endpoint_is_idempotent_and_uses_user_request_tri
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gw.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-test")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "gpt-5.5")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.commit_v2_final("coach-request", _final_event(text="发布前还需要确认负责人和回滚时间。"))
 
     client = TestClient(app)
@@ -158,6 +159,67 @@ def test_realtime_coach_request_endpoint_is_idempotent_and_uses_user_request_tri
     app.state.v2_persistence.close()
 
 
+@pytest.mark.parametrize("legacy_settings", [False, True], ids=["new-workspace", "old-settings-without-pi"])
+def test_pi_coach_switch_persists_and_blocks_manual_requests(tmp_path, monkeypatch, legacy_settings):
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gw.example")
+    monkeypatch.setenv("LLM_GATEWAY_API_KEY", "test-only")
+    monkeypatch.setenv("LLM_GATEWAY_MODEL", "gpt-5.5")
+    monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
+    monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
+    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    if legacy_settings:
+        settings = app.state.settings_usage_repository.get_settings()
+        del settings["suggestions"]["pi_coach_enabled"]
+        app.state.settings_usage_repository.replace_settings(settings)
+    client = TestClient(app)
+    app.state.commit_v2_final("coach-switch", _final_event(text="发布前需要确认回滚时间。"))
+    assert client.get("/settings/pi-coach").json() == {"enabled": False, "available": True}
+    assert client.get("/v2/meetings/coach-switch/snapshot").json()["segments"][0]["text"] == "发布前需要确认回滚时间。"
+    assert client.get("/settings").json()["asr"]["l2_correction_enabled"] is True
+    assert client.patch("/settings", json={"suggestions": {"window_seconds": 40}}).status_code == 200
+    assert client.get("/settings/pi-coach").json()["enabled"] is False
+    app.state.v2_persistence.close()
+
+    restored = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    restored_client = TestClient(restored)
+    assert restored_client.get("/settings/pi-coach").json()["enabled"] is False
+    snapshot = restored_client.get("/v2/meetings/coach-switch/snapshot").json()
+    assert snapshot["runtime"]["ai"]["capabilities"]["proactive_suggestions"]["reason"] == "disabled_by_setting"
+    coach_url = "/v2/meetings/coach-switch/coach/request"
+    request = {"request": "请帮我核对回滚时间"}
+    blocked = restored_client.post(coach_url, json=request)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["error"] == "pi_coach_disabled"
+    assert not any(
+        row.get("trigger_type") == "user_request"
+        for row in restored.state.v2_persistence.list_jobs(meeting_id="coach-switch")
+    )
+    assert restored_client.patch("/settings/pi-coach", json={"enabled": True}).status_code == 200
+    assert restored_client.post(coach_url, json=request).status_code == 202
+    restored.state.v2_persistence.close()
+
+    reopened = create_app(data_dir=tmp_path)
+    reopened_client = TestClient(reopened)
+    assert reopened_client.get("/settings/pi-coach").json() == {"enabled": True, "available": True}
+    assert reopened_client.patch("/settings/pi-coach", json={"enabled": False}).json()["enabled"] is False
+    assert reopened_client.get("/settings/llm-correction").json()["enabled"] is True
+    reopened.state.v2_persistence.close()
+
+
+def test_llm_correction_can_turn_off_without_changing_other_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
+    monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
+    app = create_app(data_dir=tmp_path)
+    client = TestClient(app)
+    assert client.patch("/settings/pi-coach", json={"enabled": True}).json()["enabled"] is True
+    assert client.get("/settings/llm-correction").json() == {"enabled": True}
+    assert client.patch("/settings/llm-correction", json={"enabled": False}).json() == {"enabled": False}
+    assert client.get("/settings/pi-coach").json()["enabled"] is True
+    capability = client.get("/providers/asr/correction-capability?correction_mode=llm_only").json()
+    assert capability["llm_correction"]["enabled"] is False
+    app.state.v2_persistence.close()
+
+
 def test_realtime_coach_request_requires_current_transcript_and_live_meeting(
     tmp_path,
     monkeypatch,
@@ -165,7 +227,7 @@ def test_realtime_coach_request_requires_current_transcript_and_live_meeting(
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gw.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-test")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "gpt-5.5")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     client = TestClient(app)
     empty = client.post(
         "/v2/meetings/no-text/coach/request",
@@ -2156,7 +2218,21 @@ def test_disabled_correction_is_a_successful_noop_without_provider_or_rates(
 
     assert result["called"] is False
     assert result["gate"]["reason"] == "disabled_by_setting"
-    app.state.v2_persistence.close()
+    persistence = app.state.v2_persistence
+    now_ms = time.time_ns() // 1_000_000 + 100
+    claimed = persistence.claim_next_job(
+        worker_id="disabled-correction", lane="correction", now_ms=now_ms, lease_ms=30_000,
+    )
+    assert claimed["id"] == job["id"]
+    completed = persistence.complete_job(
+        job_id=job["id"], worker_id="disabled-correction", now_ms=now_ms + 1, output=result,
+    )
+    assert completed["status"] == "succeeded"
+    with TestClient(app) as client:
+        saved = client.get("/v2/meetings/meeting-correction-disabled/transcript").json()["segments"][0]
+    assert saved["correction_error_class"] == "correction_disabled_by_setting"
+    assert saved["text"] == saved["normalized_text"]
+    persistence.close()
 
 
 def test_async_durable_correction_uses_abort_capable_provider_path_and_releases_lease(

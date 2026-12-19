@@ -9,10 +9,12 @@ import type {
 } from "../../domain/events";
 import { isCompletePartialText, isPartialCoveredBySegment, isPartialTextTruncated } from "../../domain/events";
 import { segmentDomId } from "./domIds";
+import { formatTranscriptOffset as formatOffset } from "../../domain/formatTranscriptOffset";
 import { isUncorrectedRecovery } from "../../domain/transcriptRecovery";
 
 interface TranscriptPaneProps {
   segments: TranscriptSegment[];
+  evidenceSegmentId?: string | null;
   semanticParagraphs?: SemanticParagraph[];
   archivedTranscript: string;
   archivedSegmentCount: number;
@@ -40,14 +42,6 @@ interface SelectionToolbarPosition {
   left: number;
   top: number;
   placement: "above" | "below";
-}
-
-function formatOffset(milliseconds: number | null): string {
-  if (milliseconds === null) return "";
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1_000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
 interface DisplayParagraph {
@@ -404,6 +398,7 @@ function resolveDisplayRuns(
 
 export function TranscriptPane({
   segments,
+  evidenceSegmentId,
   semanticParagraphs = [],
   archivedTranscript,
   archivedSegmentCount,
@@ -487,10 +482,15 @@ export function TranscriptPane({
   const filteredParagraphs = normalizedSearchQuery
     ? paragraphs.filter((paragraph) => paragraph.text.toLocaleLowerCase().includes(normalizedSearchQuery))
     : paragraphs;
-  const foldedParagraphCount = Math.max(0, filteredParagraphs.length - MAX_RENDERED_PARAGRAPHS);
-  const renderedParagraphs = foldedParagraphCount
-    ? filteredParagraphs.slice(-MAX_RENDERED_PARAGRAPHS)
+  const visibleStart = Math.max(0, filteredParagraphs.length - MAX_RENDERED_PARAGRAPHS);
+  const citedParagraph = visibleStart && evidenceSegmentId
+    ? filteredParagraphs.slice(0, visibleStart).find((paragraph) => paragraph.segmentIds.includes(evidenceSegmentId))
+    : undefined;
+  const latestParagraphs = visibleStart
+    ? filteredParagraphs.slice(visibleStart)
     : filteredParagraphs;
+  const renderedParagraphs = citedParagraph ? [citedParagraph, ...latestParagraphs.slice(1)] : latestParagraphs;
+  const foldedParagraphCount = filteredParagraphs.length - renderedParagraphs.length;
 
   useEffect(() => {
     const node = scrollRef.current;

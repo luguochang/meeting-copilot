@@ -3,6 +3,7 @@ from __future__ import annotations
 from io import BytesIO
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 import threading
 import time
 import wave
@@ -520,6 +521,113 @@ def test_resource_failure_is_terminal_keeps_recording_and_requires_manual_retry(
         assert app.state.v2_persistence.list_jobs(meeting_id=meeting_id) == []
         assert (tmp_path / body["source_audio"]["relative_path"]).read_bytes() == _wav_bytes()
         assert len(attempts) == 1
+
+
+def test_file_readiness_uses_file_models_converter_and_current_memory_without_starting_work(tmp_path, monkeypatch):
+    batch = {"available": False, "components": {"ffmpeg": {"status": "missing"}}}
+    refiner = {"status": "unavailable"}
+    monkeypatch.setattr(app_module.batch_transcribe, "capability_status", lambda: batch)
+    monkeypatch.setattr(app_module.asr_refiner, "refinement_capability", lambda: refiner)
+    monkeypatch.setattr(app_module.asr_refiner, "refiner_worker_status", lambda: {"process_ready": True})
+    profiles = []
+    def capacity(profile):
+        profiles.append(profile.name)
+        if profile == asr_resource_guard.COLD_LOAD_PROFILE:
+            raise asr_resource_guard.AsrResourceError("asr_capacity_unavailable")
+        return SimpleNamespace(checked=True)
+    monkeypatch.setattr(asr_resource_guard, "check_capacity", capacity)
+    client = TestClient(create_app(data_dir=tmp_path))  # Read-only endpoints work without worker startup.
+    def read(ext):
+        result = client.get("/v2/recording-import/readiness", params={"extension": ext})
+        assert result.status_code == 200, result.text
+        return result.json()
+    assert read("wav")["state"] == "unavailable"
+    refiner["status"] = "ready"
+    assert read("mp3")["reason"] == "converter_missing"
+    assert read("wav")["state"] == "ready"
+    batch["available"] = True
+    assert read("wav")["reason"] == "asr_capacity_unavailable"
+    assert profiles == [asr_resource_guard.WARM_INFERENCE_PROFILE.name, asr_resource_guard.COLD_LOAD_PROFILE.name]
+
+
+def test_explicitly_deferred_import_saves_original_across_restart_until_user_starts_same_job(tmp_path, monkeypatch):
+    calls = []
+    def transcribe(path, **kwargs):
+        calls.append(path)
+        return {"text": "明确开始转写。", "raw": {"provider": "funasr"}, "audio_duration_seconds": 1.0}
+    monkeypatch.setattr(app_module.batch_transcribe, "transcribe_file_report", transcribe)
+    monkeypatch.setattr(app_module.batch_transcribe, "is_available", lambda: True)
+    monkeypatch.setattr(app_module.batch_transcribe, "ensure_wav_16k_mono", lambda path: path)
+    with TestClient(create_app(data_dir=tmp_path)) as client:
+        up = client.post("/v2/meetings/import-audio", data={"defer_transcription": "true"}, files={"file": ("budget.wav", _wav_bytes(), "audio/wav")}).json()
+        assert up["import_job"]["status"] == "deferred"
+    app = create_app(data_dir=tmp_path)
+    _configure_completed_v2_handlers(app)
+    with TestClient(app) as client:
+        base = f"/v2/meetings/{up['meeting_id']}"
+        job = client.get(f"{base}/snapshot").json()["import_job"]
+        assert job["status"] == "deferred" and job["retryable"] is True and job["attempts"] == 0
+        assert client.get(f"{base}/import-job/original").content == _wav_bytes()
+        assert app.state.v2_persistence.claim_import_job(worker_id="check", now_ms=job["updated_at_ms"]+60_000, lease_ms=30_000) is None
+        assert not calls
+        accepted = client.post(f"{base}/import-job/retry")
+        assert accepted.status_code == 202
+        done = _wait_for_import_job(client, up["meeting_id"], "succeeded")
+        assert done["id"] == job["id"] and len(calls) == 1
+
+
+def test_memory_refusal_original_download_and_same_meeting_retry_after_reopen(tmp_path, monkeypatch):
+    capacity_ready = False
+    payload = _wav_bytes()
+    monkeypatch.setattr(app_module.batch_transcribe, "is_available", lambda: True)
+    monkeypatch.setattr(app_module.batch_transcribe, "ensure_wav_16k_mono", lambda path: path)
+
+    def transcribe(path, **kwargs):
+        if not capacity_ready:
+            raise asr_resource_guard.AsrResourceError("asr_capacity_unavailable")
+        assert path.read_bytes() == payload
+        return {"text": "资源恢复后继续转写。", "raw": {"provider": "funasr"}, "audio_duration_seconds": 1.0}
+
+    monkeypatch.setattr(app_module.batch_transcribe, "transcribe_file_report", transcribe)
+    with TestClient(create_app(data_dir=tmp_path)) as client:
+        up = client.post("/v2/meetings/import-audio", files={"file": ("预算 会议.wav", payload, "audio/wav")}).json()
+        meeting = up["meeting_id"]
+        failure = _wait_for_import_job(client, meeting, "failed")
+        assert failure["error_class"] == "asr_capacity_unavailable"
+    app = create_app(data_dir=tmp_path)
+    _configure_completed_v2_handlers(app)
+    with TestClient(app) as client:
+        base = f"/v2/meetings/{meeting}"
+        job = client.get(f"{base}/snapshot").json()["import_job"]
+        assert job["source_available"] is True and job["retryable"] is True
+        original = client.get(f"{base}/import-job/original")
+        assert original.status_code == 200 and original.content == payload
+        assert "attachment" in original.headers["content-disposition"]
+        assert client.get(f"{base}/audio/content").status_code != 200
+        capacity_ready = True
+        retry = client.post(f"{base}/import-job/retry")
+        assert retry.status_code == 202 and retry.json()["import_job"]["id"] == job["id"]
+        done = _wait_for_import_job(client, meeting, "succeeded")
+        assert done["meeting_id"] == meeting and done["id"] == failure["id"]
+        assert client.get(f"{base}/audio/content").content == payload
+        assert len(client.get("/v2/meetings").json()["meetings"]) == 1
+
+
+def test_failed_import_loses_retry_and_download_when_retained_source_is_incomplete(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module.batch_transcribe, "is_available", lambda: False)
+    monkeypatch.setattr(app_module.asr_refiner, "refinement_capability", lambda: {"status": "unavailable"})
+    with TestClient(create_app(data_dir=tmp_path)) as client:
+        up = client.post("/v2/meetings/import-audio", files={"file": ("损坏.wav", _wav_bytes(), "audio/wav")}).json()
+        meeting = up["meeting_id"]
+        _wait_for_import_job(client, meeting, "failed")
+        source = tmp_path / up["source_audio"]["relative_path"]
+        source.write_bytes(b"incomplete")
+        base = f"/v2/meetings/{meeting}"
+        for job in (client.get(f"{base}/import-job").json()["import_job"], client.get(f"{base}/snapshot").json()["import_job"]):
+            assert job["source_available"] is False and job["retryable"] is False
+            assert "已保留" not in job["error_message"]
+        assert client.get(f"{base}/import-job/original").status_code == 404
+        assert client.post(f"{base}/import-job/retry").status_code == 409
 
 
 def test_explicit_import_retry_unlocks_only_one_refiner_attempt(tmp_path, monkeypatch):

@@ -580,6 +580,7 @@ export interface RuntimeIndicator {
   label: string;
   level: number | null;
   detail: string | null;
+  reason?: string | null;
   decision?: string | null;
   errorClass?: string | null;
   jobId?: string | null;
@@ -691,9 +692,10 @@ export type ImportJobStage =
   | "unknown";
 
 export interface ImportJob {
+  sourceAvailable?: boolean;
   id: string | null;
   meetingId: string | null;
-  status: ReviewJobStatus;
+  status: ReviewJobStatus | "deferred";
   stage: ImportJobStage;
   progress: number | null;
   errorClass: string | null;
@@ -1091,7 +1093,7 @@ export type MeetingAction =
   | { type: "suggestion.feedback_saved"; suggestionId: string; feedback: SuggestionFeedback }
   | { type: "fact.status_saved"; factType: MeetingFactKind; factId: string; status: MeetingFactStatus }
   | { type: "transcript.loading" }
-  | { type: "transcript.received"; segments: TranscriptSegment[] }
+  | { type: "transcript.received"; segments: TranscriptSegment[]; meetingId?: string }
   | { type: "transcript.failed"; error: string }
   | { type: "speakers.loading" }
   | { type: "speakers.received"; speakers: MeetingSpeaker[] }

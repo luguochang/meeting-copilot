@@ -69,6 +69,7 @@ interface ProviderHealth {
     configured?: boolean;
     runtime_synced?: boolean;
     probe_status?: "not_run" | "probing" | "succeeded" | "failed";
+    text_probe_status?: ProviderStatus["text_probe_status"];
     provider?: string;
     model?: string;
     operational?: boolean | null;
@@ -162,7 +163,7 @@ const NATIVE_CAPTURE_REQUEST_TIMEOUT_MS = 5_000;
 const AUDIBLE_RMS_THRESHOLD = 0.002;
 
 const CORRECTION_MODE_LABELS: Record<MeetingCorrectionMode, string> = {
-  local_and_llm: "本地精修＋大模型校对", llm_only: "仅大模型校对",
+  local_and_llm: "本地精修", llm_only: "轻量转写",
 };
 function correctionFallbackReason(reason: string | null): string {
   if (reason === "asr_capacity_unavailable" || reason === "asr_resource_guard_triggered" || reason === "worker_out_of_memory") return "可用内存未达到本地精修要求";
@@ -415,6 +416,15 @@ function nativeProbeError(response: NativeMicProbeResponse): string {
   return response.errors?.filter(Boolean).join("；") || "麦克风检查失败";
 }
 
+function generalModelStatus(status: ProviderStatus | null): string | null {
+  if (!status?.runtime_synced || !status.text_probe_status) return null;
+  const model = status.model ?? "通用模型";
+  if (status.text_probe_status === "succeeded") return `通用模型文字响应正常 · ${model}`;
+  if (status.text_probe_status === "failed") return `${model} 文字连接测试失败，可在 AI 设置中重试。会议仍可录音和转写。`;
+  if (status.text_probe_status === "probing") return `正在测试通用模型 · ${model}`;
+  return `${model} 已配置，尚未测试文字响应。`;
+}
+
 function providerStatusFromHealth(health: ProviderHealth): ProviderStatus {
   try {
     return parseProviderStatus({
@@ -495,7 +505,7 @@ export function MeetingPreflightDialog({
   open,
   busy,
   initialLiveAnalysisProfile = "participation",
-  initialCorrectionMode = "local_and_llm",
+  initialCorrectionMode = "llm_only",
   liveAnalysisProfileLoading = false,
   liveAnalysisProfileReadKey = 0,
   liveAnalysisProfileError = "",
@@ -580,7 +590,9 @@ export function MeetingPreflightDialog({
     return () => controller.abort();
   }, [knowledgeSelection.projectId, memoryApi, open, policyTouched, presetId]);
 
+  const startAfterProbe = useRef(false);
   const cancelInputCheck = useCallback(() => {
+    startAfterProbe.current = false;
     inputCheckRuntimeRef.current.generation += 1;
     inputCheckRuntimeRef.current.controller?.abort();
     inputCheckRuntimeRef.current.controller = null;
@@ -593,20 +605,21 @@ export function MeetingPreflightDialog({
     onCancel();
   }, [cancelInputCheck, onCancel]);
   const dialogRef = useModalDialog(open, closeDialog, busy);
+  const localAsrAvailable = providers?.asr?.realtime_asr_available ?? (asrRuntime?.onlineReady === true);
+  const realtimeProcessReady = asrRuntime?.residentEnabled !== true || asrRuntime.onlineReady !== false;
+  const needsLocalPreparation = correctionMode === "local_and_llm";
+  const inputIssue = localAsrAvailable && !realtimeProcessReady;
+  const transcriptionDetails = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    if (open && (inputIssue || needsLocalPreparation) && transcriptionDetails.current) {
+      transcriptionDetails.current.open = true;
+    }
+  }, [inputIssue, needsLocalPreparation, open]);
 
   const refreshPreflight = useCallback(async (isCancelled: () => boolean = () => false) => {
     const invoke = resolveTauriInvoke();
-    const [storageResult, providerResult, runtimeStatus, desktopStatus, deviceResult, dualTrackResult, asrResult] = await Promise.all([
-      operationWithTimeout(
-        () => fetch("/v2/storage/preflight").then((response) => responseJson<StoragePreflight>(response)),
-        PREFLIGHT_REQUEST_TIMEOUT_MS,
-        () => new Error("本地存储检查超时，请确认会议服务正在运行后重试"),
-      ),
-      operationWithTimeout(
-        () => fetch("/providers/health").then((response) => responseJson<ProviderHealth>(response)),
-        PREFLIGHT_REQUEST_TIMEOUT_MS,
-        () => new Error("AI 服务检查超时，请确认本机服务正在运行后重试"),
-      ),
+    const providerDetails = Promise.all([
       operationWithTimeout(
         () => fetchProviderStatus(),
         PREFLIGHT_REQUEST_TIMEOUT_MS,
@@ -621,6 +634,18 @@ export function MeetingPreflightDialog({
           typeof value.configured === "boolean" ? value : null
         )).catch(() => null)
         : Promise.resolve(null),
+    ]);
+    const [storageResult, providerResult, deviceResult, dualTrackResult, asrResult] = await Promise.all([
+      operationWithTimeout(
+        () => fetch("/v2/storage/preflight").then((response) => responseJson<StoragePreflight>(response)),
+        PREFLIGHT_REQUEST_TIMEOUT_MS,
+        () => new Error("本地存储检查超时，请确认会议服务正在运行后重试"),
+      ),
+      operationWithTimeout(
+        () => fetch("/providers/health").then((response) => responseJson<ProviderHealth>(response)),
+        PREFLIGHT_REQUEST_TIMEOUT_MS,
+        () => new Error("本地服务状态检查超时"),
+      ).catch(() => null),
       invoke
         ? Promise.all([
           operationWithTimeout(
@@ -665,11 +690,6 @@ export function MeetingPreflightDialog({
     setStorage(storageResult);
     setProviders(providerResult);
     setAsrRuntime(asrResult);
-    const status = reconcileProviderStatus(
-      desktopStatus,
-      runtimeStatus ?? providerStatusFromHealth(providerResult),
-    );
-    setProviderStatus(status);
     const microphones = deviceResult.microphones;
     setDevices(microphones);
     setDeviceId((current) => current || microphones.find((device) => device.isDefault)?.deviceId
@@ -680,6 +700,13 @@ export function MeetingPreflightDialog({
       || deviceResult.systemAudio[0]?.deviceId
       || "");
     setDualTrackAvailable(Boolean(dualTrackResult && isDualTrackCapabilityAvailable(dualTrackResult)));
+    setLoading(false);
+    const [runtimeStatus, desktopStatus] = await providerDetails;
+    if (isCancelled()) return null;
+    const status = reconcileProviderStatus(
+      desktopStatus, runtimeStatus ?? (providerResult ? providerStatusFromHealth(providerResult) : null),
+    );
+    setProviderStatus(status);
     return status;
   }, []);
 
@@ -737,11 +764,16 @@ export function MeetingPreflightDialog({
       }
       if (controller.signal.aborted) return;
       const [actual, capability] = await Promise.all([
-        fetchAsrRuntimeStatus(controller.signal), fetchMeetingCorrectionCapability(correctionMode, controller.signal),
+        fetchAsrRuntimeStatus(controller.signal),
+        correctionMode === "local_and_llm"
+          ? fetchMeetingCorrectionCapability(correctionMode, controller.signal)
+          : Promise.resolve(null),
       ]);
       if (!controller.signal.aborted && generation === asrObservation.current.generation) {
         setAsrRuntime(actual);
-        setCorrectionCapability(capability?.requestedMode === correctionMode ? capability : null);
+        if (correctionMode === "local_and_llm") {
+          setCorrectionCapability(capability?.requestedMode === correctionMode ? capability : null);
+        }
         setAsrPreparationError(prepareError);
       }
     } catch (error) {
@@ -766,7 +798,6 @@ export function MeetingPreflightDialog({
     [systemAudioDeviceId, systemAudioDevices],
   );
 
-  if (!open) return null;
 
   const selectMicrophone = () => {
     if (busy || systemAudioCheck === "checking") return;
@@ -839,9 +870,10 @@ export function MeetingPreflightDialog({
     setInputLevelAvailable(false);
   };
 
-  const checkInput = async () => {
+  const checkInput = async (startWhenReady = false) => {
     if (inputSource !== "microphone" || inputCheck === "checking") return;
     cancelInputCheck();
+    startAfterProbe.current = startWhenReady;
     const generation = inputCheckRuntimeRef.current.generation;
     const controller = new AbortController();
     inputCheckRuntimeRef.current.controller = controller;
@@ -890,7 +922,7 @@ export function MeetingPreflightDialog({
         if (probeStatus === "silent") {
           setInputCheck("silent");
           setBrowserInputCheckStage("idle");
-          setError("未检测到声音，请检查麦克风是否静音");
+          setMessage("麦克风已连接。当前安静，可以开始录音；如正在讲话，请核对输入设备。");
           return;
         }
         if (probeStatus !== "receiving_audio") throw new Error(nativeProbeError(response));
@@ -922,7 +954,7 @@ export function MeetingPreflightDialog({
           if (probe.peakRms < AUDIBLE_RMS_THRESHOLD) {
             setInputCheck("silent");
             setBrowserInputCheckStage("idle");
-            setError("未检测到声音，请检查麦克风是否静音");
+            setMessage("麦克风已连接。当前安静，可以开始录音；如正在讲话，请核对输入设备。");
             return;
           }
         } finally {
@@ -983,7 +1015,7 @@ export function MeetingPreflightDialog({
         throw new Error("AI 已同步，但后端尚未确认配置，请重试");
       }
       setAiConnectionState("idle");
-      setMessage(refreshedProviders.probe_status === "succeeded"
+      setMessage(generalModelStatus(refreshedProviders) ?? (refreshedProviders.probe_status === "succeeded"
         && refreshedProviders.operational === true
         && refreshedProviders.realtime_ready === true
         ? "AI 已连接，Provider 单次探测通过；实时稳定性待验收"
@@ -993,7 +1025,7 @@ export function MeetingPreflightDialog({
           ? "AI 已连接，但单次探测超过实时窗口"
           : refreshedProviders.probe_status === "succeeded"
             ? "AI 已连接，实时性待确认"
-            : "AI 运行时已同步");
+            : "AI 运行时已同步"));
     } catch (connectionError) {
       setAiConnectionState("error");
       setAiConnectionError(connectionError instanceof Error ? connectionError.message : "AI 配置连接失败");
@@ -1001,7 +1033,7 @@ export function MeetingPreflightDialog({
   };
 
   const submit = async () => {
-    if (!noticeAcknowledged || storage?.allowed !== true || !localAsrReady || !sourceReady || busy || asrPreparing || asrChecking || correctionChecking || !correctionCapability || asrPreparationBlocker(asrRuntime, correctionCapability) || memoryPreviewLoading || materialRecoveryPending || liveAnalysisProfileLoading || liveAnalysisProfileError) return;
+    if (busy || !sourceReady || startBlockers.length > 0) return;
     cancelInputCheck();
     setInputCheck("idle");
     setBrowserInputCheckStage("idle");
@@ -1035,7 +1067,6 @@ export function MeetingPreflightDialog({
     }
   };
 
-  const localAsrReady = providers?.asr?.realtime_asr_available === true;
   const llmReady = providerStatus?.runtime_synced === true;
   const realtimeCircuitUnavailable = providerStatus?.realtime_circuit?.state === "open"
     || providerStatus?.realtime_circuit?.state === "half_open";
@@ -1045,7 +1076,11 @@ export function MeetingPreflightDialog({
     && providerStatus.operational === true;
   const llmRealtimeReady = llmOperational && providerStatus?.realtime_ready === true;
   const llmRealtimeSlow = llmOperational && providerStatus?.realtime_ready === false;
-  const llmStatusText = realtimeCircuitUnavailable
+  const generalStatus = generalModelStatus(providerStatus);
+  const connectionReady = generalStatus !== null ? providerStatus?.text_probe_status === "succeeded" : llmRealtimeReady;
+  const showPiFailure = generalStatus !== null && providerStatus?.provider_lanes?.pi_realtime?.enabled
+    && (realtimeCircuitUnavailable || providerStatus.probe_status === "failed");
+  const llmStatusText = generalStatus ?? (realtimeCircuitUnavailable
     ? `${providerStatus?.model ?? "AI"} 实时通道连续失败，需重新测试连接；会议仍可录音和转写`
     : llmRealtimeReady
       ? `AI 已连接 · ${providerStatus?.model ?? "默认模型"}`
@@ -1059,30 +1094,30 @@ export function MeetingPreflightDialog({
           ? `${providerStatus?.model ?? "AI"} 已连接，实时性待确认，会议仍可录音和转写`
           : providerStatus?.configured
             ? `${providerStatus.model ?? "AI"} 已保存，AI 待连接`
-            : "AI 未配置，会议仍可录音和转写";
-  const microphoneReady = inputSource !== "microphone" || inputCheck === "receiving_audio";
+            : "AI 未配置，会议仍可录音和转写");
+  const microphoneReady = inputSource !== "microphone" || inputCheck === "receiving_audio" || inputCheck === "silent";
+  const checkOnStart = !nativeDesktop && inputSource === "microphone" && inputCheck === "idle";
   const sourceReady = microphoneReady
     && (inputSource !== "system_audio" || systemAudioCheck === "available")
     && (inputSource !== "dual_track" || dualTrackAvailable);
+  const runtimeIssue = !loading && (storage?.allowed === false || Boolean(providers && !localAsrAvailable));
   const startBlockers = [
     ...(liveAnalysisProfileLoading ? [{ id: "preflight-live-analysis-profile", label: "等待本场帮助方式读取" }] : []),
     ...(liveAnalysisProfileError ? [{ id: "preflight-live-analysis-profile", label: "重新读取本场帮助方式" }] : []),
     ...(materialRecoveryPending ? [{ id: "preflight-runtime-status", label: "等待会前资料恢复" }] : []),
-    ...(memoryPreviewLoading ? [{ id: "preflight-runtime-status", label: "等待默认偏好读取，或手动设置主动建议" }] : []),
     ...(loading ? [{ id: "preflight-runtime-status", label: "等待本地服务检查" }] : []),
     ...(storage?.allowed !== true && !loading ? [{ id: "preflight-runtime-status", label: "确认本地存储可写" }] : []),
-    ...(!localAsrReady && !loading ? [{ id: "preflight-runtime-status", label: "恢复本地实时识别" }] : []),
-    ...(asrPreparing || asrChecking ? [{ id: "preflight-asr-preparation", label: "等待识别准备检查" }] : []),
-    ...(correctionChecking ? [{ id: "preflight-asr-preparation", label: "等待校对模式和资源检查" }] : []),
-    ...(!correctionChecking && !correctionCapability && !loading ? [{ id: "preflight-asr-preparation", label: "重新检查校对模式和资源" }] : []),
-    ...(asrPreparationBlocker(asrRuntime, correctionCapability) ? [{ id: "preflight-asr-preparation", label: "核对本地识别准备" }] : []),
-    ...(!microphoneReady ? [{
+    ...(!localAsrAvailable && !loading ? [{ id: "preflight-runtime-status", label: "恢复本地实时识别" }] : []),
+    ...(localAsrAvailable && !realtimeProcessReady ? [{ id: "preflight-asr-preparation", label: "重新检查本地实时识别" }] : []),
+    ...(needsLocalPreparation && (asrPreparing || asrChecking) ? [{ id: "preflight-asr-preparation", label: "等待识别准备检查" }] : []),
+    ...(needsLocalPreparation && correctionChecking ? [{ id: "preflight-asr-preparation", label: "等待校对模式和资源检查" }] : []),
+    ...(needsLocalPreparation && !correctionChecking && !correctionCapability && !loading ? [{ id: "preflight-asr-preparation", label: "重新检查校对模式和资源" }] : []),
+    ...(needsLocalPreparation && asrPreparationBlocker(asrRuntime, correctionCapability) ? [{ id: "preflight-asr-preparation", label: "核对本地识别准备" }] : []),
+    ...(!microphoneReady && !checkOnStart ? [{
       id: "preflight-microphone",
       label: inputCheck === "permission_denied"
         ? "允许麦克风权限并重新检查"
-        : inputCheck === "silent"
-          ? "让麦克风检测到声音"
-          : inputCheck === "checking"
+        : inputCheck === "checking"
             ? "等待麦克风检查完成"
             : "检查麦克风",
     }] : []),
@@ -1095,12 +1130,22 @@ export function MeetingPreflightDialog({
     ...(!noticeAcknowledged ? [{ id: "preflight-consent", label: "确认已告知参会者" }] : []),
   ];
 
+  // Use the latest consent, selected options and blockers after the async device check.
+  useEffect(() => {
+    if (!startAfterProbe.current || inputCheck === "checking") return;
+    startAfterProbe.current = false;
+    if (open && sourceReady && noticeAcknowledged && !busy && startBlockers.length === 0) void submit();
+  });
+
   const focusBlocker = (id: string) => {
     const target = document.getElementById(id);
+    const disclosure = target?.closest("details");
+    if (disclosure) disclosure.open = true;
     target?.scrollIntoView({ block: "center", behavior: motionAwareScrollBehavior() });
     target?.focus({ preventScroll: true });
   };
 
+  if (!open) return null;
   return (
     <div className="drawer-layer meeting-preflight-layer" role="presentation">
       <button className="drawer-scrim" aria-label="关闭会前检查" onClick={closeDialog} disabled={busy} />
@@ -1113,267 +1158,309 @@ export function MeetingPreflightDialog({
         </header>
 
         <div className="meeting-preflight-body">
-          {loading ? (
-            <p className="preflight-loading" role="status"><LoaderCircle className="spin" size={17} />正在检查本地服务</p>
-          ) : (
-            <div id="preflight-runtime-status" tabIndex={-1} className="preflight-status-list" aria-label="运行条件">
-              <div className={storage?.allowed ? "preflight-status preflight-status--ready" : "preflight-status preflight-status--error"}>
-                <HardDrive size={17} />
-                <span>
-                  {storage?.allowed
-                    ? `本地可写 ${formatBytes(storage.writable_capacity_bytes)} · 本场预计 ${formatBytes(storage.estimated_meeting_bytes)}`
-                    : "本地空间不足或不可用"}
-                </span>
-              </div>
-              <div className={localAsrReady ? "preflight-status preflight-status--ready" : "preflight-status preflight-status--error"}>
-                {localAsrReady ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
-                <span>{localAsrReady ? "本地中文实时识别可用" : "本地实时识别不可用"}</span>
-              </div>
-              <div className={llmRealtimeReady ? "preflight-status preflight-status--ready" : "preflight-status preflight-status--warning"}>
-                {llmRealtimeReady ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
-                <span>{llmStatusText}</span>
-              </div>
-            </div>
-          )}
-
-          {!loading && <div id="preflight-asr-preparation" tabIndex={-1} className="preflight-system-audio-summary" aria-label="识别准备">
-            <Mic size={18} />
-            <div className="preflight-field-group">
-            <strong>本场文字校对</strong>
-            <div className="preflight-source-segmented preflight-correction-modes" role="radiogroup" aria-label="本场文字校对模式">
-              {(["local_and_llm", "llm_only"] as const).map((mode) => <button key={mode} type="button" role="radio" aria-checked={correctionMode === mode} className={correctionMode === mode ? "is-selected" : ""} disabled={busy || asrPreparing || asrChecking || liveAnalysisProfileLoading || liveAnalysisProfileLocked} onClick={() => { setAsrPreparationError(null); setCorrectionMode(mode); }}>{CORRECTION_MODE_LABELS[mode]}</button>)}
-            </div>
-            {liveAnalysisProfileLocked && <small>本场已有录音或会议文字，沿用已保存的校对模式。</small>}
-            {correctionChecking ? <p role="status">正在检查校对模式和本机资源…</p>
-              : !correctionCapability ? <p role="alert">未取得校对模式和资源检查结果，请重新检查识别状态。</p>
-              : <div className="preflight-correction-result">
-                <p><strong>{correctionCapability.effectiveMode === "local_and_llm" && !correctionCapability.localRefinement.available ? "当前选择：" : "本场将使用："}{CORRECTION_MODE_LABELS[correctionCapability.effectiveMode]}</strong></p>
-                {correctionCapability.requestedMode !== correctionCapability.effectiveMode && <p>{correctionFallbackReason(correctionCapability.fallbackReason)}；本场跳过本地精修，在线转写照常保存。</p>}
-                {correctionCapability.effectiveMode === "local_and_llm" && !correctionCapability.localRefinement.available && <p role="alert">{correctionFallbackReason(correctionCapability.localRefinement.reason)}；请重新检查，或选择仅大模型校对。</p>}
-                {correctionCapability.effectiveMode === "local_and_llm" && correctionCapability.localRefinement.recoveryRequired && <p>上次本地精修准备未完成，请点击重新准备。</p>}
-                {correctionMode === "llm_only" && <p>保留本地在线转写，不加载离线精修模型。</p>}
-                <p>{!correctionCapability.llmCorrection.enabled ? correctionCapability.effectiveMode === "llm_only" ? "大模型校对已关闭：本场仅保存在线识别原文。" : "大模型校对已关闭：保留本地识别文字，不进行大模型校对。"
-                  : !correctionCapability.llmCorrection.configured ? correctionCapability.effectiveMode === "llm_only" ? "大模型校对缺少配置：本场仅保存在线识别原文。请在设置中配置校对模型。" : "大模型校对缺少配置：可使用本地识别，不会自动进行大模型校对。请在设置中配置校对模型。"
-                  : `大模型校对已启用${providerStatus?.correction_model ? ` · ${providerStatus.correction_model}` : ""}：原文先保存，再在后台校对。`}</p>
-                <div className="preflight-memory-readout" aria-label="本机内存与本地精修门槛">
-                  <p>可用提交内存 {memoryAmount(correctionCapability.memory.commitAvailableBytes)} / 离线精修门槛 {memoryAmount(correctionCapability.memory.requiredCommitBytes)}</p>
-                  <p>可用物理内存 {memoryAmount(correctionCapability.memory.physicalAvailableBytes)} / 离线精修门槛 {memoryAmount(correctionCapability.memory.requiredPhysicalBytes)}{correctionCapability.memory.totalPhysicalBytes !== null ? `（总内存 ${memoryAmount(correctionCapability.memory.totalPhysicalBytes)}）` : ""}</p>
-                  {!correctionCapability.memory.checked && <small>{correctionMode === "llm_only" ? "此模式不依赖离线精修内存检查。" : "资源检查未完成，请重新检查，或选择仅大模型校对。"}</small>}
-                  <small>这里是离线精修的保守启动余量，不是最低机器总内存。提交额度与空闲物理内存不同；开始时会复查，资源不足时改用仅大模型校对。</small>
-                </div>
-              </div>}
-            {asrPreparing || asrChecking ? <p>正在核对识别准备状态…</p>
-              : !asrRuntime || asrRuntime.residentEnabled === null ? <p>识别准备状态未知；将沿用当前识别方式。</p>
-              : asrRuntime.residentEnabled === false ? <p>当前识别方式无需提前准备</p>
-              : <>
-                <p>{asrRuntime.onlineReady === true ? "实时识别进程已就绪" : asrRuntime.onlineReady === false ? "实时识别进程尚未就绪" : "实时识别进程准备状态未知"}</p>
-                {correctionCapability?.effectiveMode !== "llm_only" && <p>{asrRuntime.offlinePolicy === "online_only" ? "离线精修未启用"
-                  : asrRuntime.offlinePolicy === "on_demand" ? "离线精修将在首个正式段按需加载"
-                  : asrRuntime.offlinePolicy === "prewarm" ? asrRuntime.offlineReady === true ? "离线精修进程已就绪" : asrRuntime.offlineReady === false ? "离线精修进程尚未就绪" : "离线精修进程准备状态未知"
-                  : "离线精修方式待确认"}</p>}
-              </>}
-            <p>此操作只准备本地识别，不会启动录音。</p>
-            {correctionCapability?.effectiveMode === "local_and_llm" && correctionCapability.localRefinement.available && asrRuntime?.residentEnabled === true && asrRuntime.offlinePolicy === "prewarm" && <button type="button" className="button secondary-button" disabled={busy || asrPreparing || asrChecking || correctionChecking} onClick={() => void observeAsr(true)}>
-              {asrPreparing ? "正在准备离线识别…" : asrPreparationError || correctionCapability.localRefinement.recoveryRequired ? "重新准备" : "准备离线识别"}
-            </button>}
-            <button type="button" className="button secondary-button" disabled={busy || asrPreparing || asrChecking || correctionChecking} onClick={() => void observeAsr(false)}>{asrChecking ? "正在检查识别状态…" : "重新检查识别状态"}</button>
-            {asrPreparationError && <p role="alert">{asrPreparationError}</p>}
-            </div>
-          </div>}
-
-          {nativeDesktop && !loading && !llmReady ? (
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={() => void connectAi()}
-              disabled={busy || aiConnectionState === "connecting"}
-            >
-              {aiConnectionState === "connecting" ? <LoaderCircle className="spin" size={15} /> : null}
-              {aiConnectionState === "connecting"
-                ? "正在连接 AI"
-                : aiConnectionState === "error"
-                  ? "重试连接 AI"
-                  : "连接 AI"}
-            </button>
-          ) : null}
-
-          {nativeDesktop ? (
-            <div id="preflight-audio-source" tabIndex={-1} className="preflight-source-field">
-              <span className="preflight-source-label">会议声音来源</span>
-              <div
-                className={`preflight-source-segmented${dualTrackAvailable ? " has-dual-track" : ""}`}
-                role="radiogroup"
-                aria-label="会议声音来源"
-              >
-                <button
-                  className={inputSource === "microphone" ? "is-selected" : ""}
-                  type="button"
-                  role="radio"
-                  aria-checked={inputSource === "microphone"}
-                  onClick={selectMicrophone}
-                  disabled={busy || systemAudioCheck === "checking"}
+          <div className="preflight-recording-setup" aria-label="录音准备">
+            {nativeDesktop ? (
+              <div id="preflight-audio-source" tabIndex={-1} className="preflight-source-field">
+                <span className="preflight-source-label">会议声音来源</span>
+                <div
+                  className={`preflight-source-segmented${dualTrackAvailable ? " has-dual-track" : ""}`}
+                  role="radiogroup"
+                  aria-label="会议声音来源"
                 >
-                  <Mic size={16} />
-                  麦克风
-                </button>
-                <button
-                  className={inputSource === "system_audio" ? "is-selected" : ""}
-                  type="button"
-                  role="radio"
-                  aria-checked={inputSource === "system_audio"}
-                  onClick={() => void selectSystemAudio()}
-                  disabled={busy || systemAudioCheck === "checking"}
-                >
-                  {systemAudioCheck === "checking"
-                    ? <LoaderCircle className="spin" size={16} />
-                    : <MonitorSpeaker size={16} />}
-                  系统音频
-                </button>
-                {dualTrackAvailable ? (
                   <button
-                    className={inputSource === "dual_track" ? "is-selected" : ""}
+                    className={inputSource === "microphone" ? "is-selected" : ""}
                     type="button"
                     role="radio"
-                    aria-checked={inputSource === "dual_track"}
-                    onClick={selectDualTrack}
+                    aria-checked={inputSource === "microphone"}
+                    onClick={selectMicrophone}
                     disabled={busy || systemAudioCheck === "checking"}
                   >
-                    <AudioLines size={16} />
-                    双轨
+                    <Mic size={16} />
+                    麦克风
                   </button>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          {inputSource === "microphone" ? (
-            <div id="preflight-microphone" tabIndex={-1} className="preflight-field-group">
-              <div className="preflight-field-heading">
-                <div><Mic size={17} /><strong>麦克风</strong></div>
-                <button className="secondary-button" type="button" onClick={() => void checkInput()} disabled={busy || inputCheck === "checking"}>
-                  {inputCheck === "checking" ? <LoaderCircle className="spin" size={15} /> : null}
-                  {inputCheck === "receiving_audio" ? "重新检查" : "检查麦克风"}
-                </button>
-              </div>
-              {devices.length ? (
-                <label>
-                  <span className="sr-only">输入设备</span>
-                  <select
-                    value={deviceId}
-                    onChange={(event) => selectMicrophoneDevice(event.target.value)}
-                    disabled={busy}
+                  <button
+                    className={inputSource === "system_audio" ? "is-selected" : ""}
+                    type="button"
+                    role="radio"
+                    aria-checked={inputSource === "system_audio"}
+                    onClick={() => void selectSystemAudio()}
+                    disabled={busy || systemAudioCheck === "checking"}
                   >
-                    {devices.map((device, index) => (
-                      <option key={device.deviceId || `microphone-${index}`} value={device.deviceId}>
-                        {device.label || `麦克风 ${index + 1}`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : (
-                <p className="preflight-help">使用系统默认麦克风，点击检查时会申请权限。</p>
-              )}
-              {inputCheck === "checking" ? (
-                <p className="preflight-help" role="status">
-                  {nativeDesktop
-                    ? "正在读取麦克风输入，请对着所选设备说一句话。"
-                    : browserInputCheckStage === "permission"
-                      ? "等待麦克风权限：请在浏览器提示或地址栏左侧的麦克风图标中选择“允许”。没有弹窗时，请检查浏览器和系统的麦克风权限。8 秒内未返回会自动结束，可直接重试。"
-                      : "麦克风权限已通过，正在采样输入音量，请对着麦克风说一句话。"}
-                </p>
-              ) : null}
-              <div
-                className="preflight-input-meter"
-                data-probe-status={inputCheck}
-                aria-label={inputLevelAvailable ? `输入音量 ${(inputRms * 100).toFixed(1)}%` : "检查后显示输入音量"}
-              >
-                <span>输入音量</span>
-                <span className="preflight-input-meter-track"><span style={{ transform: `scaleX(${inputLevel})` }} /></span>
-                <small>{inputLevelAvailable
-                  ? `${(inputRms * 100).toFixed(1)}%`
-                  : inputCheck !== "checking"
-                    ? "尚未检查"
-                    : browserInputCheckStage === "permission"
-                      ? "等待授权"
-                      : "采样中"}</small>
+                    {systemAudioCheck === "checking"
+                      ? <LoaderCircle className="spin" size={16} />
+                      : <MonitorSpeaker size={16} />}
+                    系统音频
+                  </button>
+                  {dualTrackAvailable ? (
+                    <button
+                      className={inputSource === "dual_track" ? "is-selected" : ""}
+                      type="button"
+                      role="radio"
+                      aria-checked={inputSource === "dual_track"}
+                      onClick={selectDualTrack}
+                      disabled={busy || systemAudioCheck === "checking"}
+                    >
+                      <AudioLines size={16} />
+                      双轨
+                    </button>
+                  ) : null}
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="preflight-system-audio-summary">
-              {inputSource === "dual_track" ? <AudioLines size={18} /> : <MonitorSpeaker size={18} />}
-              <div>
-                <strong>{inputSource === "dual_track" ? "双轨" : "系统音频"}</strong>
-                <p>
-                  {inputSource === "dual_track"
-                    ? "同时采集麦克风和系统音频；任一轨失败都会中止本次采集。"
-                    : "将采集本机播放的会议声音，不会同时启动麦克风。"}
-                </p>
-                {inputSource === "system_audio" && systemAudioDevices.length ? (
+            ) : null}
+
+            {inputSource === "microphone" ? (
+              <div id="preflight-microphone" tabIndex={-1} className="preflight-field-group">
+                <div className="preflight-field-heading">
+                  <div><Mic size={17} /><strong>麦克风</strong></div>
+                  <button className="secondary-button" type="button" onClick={() => void checkInput()} disabled={busy || inputCheck === "checking"}>
+                    {inputCheck === "checking" ? <LoaderCircle className="spin" size={15} /> : null}
+                    {inputCheck === "receiving_audio" ? "重新检查" : "检查麦克风"}
+                  </button>
+                </div>
+                {devices.length ? (
                   <label>
-                    <span className="sr-only">系统音频设备</span>
+                    <span className="sr-only">输入设备</span>
                     <select
-                      value={systemAudioDeviceId}
-                      onChange={(event) => setSystemAudioDeviceId(event.target.value)}
+                      value={deviceId}
+                      onChange={(event) => selectMicrophoneDevice(event.target.value)}
                       disabled={busy}
                     >
-                      {systemAudioDevices.map((device, index) => (
-                        <option key={device.deviceId || `system-audio-${index}`} value={device.deviceId}>
-                          {device.label || `系统音频 ${index + 1}`}
+                      {devices.map((device, index) => (
+                        <option key={device.deviceId || `microphone-${index}`} value={device.deviceId}>
+                          {device.label || `麦克风 ${index + 1}`}
                         </option>
                       ))}
                     </select>
                   </label>
+                ) : (
+                  <p className="preflight-help">使用系统默认麦克风。开始会议时会申请权限，也可以先检查输入。</p>
+                )}
+                {inputCheck === "checking" ? (
+                  <p className="preflight-help" role="status">
+                    {nativeDesktop
+                      ? "正在检查所选麦克风。安静时也可以录音。"
+                      : browserInputCheckStage === "permission"
+                        ? "等待麦克风权限：请在浏览器提示或地址栏左侧的麦克风图标中选择“允许”。没有弹窗时，请检查浏览器和系统的麦克风权限。8 秒内未返回会自动结束，可直接重试。"
+                        : "麦克风权限已通过，正在采样输入音量。安静时也可以录音。"}
+                  </p>
                 ) : null}
-                <small>
-                  {systemAudioDevices.length
-                    ? "Windows 将从所选播放设备的 WASAPI loopback 采集声音。"
-                    : "开始会议时 macOS 会请求“屏幕与系统音频录制”权限。"}
-                </small>
+                <div
+                  className="preflight-input-meter"
+                  data-probe-status={inputCheck}
+                  aria-label={inputLevelAvailable ? `输入音量 ${(inputRms * 100).toFixed(1)}%` : "检查后显示输入音量"}
+                >
+                  <span>输入音量</span>
+                  <span className="preflight-input-meter-track"><span style={{ transform: `scaleX(${inputLevel})` }} /></span>
+                  <small>{inputLevelAvailable
+                    ? `${(inputRms * 100).toFixed(1)}%`
+                    : inputCheck !== "checking"
+                      ? "尚未检查"
+                      : browserInputCheckStage === "permission"
+                        ? "等待授权"
+                        : "采样中"}</small>
+                </div>
               </div>
-            </div>
-          )}
+            ) : (
+              <div className="preflight-system-audio-summary">
+                {inputSource === "dual_track" ? <AudioLines size={18} /> : <MonitorSpeaker size={18} />}
+                <div>
+                  <strong>{inputSource === "dual_track" ? "双轨" : "系统音频"}</strong>
+                  <p>
+                    {inputSource === "dual_track"
+                      ? "同时采集麦克风和系统音频；任一轨失败都会中止本次采集。"
+                      : "将采集本机播放的会议声音，不会同时启动麦克风。"}
+                  </p>
+                  {inputSource === "system_audio" && systemAudioDevices.length ? (
+                    <label>
+                      <span className="sr-only">系统音频设备</span>
+                      <select
+                        value={systemAudioDeviceId}
+                        onChange={(event) => setSystemAudioDeviceId(event.target.value)}
+                        disabled={busy}
+                      >
+                        {systemAudioDevices.map((device, index) => (
+                          <option key={device.deviceId || `system-audio-${index}`} value={device.deviceId}>
+                            {device.label || `系统音频 ${index + 1}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
+                  <small>
+                    {systemAudioDevices.length
+                      ? "Windows 将从所选播放设备的 WASAPI loopback 采集声音。"
+                      : "开始会议时 macOS 会请求“屏幕与系统音频录制”权限。"}
+                  </small>
+                </div>
+              </div>
+            )}
 
-          <div className="meeting-notice-row">
-            <ShieldCheck size={18} />
-            <p>{MEETING_NOTICE}</p>
-            <button className="icon-button icon-button--small" type="button" onClick={() => void copyNotice()} aria-label="复制会议告知文案" title="复制会议告知文案">
-              <Copy size={15} />
-            </button>
+            <label id="preflight-consent" tabIndex={-1} className="preflight-consent">
+              <input
+                type="checkbox"
+                checked={noticeAcknowledged}
+                onChange={(event) => setNoticeAcknowledged(event.target.checked)}
+                disabled={busy}
+              />
+              <span>我已告知参会者并确认可以录音</span>
+            </label>
+
+            <details className="preflight-notice">
+              <summary>录音告知文案</summary>
+              <div className="meeting-notice-row">
+                <ShieldCheck size={18} />
+                <p>{MEETING_NOTICE}</p>
+                <button className="icon-button icon-button--small" type="button" onClick={() => void copyNotice()} aria-label="复制会议告知文案" title="复制会议告知文案">
+                  <Copy size={15} />
+                </button>
+              </div>
+            </details>
+            {error ? <p className="inline-error" role="alert">{error}</p> : null}
+            {inputSource === "microphone"
+              && inputCheck === "error"
+              && error?.includes("麦克风权限请求超时") ? (
+              <p className="preflight-help" role="note">
+                当前页面可能无法弹出系统授权（应用内预览尤其常见）。请改用本机 Chrome/Safari 或完整桌面端重试；若“文件转写”已就绪，也可以先用“导入录音”验证转写和 Pi 链路。
+              </p>
+            ) : null}
+            {message ? <p className="inline-success" role="status">{message}</p> : null}
           </div>
-          <label id="preflight-consent" tabIndex={-1} className="preflight-consent">
-            <input
-              type="checkbox"
-              checked={noticeAcknowledged}
-              onChange={(event) => setNoticeAcknowledged(event.target.checked)}
-              disabled={busy}
-            />
-            <span>我已告知参会者并确认可以录音</span>
-          </label>
 
-          <section id="preflight-live-analysis-profile" tabIndex={-1} className="preflight-source-field" aria-label="本场主要帮助设置">
-            <span className="preflight-source-label">本场主要帮助 <small>可选，已提供默认方式</small></span>
-            <div className="preflight-source-segmented" role="radiogroup" aria-label="本场主要帮助">
-              <button className={liveAnalysisProfile === "participation" ? "is-selected" : ""} type="button" role="radio" aria-checked={liveAnalysisProfile === "participation"} disabled={busy || liveAnalysisProfileLoading || Boolean(liveAnalysisProfileError) || liveAnalysisProfileLocked} onClick={() => setLiveAnalysisProfile("participation")}>帮助我参与讨论</button>
-              <button className={liveAnalysisProfile === "legacy" ? "is-selected" : ""} type="button" role="radio" aria-checked={liveAnalysisProfile === "legacy"} disabled={busy || liveAnalysisProfileLoading || Boolean(liveAnalysisProfileError) || liveAnalysisProfileLocked} onClick={() => setLiveAnalysisProfile("legacy")}>优先回答听到的问题</button>
+          <details ref={transcriptionDetails} className="preflight-optional-settings preflight-disclosure">
+            <summary><span>转写设置</span><small>{CORRECTION_MODE_LABELS[correctionMode]}</small></summary>
+            <div className="preflight-disclosure-body">
+              {!loading && <div id="preflight-asr-preparation" tabIndex={-1} className="preflight-system-audio-summary" aria-label="识别准备">
+                <Mic size={18} />
+                <div className="preflight-field-group">
+                <strong>本场转写方式</strong>
+                <div className="preflight-source-segmented preflight-correction-modes" role="radiogroup" aria-label="本场文字校对模式">
+                  {(["llm_only", "local_and_llm"] as const).map((mode) => <button key={mode} type="button" role="radio" aria-checked={correctionMode === mode} className={correctionMode === mode ? "is-selected" : ""} disabled={busy || liveAnalysisProfileLoading || liveAnalysisProfileLocked || (mode === "local_and_llm" && (asrPreparing || asrChecking))} onClick={() => {
+                    if (mode === "llm_only") {
+                      asrObservation.current.controller?.abort();
+                      setAsrPreparing(false);
+                      setAsrChecking(false);
+                    }
+                    setAsrPreparationError(null);
+                    setCorrectionMode(mode);
+                  }}>{CORRECTION_MODE_LABELS[mode]}</button>)}
+                </div>
+                {liveAnalysisProfileLocked && <small>本场已有录音或会议文字，沿用已保存的校对模式。</small>}
+                {!needsLocalPreparation && !correctionCapability ? <p>使用实时转写，原文会持续保存。</p>
+                  : correctionChecking ? <p role="status">正在检查本地精修资源…</p>
+                  : !correctionCapability ? <p role="alert">未取得校对模式和资源检查结果，请重新检查识别状态。</p>
+                  : <div className="preflight-correction-result">
+                    <p><strong>{correctionCapability.effectiveMode === "local_and_llm" && !correctionCapability.localRefinement.available ? "当前选择：" : "本场将使用："}{CORRECTION_MODE_LABELS[correctionCapability.effectiveMode]}</strong></p>
+                    {correctionCapability.requestedMode !== correctionCapability.effectiveMode && <p>{correctionFallbackReason(correctionCapability.fallbackReason)}；本场跳过本地精修，在线转写照常保存。</p>}
+                    {correctionCapability.effectiveMode === "local_and_llm" && !correctionCapability.localRefinement.available && <p role="alert">{correctionFallbackReason(correctionCapability.localRefinement.reason)}；请重新检查，或选择轻量转写。</p>}
+                    {correctionCapability.effectiveMode === "local_and_llm" && correctionCapability.localRefinement.recoveryRequired && <p>上次本地精修准备未完成，请点击重新准备。</p>}
+                    {correctionMode === "llm_only" && <p>保留本地在线转写，不加载离线精修模型。</p>}
+                    <p>{!correctionCapability.llmCorrection.enabled ? correctionCapability.effectiveMode === "llm_only" ? "大模型校对已关闭：本场仅保存在线识别原文。" : "大模型校对已关闭：保留本地识别文字，不进行大模型校对。"
+                      : !correctionCapability.llmCorrection.configured ? correctionCapability.effectiveMode === "llm_only" ? "大模型校对缺少配置：本场仅保存在线识别原文。请在设置中配置校对模型。" : "大模型校对缺少配置：可使用本地识别，不会自动进行大模型校对。请在设置中配置校对模型。"
+                      : `大模型校对已启用${providerStatus?.correction_model ? ` · ${providerStatus.correction_model}` : ""}：原文先保存，再在后台校对。`}</p>
+                    {needsLocalPreparation && <div className="preflight-memory-readout" aria-label="本机内存与本地精修门槛">
+                      <p>可用提交内存 {memoryAmount(correctionCapability.memory.commitAvailableBytes)} / 离线精修门槛 {memoryAmount(correctionCapability.memory.requiredCommitBytes)}</p>
+                      <p>可用物理内存 {memoryAmount(correctionCapability.memory.physicalAvailableBytes)} / 离线精修门槛 {memoryAmount(correctionCapability.memory.requiredPhysicalBytes)}{correctionCapability.memory.totalPhysicalBytes !== null ? `（总内存 ${memoryAmount(correctionCapability.memory.totalPhysicalBytes)}）` : ""}</p>
+                      {!correctionCapability.memory.checked && <small>资源检查未完成，请重新检查，或选择轻量转写。</small>}
+                      <small>这里是离线精修的保守启动余量，不是最低机器总内存。提交额度与空闲物理内存不同；开始时会复查，资源不足时改用轻量转写。</small>
+                    </div>}
+                  </div>}
+                {asrPreparing || asrChecking ? <p>正在核对识别准备状态…</p>
+                  : !asrRuntime || asrRuntime.residentEnabled === null ? <p>识别准备状态未知；将沿用当前识别方式。</p>
+                  : asrRuntime.residentEnabled === false ? <p>当前识别方式无需提前准备</p>
+                  : <>
+                    <p>{asrRuntime.onlineReady === true ? "实时识别进程已就绪" : asrRuntime.onlineReady === false ? "实时识别进程尚未就绪" : "实时识别进程准备状态未知"}</p>
+                    {needsLocalPreparation && correctionCapability?.effectiveMode !== "llm_only" && <p>{asrRuntime.offlinePolicy === "online_only" ? "离线精修未启用"
+                      : asrRuntime.offlinePolicy === "on_demand" ? "离线精修将在首个正式段按需加载"
+                      : asrRuntime.offlinePolicy === "prewarm" ? asrRuntime.offlineReady === true ? "离线精修进程已就绪" : asrRuntime.offlineReady === false ? "离线精修进程尚未就绪" : "离线精修进程准备状态未知"
+                      : "离线精修方式待确认"}</p>}
+                  </>}
+                {needsLocalPreparation && <p>此操作只准备本地识别，不会启动录音。</p>}
+                {correctionCapability?.effectiveMode === "local_and_llm" && correctionCapability.localRefinement.available && asrRuntime?.residentEnabled === true && asrRuntime.offlinePolicy === "prewarm" && <button type="button" className="button secondary-button" disabled={busy || asrPreparing || asrChecking || correctionChecking} onClick={() => void observeAsr(true)}>
+                  {asrPreparing ? "正在准备离线识别…" : asrPreparationError || correctionCapability.localRefinement.recoveryRequired ? "重新准备" : "准备离线识别"}
+                </button>}
+                {(needsLocalPreparation || !realtimeProcessReady) && <button type="button" className="button secondary-button" disabled={busy || asrPreparing || asrChecking || (needsLocalPreparation && correctionChecking)} onClick={() => void observeAsr(false)}>{asrChecking ? "正在检查识别状态…" : "重新检查识别状态"}</button>}
+                {asrPreparationError && <p role="alert">{asrPreparationError}</p>}
+                </div>
+              </div>}
+
             </div>
-            <small>{liveAnalysisProfile === "participation" ? "围绕当前讨论提供追问、方案比较和可说出口的回应。无需先填写主题或上传资料。" : "优先回答会议中听到的问题。仍可用主动贡献入口提出追问、比较方案或组织回应。"}</small>
-            {liveAnalysisProfileLoading ? <p role="status">正在读取已有会议的帮助方式，读取后才可继续录音。</p> : null}
-            {liveAnalysisProfileError ? <div><p className="inline-error" role="alert">{liveAnalysisProfileError}</p>{onRetryLiveAnalysisProfile ? <button className="secondary-button" type="button" disabled={busy} onClick={onRetryLiveAnalysisProfile}>重新读取本场帮助方式</button> : null}</div> : null}
-            {liveAnalysisProfileLocked ? <small>继续录音会沿用本场已保存的方式；已有录音或文字后不能切换，其他会前设置仍可调整。</small> : null}
-          </section>
+          </details>
+
+          <details id="preflight-runtime-status" tabIndex={-1} className="preflight-optional-settings preflight-disclosure"
+            open={runtimeIssue || undefined}>
+            <summary>运行详情</summary>
+            <div className="preflight-disclosure-body">
+              {loading ? (
+                <p className="preflight-loading" role="status"><LoaderCircle className="spin" size={17} />正在检查本地服务</p>
+              ) : (
+                <div className="preflight-status-list" aria-label="运行条件">
+                  <div className={storage?.allowed ? "preflight-status preflight-status--ready" : "preflight-status preflight-status--error"}>
+                    <HardDrive size={17} />
+                    <span>
+                      {storage?.allowed
+                        ? `本地可写 ${formatBytes(storage.writable_capacity_bytes)} · 本场预计 ${formatBytes(storage.estimated_meeting_bytes)}`
+                        : "本地空间不足或不可用"}
+                    </span>
+                  </div>
+                  <div className={localAsrAvailable ? "preflight-status preflight-status--ready" : "preflight-status preflight-status--error"}>
+                    {localAsrAvailable ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
+                    <span>{localAsrAvailable ? "本地中文实时识别可用" : "本地实时识别不可用"}</span>
+                  </div>
+                  <div className={connectionReady ? "preflight-status preflight-status--ready" : "preflight-status preflight-status--warning"}>
+                    {connectionReady ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
+                    <span>{llmStatusText}</span>
+                  </div>
+                  {showPiFailure ? <div className="preflight-status preflight-status--warning">
+                    <AlertTriangle size={17} />
+                    <span>{realtimeCircuitUnavailable ? "Pi 实时通道暂不可用，可在 AI 设置中测试 Pi 工具调用。"
+                      : "Pi 工具测试失败，可在 AI 设置中重试。"}</span>
+                  </div> : null}
+                </div>
+              )}
+
+              {nativeDesktop && !loading && !llmReady ? (
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => void connectAi()}
+                  disabled={busy || aiConnectionState === "connecting"}
+                >
+                  {aiConnectionState === "connecting" ? <LoaderCircle className="spin" size={15} /> : null}
+                  {aiConnectionState === "connecting"
+                    ? "正在连接 AI"
+                    : aiConnectionState === "error"
+                      ? "重试连接 AI"
+                      : "连接 AI"}
+                </button>
+              ) : null}
+
+            </div>
+          </details>
 
           {materialsApi ? <MeetingAttachments api={materialsApi} meetingId={materialSet?.meeting_id ?? null} materialSet={materialSet} onSetChange={onMaterialSetChange} onRecoveryPending={setMaterialRecoveryPending} /> : null}
-          <details className="preflight-optional-settings"><summary>项目资料与会前准备（可选）</summary>
+          {knowledgeApi ? <details className="preflight-optional-settings"><summary>项目资料与会前准备</summary>
           {knowledgeApi ? <KnowledgeScopePicker api={knowledgeApi} value={knowledgeSelection} onChange={setKnowledgeSelection} disabled={busy} /> : null}
           {knowledgeApi && projectApi ? <MeetingProjectBrief api={projectApi} selection={knowledgeSelection} open={open} /> : null}
           {knowledgeApi && projectApi?.preparation ? <PreparationBriefPanel api={projectApi.preparation} projectApi={projectApi} input={{ selection: knowledgeSelection, goal: meetingGoal, role: participantRole, focus: parseFocusPoints(focusPointsText).slice(0, 8), scene: presetId }} open={open} /> : null}
-          </details>
-          <details className="preflight-optional-settings">
+          </details> : null}
+          <details className="preflight-optional-settings" open={liveAnalysisProfileLoading || Boolean(liveAnalysisProfileError) || undefined}>
             <summary>
               <span>会议与教练设置</span>
               <small>可选</small>
             </summary>
             <div className="preflight-optional-settings__body">
+              <section id="preflight-live-analysis-profile" tabIndex={-1} className="preflight-source-field" aria-label="本场主要帮助设置">
+                <span className="preflight-source-label">本场主要帮助 <small>可选，已提供默认方式</small></span>
+                <div className="preflight-source-segmented" role="radiogroup" aria-label="本场主要帮助">
+                  <button className={liveAnalysisProfile === "participation" ? "is-selected" : ""} type="button" role="radio" aria-checked={liveAnalysisProfile === "participation"} disabled={busy || liveAnalysisProfileLoading || Boolean(liveAnalysisProfileError) || liveAnalysisProfileLocked} onClick={() => setLiveAnalysisProfile("participation")}>帮助我参与讨论</button>
+                  <button className={liveAnalysisProfile === "legacy" ? "is-selected" : ""} type="button" role="radio" aria-checked={liveAnalysisProfile === "legacy"} disabled={busy || liveAnalysisProfileLoading || Boolean(liveAnalysisProfileError) || liveAnalysisProfileLocked} onClick={() => setLiveAnalysisProfile("legacy")}>优先回答听到的问题</button>
+                </div>
+                <small>{liveAnalysisProfile === "participation" ? "围绕当前讨论提供追问、方案比较和可说出口的回应。无需先填写主题或上传资料。" : "优先回答会议中听到的问题。仍可用主动贡献入口提出追问、比较方案或组织回应。"}</small>
+                {liveAnalysisProfileLoading ? <p role="status">正在读取已有会议的帮助方式，读取后才可继续录音。</p> : null}
+                {liveAnalysisProfileError ? <div><p className="inline-error" role="alert">{liveAnalysisProfileError}</p>{onRetryLiveAnalysisProfile ? <button className="secondary-button" type="button" disabled={busy} onClick={onRetryLiveAnalysisProfile}>重新读取本场帮助方式</button> : null}</div> : null}
+                {liveAnalysisProfileLocked ? <small>继续录音会沿用本场已保存的方式；已有录音或文字后不能切换，其他会前设置仍可调整。</small> : null}
+              </section>
+
               <label className="preflight-title-field">
                 <span>会议名称</span>
                 <input
@@ -1454,7 +1541,7 @@ export function MeetingPreflightDialog({
                     <option value="standard">标准频率</option>
                     <option value="off">关闭</option>
                   </select>
-                  {memoryApi ? <small>{policyTouched ? "本场已手动设置，切换项目或技能包会保留这个选择。" : memoryPreview?.sources.length ? `已读取${memoryPreview.sources.some((x) => x.scope === "project") ? "项目" : "全局"}已确认偏好，本场可直接调整。` : "当前采用本场默认设置。"}</small> : null}
+                  {memoryApi ? <small>{policyTouched ? "本场已手动设置，切换项目或技能包会保留这个选择。" : memoryPreviewLoading ? "正在读取偏好，现在开始会使用当前设置。" : memoryPreview?.sources.length ? `已读取${memoryPreview.sources.some((x) => x.scope === "project") ? "项目" : "全局"}已确认偏好，本场可直接调整。` : "当前采用本场默认设置。"}</small> : null}
                   {memoryPreviewError ? <small role="status">默认偏好未加载：{memoryPreviewError} 可以手动选择后开始。</small> : null}
                 </label>
               </div>
@@ -1474,16 +1561,7 @@ export function MeetingPreflightDialog({
             </div>
           </details>
 
-          {error ? <p className="inline-error" role="alert">{error}</p> : null}
-          {inputSource === "microphone"
-            && inputCheck === "error"
-            && error?.includes("麦克风权限请求超时") ? (
-            <p className="preflight-help" role="note">
-              当前页面可能无法弹出系统授权（应用内预览尤其常见）。请改用本机 Chrome/Safari 或完整桌面端重试；若“文件转写”已就绪，也可以先用“导入录音”验证转写和 Pi 链路。
-            </p>
-          ) : null}
           {aiConnectionError ? <p className="inline-error" role="alert">{aiConnectionError}</p> : null}
-          {message ? <p className="inline-success" role="status">{message}</p> : null}
         </div>
 
         <footer className="meeting-preflight-actions">
@@ -1507,7 +1585,7 @@ export function MeetingPreflightDialog({
             <button
               className="primary-button"
               type="button"
-              onClick={() => void submit()}
+              onClick={() => checkOnStart ? void checkInput(true) : void submit()}
               disabled={busy || startBlockers.length > 0}
             >
               {busy

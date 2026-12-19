@@ -329,10 +329,13 @@ export function NotesCenter({
                   <div><dt>所属会议</dt><dd>{meetingTitle(meetings, selectedNote.meetingId)}</dd></div>
                   <div><dt>更新时间</dt><dd>{formatUpdatedAt(selectedNote.updatedAtMs)}</dd></div>
                   <div><dt>状态</dt><dd>{status === "archived" ? "已归档" : "当前笔记"}</dd></div>
-                  <div><dt>关联原文</dt><dd>{selectedNote.evidence.length} 条</dd></div>
+                  <div><dt>关联原文</dt><dd>{selectedNote.evidence.length + (selectedNote.sourceEvidence?.length ?? 0)} 条</dd></div>
                 </dl>
                 <section className="note-context-evidence" aria-label="关联原文摘要">
                   <div className="note-context-section-title"><Link2 size={15} /><h3>证据与来源</h3></div>
+                  {selectedNote.sourceEvidence?.slice(0, 4).map((source) => (
+                    <p key={source.sourceId}>{source.title} · 第 {source.version} 版</p>
+                  ))}
                   {!selectedNote.evidence.length && !selectedNote.sourceEvidence?.length ? <p>这条笔记没有关联原文。</p> : null}
                   {selectedNote.evidence.slice(0, 4).map((evidence) => (
                     <button

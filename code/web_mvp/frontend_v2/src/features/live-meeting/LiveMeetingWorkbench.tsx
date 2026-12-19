@@ -15,6 +15,8 @@ import {
   Lightbulb,
   LoaderCircle,
   Mic,
+  PanelRightClose,
+  PanelRightOpen,
   Pause,
   Play,
   Square,
@@ -41,6 +43,7 @@ import type {
   MeetingPreparationInput,
   LiveAnalysisProfile,
   MeetingCorrectionMode,
+  ReviewJob,
   RuntimeIndicator,
 } from "../../domain/events";
 import { segmentDomId } from "./domIds";
@@ -104,6 +107,18 @@ function panelFromHistory(meetingId: string | null): MeetingPanel {
   return historyState?.meetingPanelMeetingId === meetingId && historyState.meetingPanel === "coach"
     ? "coach"
     : "transcript";
+}
+
+function reviewIndicator(job: ReviewJob | undefined, name: string, waiting: string): RuntimeIndicator {
+  const detail = job?.errorMessage ?? null;
+  const display = (state: RuntimeIndicator["state"], label: string) => ({ state, label, detail, level: null });
+  if (!job) return display("idle", waiting);
+  if (job.status === "succeeded") return display("idle", `${name}已完成`);
+  if (job.status === "failed") return display("error", `${name}失败`);
+  if (job.status === "cancelled") return display("paused", `${name}${job.errorClass === "deadline_exceeded" ? "超时" : "已取消"}`);
+  if (job.status === "unknown") return display("unknown", `${name}状态未知`);
+  if (job.errorClass === "ProviderRuntimeNotConfiguredDeferred") return display("paused", `${name}等待配置 AI`);
+  return display("busy", `${name}处理中`);
 }
 
 function formatElapsed(milliseconds: number | null): string {
@@ -203,7 +218,23 @@ export function LiveMeetingWorkbench({
   const liveMicrophone = useMeetingMicrophone({ asrBaseUrl });
   const microphone = microphoneController ?? liveMicrophone;
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [aiPanelCollapsed, setAiPanelCollapsed] = useState(false);
+  const [sustainedWeakInput, setSustainedWeakInput] = useState(false);
   const [message, setMessage] = useState("");
+  const weakAudioMonitoringActive = Boolean(meetingId)
+    && (!activeCaptureMeetingId || activeCaptureMeetingId === meetingId)
+    && state.runtime.phase !== "ended"
+    && !state.importJob
+    && microphone.state.phase === "recording"
+    && microphone.state.inputLevelAvailable !== false;
+  // Time the weak period, not each fluctuation in the microphone noise floor.
+  const weakInput = weakAudioMonitoringActive && microphone.state.inputLevel < 0.015;
+  useEffect(() => {
+    setSustainedWeakInput(false);
+    if (!weakInput) return;
+    const timer = window.setTimeout(() => setSustainedWeakInput(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [meetingId, weakInput]);
   const startCheckPending = useRef(false);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
@@ -275,7 +306,8 @@ export function LiveMeetingWorkbench({
   ));
   const profilePreflightProps = {
     initialLiveAnalysisProfile: existingPreparedMeetingId ? (profileMatches ? profileRead?.value : state.liveAnalysisProfile) ?? "legacy" : "participation" as LiveAnalysisProfile,
-    initialCorrectionMode: (profileMatches ? profileRead?.correctionMode : undefined) ?? "local_and_llm" as MeetingCorrectionMode,
+    initialCorrectionMode: (profileMatches ? profileRead?.correctionMode : undefined)
+      ?? (existingPreparedMeetingId ? "local_and_llm" : "llm_only") as MeetingCorrectionMode,
     liveAnalysisProfileLoading,
     liveAnalysisProfileReadKey: existingPreparedMeetingId ? profileReadKey : 0,
     liveAnalysisProfileError,
@@ -304,12 +336,14 @@ export function LiveMeetingWorkbench({
     const restoreMeetingPanel = () => {
       const panel = panelFromHistory(meetingId);
       setEvidenceReturnAvailable(false);
+      if (panel === "coach") setAiPanelCollapsed(false);
       setMobileMeetingView(panel);
       window.requestAnimationFrame(() => {
         document.getElementById(`meeting-mobile-panel-${panel}`)?.focus({ preventScroll: true });
       });
     };
     setEvidenceReturnAvailable(false);
+    setAiPanelCollapsed(false);
     setMobileMeetingView(panelFromHistory(meetingId));
     window.addEventListener("popstate", restoreMeetingPanel);
     return () => window.removeEventListener("popstate", restoreMeetingPanel);
@@ -332,7 +366,10 @@ export function LiveMeetingWorkbench({
   };
 
   const focusMeetingPanel = (view: MeetingPanel, pushHistory = false) => {
-    if (view === "coach") setEvidenceReturnAvailable(false);
+    if (view === "coach") {
+      setAiPanelCollapsed(false);
+      setEvidenceReturnAvailable(false);
+    }
     if (pushHistory && meetingId && panelFromHistory(meetingId) !== view) {
       window.history.pushState({
         ...(window.history.state ?? {}),
@@ -530,9 +567,9 @@ export function LiveMeetingWorkbench({
         <main className="start-home">
           <section className="start-command">
             <div className="start-command-copy">
-              <span className="section-kicker">会议工作台</span>
+              <span className="section-kicker">● 本地免费语音识别 · 录音仅保存在本机</span>
               <h1>会议记录</h1>
-              <p>管理本机会议、录音、文字与 AI 整理结果。</p>
+              <p>一键开始本地录音与实时转写，会后自动整理纪要、待办与项目资料。</p>
             </div>
             <div className="start-command-actions">
               <ProviderSettingsControl />
@@ -582,10 +619,11 @@ export function LiveMeetingWorkbench({
           <MeetingHistory api={api} onOpenMeeting={onOpenMeeting ?? (() => undefined)} activeMeetingId={activeCaptureMeetingId} />
         </main>
         <ImportRecordingDialog
+          readinessApi={api}
           open={importDialogOpen}
           onClose={() => setImportDialogOpen(false)}
-          onImport={async (file, title) => {
-            return api.importRecording(file, title);
+          onImport={async (file, title, deferTranscription) => {
+            return deferTranscription ? api.importRecording(file, title, undefined, true) : api.importRecording(file, title);
           }}
           onReadImportJob={async (importMeetingId) => (await api.getSnapshot(importMeetingId)).importJob ?? null}
           onRetryImport={(importMeetingId) => api.retryImportJob(importMeetingId)}
@@ -720,30 +758,39 @@ export function LiveMeetingWorkbench({
     detail: state.runtime.ai.detail,
   };
   const reportedCoachRuntime = aiCapabilities.proactive_suggestions ?? aiCapabilities.intelligence ?? state.runtime.ai;
+  const assistantPanelLabel = reportedCoachRuntime.reason === "disabled_by_setting" ? "询问 AI" : "实时教练";
   const coachWaitingForTranscript = !meetingEnded && state.archivedSegmentCount + state.segments.length === 0
-    && state.fullTranscript.length === 0 && reportedCoachRuntime.state !== "busy";
+    && state.fullTranscript.length === 0 && reportedCoachRuntime.state !== "busy"
+    && reportedCoachRuntime.reason !== "disabled_by_setting";
   const taskCapabilities = {
     realtime_suggestions: coachWaitingForTranscript
       ? { ...reportedCoachRuntime, state: "paused" as const, label: "教练等待确认文字", detail: "录音与识别草稿仍保留，尚无已确认文字可供现场分析。" }
       : reportedCoachRuntime,
-    minutes: state.reviewJobs.minutes
-      ? {
-          state: state.reviewJobs.minutes.status === "failed" ? "error" as const : ["pending", "running", "retry_wait"].includes(state.reviewJobs.minutes.status) ? "busy" as const : "idle" as const,
-          label: state.reviewJobs.minutes.status === "failed" ? "纪要失败" : ["pending", "running", "retry_wait"].includes(state.reviewJobs.minutes.status) ? "纪要处理中" : "纪要已完成",
-          level: null,
-          detail: state.reviewJobs.minutes.errorMessage ?? null,
-        }
-      : { state: "idle" as const, label: meetingEnded ? "纪要待开始" : "会中待命", level: null, detail: null },
-    index: state.reviewJobs.index
-      ? {
-          state: state.reviewJobs.index.status === "failed" ? "error" as const : ["pending", "running", "retry_wait"].includes(state.reviewJobs.index.status) ? "busy" as const : "idle" as const,
-          label: state.reviewJobs.index.status === "failed" ? "索引失败" : ["pending", "running", "retry_wait"].includes(state.reviewJobs.index.status) ? "索引处理中" : "索引已完成",
-          level: null,
-          detail: state.reviewJobs.index.errorMessage ?? null,
-        }
-      : { state: "idle" as const, label: "索引待开始", level: null, detail: null },
+    minutes: reviewIndicator(state.reviewJobs.minutes, "纪要", meetingEnded ? "纪要待开始" : "会中待命"),
+    index: reviewIndicator(state.reviewJobs.index, "索引", "索引待开始"),
   };
   const captureHealth = captureHealthSummary(sessionState, inputIndicator, asrIndicator, llmIndicator);
+  const totalSegmentCount = state.archivedSegmentCount + state.segments.length;
+  const isActivelyRecording = !meetingEnded && localCaptureActive && microphone.state.phase === "recording";
+
+  const showWeakAudioHint = isActivelyRecording && weakInput && sustainedWeakInput;
+  const telemetryTone = sessionState === "error" || state.connection === "offline"
+    ? "error"
+    : showWeakAudioHint || sessionState === "paused" || sessionState === "reconnecting"
+      ? "warning"
+      : "normal";
+  const telemetryMeterScale = microphone.state.phase === "recording"
+    ? Math.min(1, Math.max(0.05, microphone.state.inputLevel * 4.5))
+    : 0;
+  const telemetryLevelLabel = microphone.state.phase === "paused"
+    ? "已暂停"
+    : microphone.state.inputLevelAvailable === false
+      ? "音频已接入"
+      : showWeakAudioHint
+        ? "声音持续偏弱，请靠近麦克风或检查设备"
+        : microphone.state.inputLevel >= 0.035
+          ? "检测到声音"
+          : "当前较安静";
 
   return (
     <div className={`product-app ${meetingEnded ? "product-app--review" : "product-app--live"}`}>
@@ -765,12 +812,12 @@ export function LiveMeetingWorkbench({
               focusMeetingPanel("coach", true);
             }}
           >
-            跳到实时教练
+            跳到{assistantPanelLabel}
           </a>
         </nav>
       ) : null}
       <ProductNavigation active="live" onOpenMeetings={onBackToMeetings} onOpenNotes={onOpenNotes} onOpenCapabilities={onOpenCapabilities} onOpenKnowledge={onOpenKnowledge} activeMeeting={activeMeeting} onOpenActiveMeeting={onOpenActiveMeeting} />
-      <div className={`workbench-shell${nativeSystemAudioHealth || transcriptBackfill || canStartCapture || otherMeetingCapturing || remoteCaptureActive ? " workbench-shell--status-band" : ""}`}>
+      <div className={`workbench-shell${nativeSystemAudioHealth || transcriptBackfill || canStartCapture || otherMeetingCapturing || remoteCaptureActive || (!meetingEnded && localCaptureActive) ? " workbench-shell--status-band" : ""}`}>
       <header className="app-header">
         <div className="meeting-identity">
           {onBackToMeetings ? (
@@ -798,10 +845,13 @@ export function LiveMeetingWorkbench({
               />
               <div className="meeting-header-meta" aria-label="会议基本信息">
                 <span className="meeting-header-updated-at" aria-label={`最近更新 ${formatMeetingDate(state.updatedAtMs)}`}><CalendarDays size={12} aria-hidden="true" />最近更新 {formatMeetingDate(state.updatedAtMs)}</span>
-                <span><Clock3 size={12} />{formatElapsed(elapsedMs)}</span>
-                <span><FileText size={12} />{state.archivedSegmentCount + state.segments.length} 段文字</span>
-                <span><Users size={12} />{state.speakers.length || 1} 个说话人</span>
-                {!importedRecording ? <span aria-label="本场主要帮助">{(profileRead?.meetingId === meetingId && profileRead.status === "ready" ? profileRead.value : state.liveAnalysisProfile) === "participation" ? "帮助我参与讨论" : "优先回答听到的问题"}</span> : null}
+                <span><FileText size={12} />{totalSegmentCount} 段文字</span>
+                {totalSegmentCount > 0 && state.speakers.length > 0 ? (
+                  <span><Users size={12} />{state.speakers.length} 个说话人</span>
+                ) : null}
+                {!importedRecording && reportedCoachRuntime.reason !== "disabled_by_setting" ? (
+                  <span aria-label="本场主要帮助">{(profileRead?.meetingId === meetingId && profileRead.status === "ready" ? profileRead.value : state.liveAnalysisProfile) === "participation" ? "帮助我参与讨论" : "优先回答听到的问题"}</span>
+                ) : null}
               </div>
           </div>
         </div>
@@ -827,7 +877,9 @@ export function LiveMeetingWorkbench({
 
         <div className="header-actions">
           {materialsApi ? <MeetingAttachments api={materialsApi} meetingId={meetingId} materialSet={materialSet?.meeting_id === meetingId ? materialSet : null} onSetChange={setMaterialSet} source={initialAttachmentSource} onSourceClosed={onAttachmentSourceClosed} onChanged={() => { setPreparationRefreshKey((n) => n + 1); void actions.refresh(); }} /> : null}
-          <ProviderSettingsControl />
+          <ProviderSettingsControl onFeatureChanged={() => {
+            void actions.refresh().catch(() => setMessage("设置已保存，重新打开会议可刷新当前视图。"));
+          }} />
           {localCaptureActive
           && microphone.state.phase !== "stopping"
           && microphone.supportsPause !== false ? (
@@ -857,8 +909,62 @@ export function LiveMeetingWorkbench({
         </div>
       </header>
 
-      {nativeSystemAudioHealth || transcriptBackfill || canStartCapture || otherMeetingCapturing || remoteCaptureActive ? (
+      {nativeSystemAudioHealth || transcriptBackfill || canStartCapture || otherMeetingCapturing || remoteCaptureActive || (!meetingEnded && localCaptureActive) ? (
         <div className="meeting-status-bands">
+        {!meetingEnded && localCaptureActive ? (
+          <div
+            className={`live-capture-telemetry${telemetryTone !== "normal" ? ` live-capture-telemetry--${telemetryTone}` : ""}`}
+            role="status"
+            aria-live="polite"
+            aria-label="实时收音与转写状态"
+          >
+            <div className="live-telemetry__group">
+              <span className="live-telemetry__item">
+                <span
+                  className={`live-telemetry__dot${microphone.state.phase === "recording" ? " live-telemetry__dot--active" : microphone.state.phase === "paused" ? " live-telemetry__dot--paused" : " live-telemetry__dot--busy"}`}
+                  aria-hidden="true"
+                />
+                <strong>
+                  {microphone.state.phase === "paused"
+                    ? "录音已暂停"
+                    : microphone.state.phase === "reconnecting"
+                      ? "连接恢复中"
+                      : microphone.state.phase === "recording"
+                        ? "正在录音"
+                        : "正在准备录音"}
+                </strong>
+              </span>
+              <span className="live-telemetry__sep" aria-hidden="true">|</span>
+              <span className="live-telemetry__item live-telemetry__meter">
+                <Mic size={13} aria-hidden="true" />
+                {microphone.state.inputLevelAvailable !== false ? (
+                  <span className="live-telemetry__meter-track" aria-hidden="true">
+                    <span className="live-telemetry__meter-fill" style={{ transform: `scaleX(${telemetryMeterScale})` }} />
+                  </span>
+                ) : null}
+                <span>{telemetryLevelLabel}</span>
+              </span>
+              <span className="live-telemetry__sep" aria-hidden="true">|</span>
+              <span className="live-telemetry__item live-telemetry__time">
+                <Clock3 size={13} aria-hidden="true" />
+                已录 {formatElapsed(elapsedMs)}
+              </span>
+              <span className="live-telemetry__sep" aria-hidden="true">|</span>
+              <span className="live-telemetry__item">
+                转写：{asrIndicator.label}
+              </span>
+            </div>
+            <div className="live-telemetry__actions">
+              <button
+                type="button"
+                className="live-telemetry__link"
+                onClick={() => setDiagnosticsOpen(true)}
+              >
+                运行详情
+              </button>
+            </div>
+          </div>
+        ) : null}
         {canStartCapture ? (
           <div className="capture-inactive-status" role="alert" aria-live="polite">
             <AlertCircle size={17} aria-hidden="true" />
@@ -944,6 +1050,7 @@ export function LiveMeetingWorkbench({
       ) : null}
 
       {state.importJob ? <ImportedRecordingStatus key={meetingId} job={state.importJob}
+        originalUrl={api.importOriginalUrl?.(meetingId)}
         onRefresh={actions.refresh}
         onRetry={async () => {
           await api.retryImportJob(meetingId);
@@ -952,6 +1059,7 @@ export function LiveMeetingWorkbench({
         }} /> : null}
       {meetingEnded ? (
         <ReviewWorkspace
+          api={api}
           recoveryApi={recoveryApi}
           onKnowledgeSource={onKnowledgeSource}
           knowledgeApi={knowledgeApi} projectApi={projectApi} reconcileApi={reconcileApi} onOpenKnowledgeDocument={onOpenKnowledgeDocument} onOpenProjectProposals={onOpenProjectProposals}
@@ -962,14 +1070,14 @@ export function LiveMeetingWorkbench({
           onSaveDocument={(kind, expectedRevision, content) =>
             api.saveReviewDocument(meetingId, kind, expectedRevision, content)}
           onLoadDocumentRevisions={(kind) => api.getDocumentRevisions(meetingId, kind)}
-          onRegenerateDocument={(kind) => api.regenerateDocument(meetingId, kind)}
-          onRetryReviewJob={(kind) => api.retryReviewJob(meetingId, kind)}
+          onRegenerateDocument={(kind) => api.regenerateDocument(meetingId, kind, undefined, state.reviewJobs[kind === "transcript" ? "index" : "minutes"]?.id ?? null)}
+          onRetryReviewJob={(kind) => api.retryReviewJob(meetingId, kind, undefined, state.reviewJobs[kind]?.id ?? null)}
           onRetryTranscriptCorrection={() => api.retryTranscriptCorrection(meetingId)}
           onRenameSpeaker={actions.renameSpeaker}
           onRefresh={actions.refresh}
         />
       ) : (
-        <MeetingSplitPane>
+        <MeetingSplitPane aiCollapsed={aiPanelCollapsed}>
           <div className="meeting-mobile-view-switch" role="group" aria-label="会中视图">
             <button
               type="button"
@@ -985,7 +1093,7 @@ export function LiveMeetingWorkbench({
               aria-controls="meeting-mobile-panel-coach"
               onClick={() => focusMeetingPanel("coach", true)}
             >
-              <Lightbulb size={15} />实时教练
+              <Lightbulb size={15} />{assistantPanelLabel}
             </button>
           </div>
           <section
@@ -994,6 +1102,17 @@ export function LiveMeetingWorkbench({
             aria-label="会议文字视图"
             tabIndex={-1}
           >
+            {aiPanelCollapsed ? (
+              <button
+                type="button"
+                className="meeting-ai-expand-fab"
+                onClick={() => focusMeetingPanel("coach", true)}
+                aria-label={`展开${assistantPanelLabel}面板`}
+              >
+                <PanelRightOpen size={15} aria-hidden="true" />
+                <span>展开{assistantPanelLabel}</span>
+              </button>
+            ) : null}
             {evidenceReturnAvailable ? (
               <button
                 className="evidence-return-control"
@@ -1001,7 +1120,7 @@ export function LiveMeetingWorkbench({
                 onClick={() => focusMeetingPanel("coach")}
               >
                 <ArrowLeft size={15} />
-                返回实时教练
+                返回{assistantPanelLabel}
               </button>
             ) : null}
             <TranscriptPane
@@ -1019,7 +1138,6 @@ export function LiveMeetingWorkbench({
                 setTranscriptSelection(selection);
                 setAskSelectionAction(action);
                 setAskSelectionNonce((current) => current + 1);
-                setEvidenceReturnAvailable(false);
                 focusMeetingPanel("coach", true);
               }}
               onSaveSelection={async (selection) => {
@@ -1043,9 +1161,24 @@ export function LiveMeetingWorkbench({
           <section
             id="meeting-mobile-panel-coach"
             className={`meeting-view-panel meeting-view-panel--coach${mobileMeetingView === "coach" ? " is-selected" : ""}`}
-            aria-label="实时教练视图"
+            aria-label={`${assistantPanelLabel}视图`}
             tabIndex={-1}
           >
+            <div className="meeting-ai-collapse-bar">
+              <button
+                type="button"
+                className="meeting-ai-toggle-btn"
+                onClick={() => {
+                  setAiPanelCollapsed(true);
+                  focusMeetingPanel("transcript", true);
+                }}
+                aria-label={`收起${assistantPanelLabel}面板`}
+                title="收起右侧面板，专注查看会议文字"
+              >
+                <PanelRightClose size={14} aria-hidden="true" />
+                <span>收起</span>
+              </button>
+            </div>
             <AiWorkspace
               projectApi={projectApi}
               memoryApi={memoryApi}

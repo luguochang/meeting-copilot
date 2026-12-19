@@ -163,11 +163,7 @@ def test_run_once_explicit_unmetered_allows_correction_without_rates(monkeypatch
 
         assert response.status_code == 200, response.text
         assert response.json()["called"] is True
-        assert provider_calls == [
-            "<<<MC_SEGMENT:0001:corr_seg_1>>>\n"
-            "接口先灰度百分之五。\n"
-            "<<<MC_END:0001>>>"
-        ]
+        assert provider_calls == ["接口先灰度百分之五。"]
     finally:
         ws.send_text("END")
         context.__exit__(None, None, None)
@@ -717,7 +713,7 @@ def test_partial_correction_keeps_accepted_revision_and_reports_rejected_segment
         second_marker = "<<<MC_SEGMENT:0002:corr_seg_2>>>"
         if first_marker not in raw:
             assert "灰度" in kwargs["read_only_context"]
-            return raw.replace(raw.splitlines()[1], "完全不同的事实。"), {"total_tokens": 3}, False
+            return "完全不同的事实。", {"total_tokens": 3}, False
         first = raw.split(first_marker, 1)[1].split("<<<MC_END:0001>>>", 1)[0].strip()
         return (
             "\n".join(
@@ -1042,34 +1038,53 @@ def test_two_app_instances_atomically_claim_one_realtime_correction_batch(monkey
         context.__exit__(None, None, None)
 
 
-def test_realtime_correction_rejects_batch_when_markers_are_not_preserved(monkeypatch, tmp_path):
+def test_ambiguous_batch_is_rejected_then_each_target_is_corrected_separately(monkeypatch, tmp_path):
     _configure_llm(monkeypatch)
+    calls = []
+
+    def correct(raw, cfg, **kwargs):
+        calls.append(raw)
+        if len(calls) == 1:
+            return "接口先灰度百分之五。", {"total_tokens": 3}, False
+        return raw.replace("百分之五", "5%"), {"total_tokens": 3}, False
+
+    monkeypatch.setattr(asr_correct, "correct_transcript", correct)
     monkeypatch.setattr(
-        asr_correct,
-        "correct_transcript",
-        lambda raw, cfg, **kwargs: ("没有任何分隔符的输出", {"total_tokens": 3}, False),
+        asr_stream, "get_recognizer", lambda sid: _TwoSegmentCorrectionRecognizer(sid, "unused"),
     )
     client = TestClient(create_app(data_dir=tmp_path))
     _enable_l2(client)
-    context, ws = _start_live_session(
-        monkeypatch,
-        client,
-        "correction_mapping_reject",
-        "接口先恢度百分之五，如果错误率超过百分之零点一就回滚。",
+    context = client.websocket_connect(
+        "/live/asr/stream/ws/correction_mapping_reject?audio_source=browser_live_mic",
     )
+    ws = context.__enter__()
     try:
-        response = client.post(
-            "/live/asr/sessions/correction_mapping_reject/realtime-corrections/run-once",
-            json={"force": True},
-        )
+        ws.send_bytes(b"\x00" * 3200)
+        assert len(_receive_final_events(ws, 2)) == 2
+        route = "/live/asr/sessions/correction_mapping_reject/realtime-corrections/run-once"
+        response = client.post(route, json={"force": True})
         assert response.status_code == 200
         body = response.json()
         assert body["called"] is True
         assert body["revision_count"] == 0
         assert body["status"]["status"] == "mapping_rejected"
-        assert body["status"]["rejection_reasons"] == {"corr_seg_1": "batch_mapping_invalid"}
+        assert body["status"]["rejection_reasons"] == {
+            "corr_seg_1": "batch_mapping_invalid", "corr_seg_2": "batch_mapping_invalid",
+        }
         fetched = client.get("/live/asr/sessions/correction_mapping_reject/events").json()
         assert not any(event.get("event_type") == "transcript_revision" for event in fetched["events"])
+        for segment_id, original in [
+            ("corr_seg_1", "接口先灰度百分之五。"),
+            ("corr_seg_2", "第二个接口先灰度百分之五。"),
+        ]:
+            repaired = client.post(route, json={"force": True}).json()
+            assert repaired["gate"]["segment_ids"] == [segment_id]
+            assert calls[-1] == original
+            revision, = repaired["transcript_revisions"]
+            assert revision["payload"]["supersedes_segment_id"] == segment_id
+            assert revision["payload"]["text"] == original.replace("百分之五", "5%")
+        assert client.post(route, json={"force": True}).json()["called"] is False
+        assert len(calls) == 3
     finally:
         ws.send_text("END")
         context.__exit__(None, None, None)
@@ -1213,8 +1228,7 @@ def test_semantic_quality_blocker_is_recovered_before_formal_suggestion(
     )
 
     def correct_batch(raw, cfg, **kwargs):
-        lines = raw.splitlines()
-        return raw.replace(lines[1], corrected_text, 1), {"total_tokens": 42}, False
+        return corrected_text, {"total_tokens": 42}, False
 
     monkeypatch.setattr(asr_correct, "correct_transcript", correct_batch)
 

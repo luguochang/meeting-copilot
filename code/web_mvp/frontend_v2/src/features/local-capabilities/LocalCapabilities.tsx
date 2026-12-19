@@ -84,6 +84,9 @@ export function LocalCapabilities({
   onOpenActiveMeeting,
 }: LocalCapabilitiesProps) {
   const [status, setStatus] = useState<LocalCapabilityStatus | null>(null);
+  const [modelProfile, setModelProfile] = useState("live");
+  const [copyMessage, setCopyMessage] = useState("");
+  const startCommand = `uv run --project code/web_mvp/backend python tools/web_quality.py start --profile ${modelProfile} --prepare-models`;
   const [loading, setLoading] = useState(true);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
@@ -238,6 +241,56 @@ export function LocalCapabilities({
           </div>
         </section>
 
+        {status?.deploymentMode === "source" && !importReady ? (
+          <section className="capabilities-import" aria-labelledby="source-models-title">
+            <div className="capabilities-section-heading">
+              <div>
+                <h2 id="source-models-title">安装源码版语音模型</h2>
+                <p>在含有 tools/web_quality.py 的仓库根目录打开 PowerShell，先按 docs/web-deployment.md 安装运行环境。</p>
+              </div>
+            </div>
+            <div className="capabilities-profile-cards" aria-label="模型档位说明">
+              <div
+                className={`capabilities-profile-card${modelProfile === "live" ? " is-active" : ""}`}
+                onClick={() => { setModelProfile("live"); setCopyMessage(""); }}
+              >
+                <strong>推荐 · 实时转写轻量包（约 0.83 GiB）</strong>
+                <span>满足日常实时开会与转文字，占用低、启动快。</span>
+              </div>
+              <div
+                className={`capabilities-profile-card${modelProfile === "full" ? " is-active" : ""}`}
+                onClick={() => { setModelProfile("full"); setCopyMessage(""); }}
+              >
+                <strong>完整能力包（约 2.9 GiB）</strong>
+                <span>包含实时转写、音频导入、本地精修与说话人配套模型。</span>
+              </div>
+            </div>
+            <label>模型配置{" "}
+              <select value={modelProfile} onChange={(event) => { setModelProfile(event.target.value); setCopyMessage(""); }}>
+                <option value="live">实时转写 · 约 0.83 GiB</option>
+                <option value="full">完整功能 · 约 2.9 GiB</option>
+              </select>
+            </label>
+            <p>{modelProfile === "live" ? "安装实时识别模型。已有 AI 配置可用于文字校对。"
+              : "安装实时识别、文件转写、精修和说话人模型；请先安装文档中的 Pi bridge 依赖。"}</p>
+            <div className="capabilities-command-box">
+              <code style={{ overflowWrap: "anywhere" }}>{startCommand}</code>
+            </div>
+            <div className="capability-import-actions">
+              <span>命令会校验已有模型，下载缺失文件后检查并启动工作台。</span>
+              <button className="secondary-button" type="button" onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(startCommand);
+                  setCopyMessage("启动命令已复制");
+                } catch {
+                  setCopyMessage("请手动选中上方命令并复制");
+                }
+              }}>复制启动命令</button>
+            </div>
+            {copyMessage ? <span role="status">{copyMessage}</span> : null}
+            <p>默认模型目录为 <code>data/local_runtime/web-models</code>。已有同结构模型可在命令末尾添加 <code>--model-root "D:/Talktrace/models" --local-only</code>。录音与运行环境另占空间。</p>
+          </section>
+        ) : (
         <section className="capabilities-import" aria-labelledby="capability-import-title">
           <div className="capabilities-section-heading">
             <div>
@@ -308,6 +361,7 @@ export function LocalCapabilities({
           </div>
           {error ? <p className="capability-import-error" role="alert"><TriangleAlert size={16} />{error}</p> : null}
         </section>
+        )}
       </main>
     </div>
   );

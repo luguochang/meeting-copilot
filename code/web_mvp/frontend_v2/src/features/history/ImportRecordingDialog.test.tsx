@@ -24,6 +24,36 @@ afterEach(() => {
 });
 
 describe("ImportRecordingDialog", () => {
+  it("checks only the selected format and can save the original during a pending or failed check", async () => {
+    const user = userEvent.setup();
+    let complete!: (value: {state: string; message: string}) => void;
+    const readiness = { getImportReadiness: vi.fn().mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }))
+      .mockRejectedValueOnce(new Error("状态查询失败")) };
+    const onImport = vi.fn().mockResolvedValue({ meetingId: "import-meeting-1", job: job({ status: "deferred" }) });
+    render(<ImportRecordingDialog open onClose={vi.fn()} onOpenMeeting={vi.fn()} onReadImportJob={vi.fn()}
+      onRetryImport={vi.fn()} onImport={onImport} readinessApi={readiness} />);
+    expect(readiness.getImportReadiness).not.toHaveBeenCalled();
+    await user.upload(screen.getByLabelText("选择要导入的录音文件"), new File(["one"], "第一.wav"));
+    expect(screen.getByRole("button", { name: "保存原件，稍后转写" })).toBeEnabled();
+    const second = new File(["two"], "第二.mp3");
+    await user.upload(screen.getByLabelText("选择要导入的录音文件"), second);
+    expect(await screen.findByText(/暂时无法检查本机文件转写能力/)).toBeVisible();
+    expect(readiness.getImportReadiness).toHaveBeenLastCalledWith("mp3", expect.any(AbortSignal));
+    await act(async () => complete({ state: "ready", message: "旧文件检查结果" }));
+    expect(screen.queryByText("旧文件检查结果")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "保存原件，稍后转写" }));
+    expect(onImport).toHaveBeenCalledWith(second, "第二", true);
+    expect(screen.getByRole("status")).toHaveTextContent("原件已保存，等待转写");
+  });
+  it("does not report background processing for a terminated import without a stored error message", async () => {
+    const user = userEvent.setup();
+    render(<ImportRecordingDialog open onClose={vi.fn()} onOpenMeeting={vi.fn()} onReadImportJob={vi.fn()} onRetryImport={vi.fn()}
+      onImport={vi.fn().mockResolvedValue({ meetingId: "import-meeting-1", job: job({ status: "cancelled" }) })} />);
+    await user.upload(screen.getByLabelText("选择要导入的录音文件"), new File(["sample"], "会议.wav"));
+    await user.click(screen.getByRole("button", { name: "开始导入" }));
+    expect(await screen.findByText("录音导入需要处理")).toBeVisible();
+    expect(screen.getByRole("status")).not.toHaveTextContent("后台任务会继续运行");
+  });
   it("does not allow Escape or close controls to interrupt an active upload", async () => {
     let resolveImport!: (value: { meetingId: string; job: ImportJob }) => void;
     const importing = new Promise<{ meetingId: string; job: ImportJob }>((resolve) => {

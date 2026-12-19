@@ -51,31 +51,53 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function panel() {
-  return render(<MeetingPreflightDialog open busy={false} onCancel={onCancel} onStart={onStart} />);
+  return render(<MeetingPreflightDialog open busy={false} initialCorrectionMode="local_and_llm" onCancel={onCancel} onStart={onStart} />);
 }
 
 function postCalls() { return fetchMock.mock.calls.filter(([url, init]) => url === "/providers/asr/prewarm" && init?.method === "POST"); }
 
 describe("explicit local ASR preparation", () => {
+  it("puts recording and consent before closed optional settings", async () => {
+    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
+    const check = screen.getByRole("button", { name: "检查麦克风" });
+    const consent = screen.getByLabelText("我已告知参会者并确认可以录音");
+    const options = await screen.findByText("转写设置");
+    expect(check.compareDocumentPosition(consent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(consent.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(options.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("运行详情").closest("details")).not.toHaveAttribute("open");
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("defaults a new meeting to lightweight transcription without offline preparation", async () => {
+    capabilityReply = async () => response({}, 503);
+    render(<MeetingPreflightDialog open busy={false} onCancel={onCancel} onStart={onStart} />);
+    const option = await screen.findByRole("radio", { name: "轻量转写" });
+    expect(option).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByRole("button", { name: "准备离线识别" })).not.toBeInTheDocument();
+    expect(screen.queryByText("重新检查校对模式和资源")).not.toBeInTheDocument();
+    expect(postCalls()).toHaveLength(0);
+  });
+
   it("shows actual memory thresholds and the LLM-only fallback instead of claiming local readiness", async () => {
     capabilityReply = async () => response({ ...correctionCapabilityFixture(), effective_mode: "llm_only", recommended_mode: "llm_only", fallback_reason: "asr_capacity_unavailable",
       local_refinement: { available: false, worker_ready: false, reason: "asr_capacity_unavailable" },
       memory: { ...correctionCapabilityFixture().memory, commit_available_bytes: 7_200_000_000, physical_available_bytes: 600_000_000 } });
     panel();
-    expect(await screen.findByText("本场将使用：仅大模型校对")).toBeVisible();
+    expect(await screen.findByText("本场将使用：轻量转写")).toBeVisible();
     expect(screen.getByText(/可用内存未达到本地精修要求/)).toBeVisible();
     expect(screen.getByText("可用提交内存 6.71 GiB / 离线精修门槛 8.00 GiB")).toBeVisible();
     expect(screen.getByText(/可用物理内存 0.56 GiB \/ 离线精修门槛 1.00 GiB/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "准备离线识别" })).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "本地精修＋大模型校对" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "本地精修" })).toHaveAttribute("aria-checked", "true");
     expect(postCalls()).toHaveLength(0); expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
   });
 
   it("switches mode through read-only preflight and uses correction-specific configuration", async () => {
     capabilityReply = async (url) => response({ ...correctionCapabilityFixture(requestedCorrectionMode(url)), llm_correction: { enabled: true, configured: false } });
     panel(); await screen.findByRole("button", { name: "准备离线识别" });
-    fireEvent.click(screen.getByRole("radio", { name: "仅大模型校对" }));
-    expect(await screen.findByText("本场将使用：仅大模型校对")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "轻量转写" }));
+    expect(await screen.findByText("本场将使用：轻量转写")).toBeVisible();
     expect(screen.getByText(/大模型校对缺少配置/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "准备离线识别" })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("correction_mode=llm_only"))).toBe(true);
@@ -100,19 +122,20 @@ describe("explicit local ASR preparation", () => {
     };
     panel();
     expect(await screen.findByText(/暂时无法确认本机可用内存；请重新检查/)).toBeVisible();
-    expect(screen.queryByText("本场将使用：仅大模型校对")).not.toBeInTheDocument();
+    expect(screen.queryByText("本场将使用：轻量转写")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "开始会议" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("radio", { name: "仅大模型校对" }));
-    expect(await screen.findByText("本场将使用：仅大模型校对")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "轻量转写" }));
+    expect(await screen.findByText("本场将使用：轻量转写")).toBeVisible();
     expect(screen.queryByText(/暂时无法确认本机可用内存；请重新检查/)).not.toBeInTheDocument();
     expect(postCalls()).toHaveLength(0);
   });
 
   it("preserves the stored LLM-only choice when an existing meeting is locked", async () => {
     render(<MeetingPreflightDialog open busy={false} initialCorrectionMode="llm_only" liveAnalysisProfileLocked onCancel={onCancel} onStart={onStart} />);
-    expect(await screen.findByText("本场将使用：仅大模型校对")).toBeVisible();
-    expect(screen.getByRole("radio", { name: "仅大模型校对" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("radio", { name: "本地精修＋大模型校对" })).toBeDisabled();
+    fireEvent.click(screen.getByText("转写设置"));
+    expect(await screen.findByText("本场将使用：轻量转写")).toBeVisible();
+    expect(screen.getByRole("radio", { name: "轻量转写" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "本地精修" })).toBeDisabled();
     expect(postCalls()).toHaveLength(0);
   });
 
@@ -221,7 +244,7 @@ describe("explicit local ASR preparation", () => {
     expect(onCancel).toHaveBeenCalledOnce();
     expect((postCalls()[0][1].signal as AbortSignal).aborted).toBe(true);
     view.rerender(<MeetingPreflightDialog open={false} busy={false} onCancel={onCancel} onStart={onStart} />);
-    view.rerender(<MeetingPreflightDialog open busy={false} onCancel={onCancel} onStart={onStart} />);
+    view.rerender(<MeetingPreflightDialog open busy={false} onCancel={onCancel} onStart={onStart} initialCorrectionMode="local_and_llm" />);
     await screen.findByText("离线精修进程尚未就绪");
     await act(async () => finish(response({ ok: true })));
     expect(screen.queryByText("离线精修进程已就绪")).not.toBeInTheDocument();

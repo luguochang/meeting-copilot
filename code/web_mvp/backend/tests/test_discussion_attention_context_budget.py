@@ -130,7 +130,13 @@ def test_native_larger_attention_compacts_history_without_losing_latest_state(st
     assert p.list_transcript_segments("review", limit=1000) == before
     after = {row["entity_id"]: dict(row) for row in p._conn.execute("SELECT * FROM meeting_entities WHERE meeting_id='review'")}
     assert all(after[item["entity_id"]] == item for item in entities)
-    assert result["applied"]["state_change_count"] == int(add_fact)
+    assert result["state_projection"]["accepted_operation_count"] == int(add_fact)
+    assert result["applied"]["state_change_count"] == 0
+    assert after.keys() == {item["entity_id"] for item in entities}
+    if add_fact:
+        fact = next(item for item in context["constraints"] if item["id"] == "new-bound")
+        assert fact["kind"] == "decision_fact"
+        assert fact["evidence"] == [{"segment_id": "s9", "revision": 1, "evidence_hash": "h9"}]
     assert packets[0]["state_task"]["pending_segment_ids"] == ["s8", "s9"]
     assert result["applied"]["coach_intervention"] is None
 

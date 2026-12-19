@@ -28,9 +28,9 @@ def review_app(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(app_module.llm_service.LlmConfig, "from_env", classmethod(lambda _cls: config))
     monkeypatch.setattr(app_module.llm_service, "build_minutes_artifact",
-                        lambda *_a: ("# 新纪要", STRUCTURED, USAGE, False))
+                        lambda *_a, **_kw: ("# 新纪要", STRUCTURED, USAGE, False))
     monkeypatch.setattr(app_module.llm_service, "build_approach_cards",
-                        lambda *_a: ([CARD], USAGE, False))
+                        lambda *_a, **_kw: ([CARD], USAGE, False))
     app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
     p = app.state.v2_persistence
     now = time.time_ns() // 1_000_000
@@ -109,7 +109,7 @@ def test_native_response_cannot_publish_after_claim_or_source_changes(review_app
     job = claim(app, kind)
     entered, release = Event(), Event()
 
-    def blocked(*_args):
+    def blocked(*_args, **_kwargs):
         entered.set()
         assert release.wait(3)
         return ("# 新纪要", STRUCTURED, USAGE, False) if kind == "minutes" else ([CARD], USAGE, False)
@@ -151,7 +151,7 @@ def test_executor_timeout_cannot_publish_from_late_sync_thread(review_app, monke
     job = claim(app, kind)
     entered, release, finished = Event(), Event(), Event()
 
-    def blocked(*_args):
+    def blocked(*_args, **_kwargs):
         entered.set()
         assert release.wait(3)
         return ("# 超时新稿", STRUCTURED, USAGE, False) if kind == "minutes" else ([CARD], USAGE, False)
@@ -398,6 +398,56 @@ def test_completed_projection_publishes_ready_review_without_correction_degradat
     }
 
 
+@pytest.mark.parametrize("coverage,reason", [
+    ("six_no_change", None),
+    ("only_alias", "correction_no_verified_segments"),
+    ("only_alias_job", "correction_has_no_successful_job"),
+    ("all_rejected", "correction_no_verified_segments"),
+    ("missing_one", "correction_partial_coverage"),
+])
+def test_minutes_checks_canonical_segments_after_no_change_retry(review_app, coverage, reason):
+    app = review_app
+    p = app.state.v2_persistence
+    canonical = [f"s{i}" for i in range(1, 7)]
+    for i, segment_id in enumerate([*canonical[1:], "legacy_s6"], 2):
+        p.commit_final_and_enqueue(
+            meeting_id="review", final_id=f"final-{i}", segment_id=segment_id, text=f"核对事项{i}。",
+            normalized_text=f"核对事项{i}。", started_at_ms=i * 1000, ended_at_ms=(i + 1) * 1000,
+            evidence_hash=f"hash-{i}", now_ms=app.state.test_clock[0], enqueue_answer=False,
+        )
+    with p._write_transaction():
+        p._conn.execute("UPDATE transcript_segments SET duplicate_of_segment_id='s6' "
+                        "WHERE meeting_id='review' AND segment_id='legacy_s6'")
+        p._conn.execute("UPDATE jobs SET status='cancelled' WHERE meeting_id='review' AND kind='correction'")
+        p._conn.execute("UPDATE jobs SET status='succeeded' WHERE meeting_id='review' AND kind='correction' "
+                        "AND evidence_segment_id IN ('s6','legacy_s6')")
+        if coverage == "only_alias_job":
+            p._conn.execute("UPDATE jobs SET status='cancelled' WHERE meeting_id='review' AND kind='correction' "
+                            "AND evidence_segment_id='s6'")
+        if coverage == "missing_one":
+            # A canonical source can survive without its own durable correction job.
+            p._conn.execute("DELETE FROM jobs WHERE meeting_id='review' AND kind='correction' AND evidence_segment_id='s4'")
+    processed = list(canonical)
+    if coverage == "only_alias":
+        processed = ["legacy_s6"]
+    elif coverage == "missing_one":
+        processed.remove("s4")
+    if coverage != "only_alias_job":
+        app.state.asr_live_repository.update("review", lambda old: {
+            **old, "realtime_transcript_correction": {
+                "status": "no_revision_needed", "processed_segment_ids": processed,
+                "rejected_segment_ids": canonical if coverage == "all_rejected" else [],
+            },
+        })
+    result = complete_native_review_job(app, "minutes")
+    assert result["degraded"] is False
+    assert result["correction_degraded"] is (reason is not None)
+    assert result["correction_degraded_reason"] == reason
+    snapshot = p.get_snapshot("review")
+    assert snapshot["minutes"]["status"] == ("degraded" if reason else "ready")
+    assert snapshot["review_jobs"]["minutes"]["output"].get("correction_degraded_reason") == reason
+
+
 def test_review_failure_has_priority_over_pending_job_and_degraded_saved_minutes(review_app):
     app = review_app
     p = app.state.v2_persistence
@@ -544,7 +594,7 @@ def test_old_executor_attempt_cannot_fail_new_claim_by_same_worker(review_app, m
     before = products(app)
     entered, release = Event(), Event()
 
-    def blocked(*_args):
+    def blocked(*_args, **_kwargs):
         entered.set()
         assert release.wait(3)
         return "# 不应发布", STRUCTURED, USAGE, False

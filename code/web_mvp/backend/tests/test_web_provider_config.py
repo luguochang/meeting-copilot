@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from meeting_copilot_web_mvp import llm_service
@@ -77,6 +79,70 @@ def test_web_provider_config_requires_a_key_for_first_save(monkeypatch, tmp_path
         )
     assert response.status_code == 422
     assert response.json()["detail"]["error"] == "api_key_required"
+
+
+@pytest.mark.parametrize(("saved", "draft", "expected"), [
+    ("http://127.0.0.1:80", "http://127.0.0.1/v1/", True),
+    ("http://127.0.0.1:443", "https://127.0.0.1:443", False),
+    ("https://[::1]:8111/relay", "https://[::1]:8111/v1/", True),
+    ("https://relay.example", "https://relay.example:invalid", False),
+])
+def test_web_provider_origin_compares_scheme_host_and_effective_port(saved, draft, expected):
+    assert llm_service.same_provider_origin(saved, draft) is expected
+
+
+@pytest.mark.parametrize("key_source", ["saved", "environment"])
+def test_web_provider_key_stays_with_its_origin_until_replaced(monkeypatch, tmp_path, key_source):
+    _clear_env(monkeypatch)
+    previous = {"base_url": "https://relay.example", "model": "relay-model", "api_style": "responses"}
+    previous_key = "test-relay-only"
+    replacement_key = "test-official-only"
+    if key_source == "environment":
+        monkeypatch.setenv("LLM_GATEWAY_BASE_URL", previous["base_url"])
+        monkeypatch.setenv("LLM_GATEWAY_API_KEY", previous_key)
+        monkeypatch.setenv("LLM_GATEWAY_MODEL", previous["model"])
+        monkeypatch.setenv("LLM_GATEWAY_API_STYLE", previous["api_style"])
+
+    sent = []
+
+    def intercept(_transport, request):
+        sent.append((request.url.host, request.headers["Authorization"]))
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "OK"}}],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+        })
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", intercept)
+    app = create_app(data_dir=tmp_path / "data")
+    with TestClient(app) as client:
+        if key_source == "saved":
+            assert client.put("/providers/config", json={**previous, "api_key": previous_key}).is_success
+        snapshot = app.state.web_provider_config_store.load()
+        supplied = {"model": "deepseek-flash", "api_style": "chat_completions"}
+        for target in ("https://api.deepseek.com/v1", "https://relay.example:8443"):
+            rejected = client.put("/providers/config", json={**supplied, "base_url": target, "api_key": " "})
+            assert rejected.status_code == 422
+            assert rejected.json()["detail"]["error"] == "api_key_required_for_new_origin"
+            assert previous_key not in rejected.text
+            assert app.state.web_provider_config_store.load() == snapshot
+            runtime = llm_service.LlmConfig.from_env()
+            assert (runtime.base_url, runtime.api_key) == (previous["base_url"], previous_key)
+
+        same = client.put("/providers/config", json={
+            **previous, "base_url": "https://RELAY.example:443/v1/", "model": "updated-model",
+        })
+        assert same.is_success
+        assert app.state.web_provider_config_store.load()["api_key"] == previous_key
+        replaced = client.put("/providers/config", json={
+            **supplied, "base_url": "https://api.deepseek.com/v1/", "api_key": replacement_key,
+        })
+        assert replaced.is_success
+        assert replacement_key not in replaced.text
+        assert sent == []
+        probe = client.post("/providers/llm/probe?scope=text", headers={"x-meeting-copilot-verification": "1"})
+        assert probe.is_success
+        assert sent == [("api.deepseek.com", f"Bearer {replacement_key}")]
+    llm_service.clear_runtime_config()
 
 
 def test_web_provider_config_repairs_metadata_only_record_when_key_is_supplied(monkeypatch, tmp_path):

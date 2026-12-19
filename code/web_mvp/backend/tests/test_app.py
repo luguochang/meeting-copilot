@@ -9,11 +9,13 @@ import sqlite3
 import subprocess
 import time
 import urllib.request
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 import pytest
 
 import meeting_copilot_web_mvp.app as app_module
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp.app import create_app
 from meeting_copilot_web_mvp.asr_live_repository import JsonFileAsrLiveSessionRepository
 from meeting_copilot_web_mvp.degradation_controller import get_degradation_controller
@@ -144,7 +146,7 @@ def test_v2_local_reflex_projects_without_provider_or_pi_budget(
     monkeypatch.setenv("MEETING_COPILOT_PI_LOCAL_REFLEX_FIRST", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
 
     def forbidden_provider_config(_cls):
         raise AssertionError("local reflex must run before Provider configuration")
@@ -279,7 +281,7 @@ def test_v2_transcript_delta_reaches_production_handler(
     monkeypatch.setenv("MEETING_COPILOT_PI_LOCAL_REFLEX_FIRST", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     persistence = app.state.v2_persistence
     committed = persistence.commit_final_and_enqueue(
         meeting_id="transcript-delta-handler-meeting",
@@ -317,7 +319,7 @@ def test_v2_real_asr_owner_gap_reaches_local_reflex_production_handler(
     monkeypatch.setenv("MEETING_COPILOT_PI_LOCAL_REFLEX_FIRST", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     persistence = app.state.v2_persistence
 
     def forbidden_provider_config(_cls):
@@ -390,7 +392,7 @@ def test_v2_local_reflex_rechecks_a_vad_split_close_from_latest_evidence(
     monkeypatch.setenv("MEETING_COPILOT_PI_LOCAL_REFLEX_FIRST", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     persistence = app.state.v2_persistence
 
     def forbidden_provider_config(_cls):
@@ -504,7 +506,7 @@ def test_v2_local_reflex_durable_executor_bypasses_blocked_provider_lane(
     monkeypatch.setenv("MEETING_COPILOT_PI_LOCAL_REFLEX_FIRST", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     persistence = app.state.v2_persistence
     provider_lanes = app.state.provider_lane_registry
     blocker = provider_lanes.try_acquire_realtime("blocked-provider-lane")
@@ -625,7 +627,7 @@ def test_v2_local_reflex_same_kind_active_card_is_silently_suppressed(
     monkeypatch.setenv("MEETING_COPILOT_PI_LOCAL_REFLEX_FIRST", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     persistence = app.state.v2_persistence
     provider_lanes = app.state.provider_lane_registry
 
@@ -1029,7 +1031,7 @@ def test_v2_intelligence_skips_pi_when_only_projection_reserve_remains(
         }
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", fake_intelligence)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
 
     class PiRuntime:
@@ -1118,7 +1120,7 @@ def test_v2_pi_soft_budget_skip_releases_half_open_circuit_permit(
         "RealtimeProviderCircuit",
         lambda **_kwargs: circuit,
     )
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
 
     class PiRuntime:
@@ -1215,7 +1217,7 @@ def test_v2_intelligence_deadline_budget_exhaustion_persists_through_real_worker
         raise AssertionError("deadline-exhausted Pi jobs must skip semantic Provider work")
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", forbidden_intelligence)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
 
     class PiRuntime:
         calls = 0
@@ -1377,20 +1379,41 @@ def test_v2_intelligence_provider_deadline_projects_timeout_instead_of_cancellin
         lambda *_args, **_kwargs: None,
     )
 
+    provider_entered = asyncio.Event()
+    provider_started_ns = None
+    provider_cancelled = False
+
     async def slow_coach(**_kwargs):
-        # Longer than the job's remaining window; asyncio.timeout will cancel
-        # this coroutine and the handler should project a timeout audit.
-        await asyncio.sleep(3.0)
+        nonlocal provider_started_ns, provider_cancelled
+        provider_started_ns = time.monotonic_ns()
+        provider_entered.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            provider_cancelled = True
+            raise
 
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", slow_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.pi_coach_runtime = object()
 
     async def correction_handler(job):
         return {"lane": "correction", "job_id": str(job["id"])}
 
     app.state.v2_correction_job_handler_impl = correction_handler
-    now_ms = time.time_ns() // 1_000_000
+    committed_ns = time.time_ns()
+
+    def provider_clock_ns():
+        # This case targets a request already in flight. Keep queue/SQLite
+        # setup outside its clock, then run the product timeout in real time.
+        if provider_started_ns is None:
+            return committed_ns
+        return committed_ns + (time.monotonic_ns() - provider_started_ns)
+
+    clock = Mock(wraps=time)
+    clock.time_ns.side_effect = provider_clock_ns
+    monkeypatch.setattr(app_module, "time", clock)
+    now_ms = committed_ns // 1_000_000
     committed = app.state.v2_persistence.commit_final_and_enqueue(
         meeting_id="provider-timeout-worker-meeting",
         final_id="provider-timeout-worker-final",
@@ -1408,27 +1431,23 @@ def test_v2_intelligence_provider_deadline_projects_timeout_instead_of_cancellin
     intelligence_job_id = committed["job_ids"]["intelligence"]
     executor = app.state.v2_executor
     assert executor is not None
-
-    async def wait_for_terminal() -> None:
-        deadline = time.perf_counter() + 4.0
-        while True:
-            job = app.state.v2_persistence.get_job(intelligence_job_id)
-            if job["status"] in {"succeeded", "failed", "cancelled"}:
-                return
-            if time.perf_counter() >= deadline:
-                raise AssertionError(f"timeout worker did not settle: {job['status']!r}")
-            await asyncio.sleep(0.01)
+    monkeypatch.setattr(executor, "_now_ms", lambda: provider_clock_ns() // 1_000_000)
 
     async def run_worker() -> None:
         try:
             await executor.start()
-            await wait_for_terminal()
+            await asyncio.wait_for(provider_entered.wait(), timeout=10.0)
+            await _wait_for_v2_job_status(
+                app.state.v2_persistence, intelligence_job_id, "succeeded", timeout_s=10.0,
+            )
         finally:
             await executor.stop()
 
     asyncio.run(run_worker())
     job = app.state.v2_persistence.get_job(intelligence_job_id)
+    assert provider_cancelled
     assert job["status"] == "succeeded"
+    assert job["output"]["coach"]["runtime_used"] == "pi"
     assert job["output"]["coach"]["status"] == "timed_out"
     assert job["output"]["coach"]["status_reason"] == "soft_deadline_exceeded"
     assert job["output"]["coach"]["fallback_error_code"] == "soft_deadline_exceeded"
@@ -1502,7 +1521,7 @@ def test_v2_pi_soft_timeout_preserves_sanitized_bridge_metrics(
         raise error
 
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.pi_coach_runtime = object()
 
     now_ms = original_time_ns() // 1_000_000
@@ -1574,7 +1593,7 @@ def test_v2_pi_realtime_circuit_fast_fails_with_durable_explainable_silence(
         raise AssertionError("open realtime circuit must skip all Provider work for this Pi job")
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", fake_intelligence)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
 
     class PiRuntime:
@@ -1690,7 +1709,7 @@ def test_v2_pi_realtime_circuit_keeps_high_signal_local_reflex_available(
             AssertionError("circuit suppression must not start semantic Provider work")
         ),
     )
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
 
     class PiRuntime:
@@ -2030,7 +2049,7 @@ def test_v2_pi_timeout_keeps_failure_and_projects_owner_gap_local_reflex(
         await asyncio.sleep(3.0)
 
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", slow_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.pi_coach_runtime = object()
     now_ms = time.time_ns() // 1_000_000
     meeting_id = "provider-timeout-owner-gap-meeting"
@@ -2121,7 +2140,7 @@ def test_v2_pi_response_validation_keeps_failure_and_projects_owner_gap_local_re
         return result
 
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", rejected_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.pi_coach_runtime = object()
     meeting_id = "provider-validation-owner-gap-meeting"
     committed = app.state.v2_persistence.commit_final_and_enqueue(
@@ -2243,7 +2262,7 @@ def test_timeout_local_reflex_can_be_resolved_by_a_later_pi_lifecycle_refresh(
         return result
 
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.pi_coach_runtime = object()
     # The real card remains under the normal local-reflex cooldown.  Advance
     # that clock for this two-phase lifecycle test so the fresh answer reaches
@@ -2342,7 +2361,7 @@ def test_v2_pi_realtime_circuit_suppression_persists_through_real_worker(
         raise AssertionError("an open realtime circuit must suppress semantic Provider work")
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", forbidden_intelligence)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
 
     class PiRuntime:
         calls = 0
@@ -2671,7 +2690,7 @@ def test_v2_pi_priority_does_not_lose_coach_to_slow_semantic_lane(
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", semantic_must_not_run)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_pi_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
 
     finalized_at_ms = time.time_ns() // 1_000_000
@@ -2788,7 +2807,7 @@ def test_v2_user_request_enters_pi_lane_without_fresh_candidate(
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", semantic_must_not_run)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_pi_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
     realtime_identity = app_module._realtime_provider_identity(
         config,
@@ -2957,7 +2976,7 @@ def test_v2_answer_ready_enters_pi_deep_with_committed_fast_answer(
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", semantic_must_not_run)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_pi_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
     persistence = app.state.v2_persistence
     app.state.meeting_preparation_store.save(
@@ -3130,7 +3149,7 @@ def test_v2_bound_user_request_retains_answer_evidence_and_versions_revision(
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", semantic_must_not_run)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_pi_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
     persistence = app.state.v2_persistence
     app.state.meeting_preparation_store.save(
@@ -3315,7 +3334,7 @@ def test_v2_pi_intervention_is_deprioritized_by_resolving_evidence_and_kept_in_h
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", fake_intelligence)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_pi_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
     persistence = app.state.v2_persistence
     meeting_id = "pi-lifecycle-production-entry"
@@ -3515,7 +3534,7 @@ def test_pi_reservation_released_for_direct_fallback_before_provider_attempt(
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", forbidden_semantic)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", direct_fallback)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     meeting_id = "pi-reservation-direct-fallback"
     job = _reservation_test_job(app, meeting_id)
 
@@ -3554,7 +3573,7 @@ def test_pi_reservation_is_retained_when_projection_fails_after_provider_attempt
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", forbidden_semantic)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_pi)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     persistence = app.state.v2_persistence
     meeting_id = "pi-reservation-projection-failure"
     job = _reservation_test_job(app, meeting_id)
@@ -4842,6 +4861,15 @@ def test_runtime_app_prewarms_resident_funasr_during_startup(monkeypatch, tmp_pa
     assert lifecycle_calls == ["prewarm", "shutdown"]
 
 
+def test_default_pi_setting_skips_startup_even_when_prewarm_is_configured(monkeypatch):
+    monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
+    monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
+    monkeypatch.setenv("MEETING_COPILOT_PI_BRIDGE_PREWARM", "1")
+    with TestClient(app_module.create_app()) as client:
+        assert client.app.state.pi_coach_prewarm["attempted"] is False
+        assert client.app.state.pi_coach_prewarm["reason"] == "coach_disabled"
+
+
 def test_pi_bridge_prewarm_is_best_effort_and_provider_free(monkeypatch):
     lifecycle_calls = []
 
@@ -4863,7 +4891,7 @@ def test_pi_bridge_prewarm_is_best_effort_and_provider_free(monkeypatch):
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "provider-test-key")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "coach-model")
 
-    with TestClient(app_module.create_app()) as client:
+    with TestClient(create_app_with_pi_enabled()) as client:
         assert client.get("/health").status_code == 200
         assert client.app.state.pi_coach_prewarm == {
             "attempted": True,
@@ -6002,6 +6030,7 @@ def test_provider_health_endpoint_masks_llm_secret_and_disables_remote_asr_by_de
         "credential_configured": True,
         "runtime_synced": True,
         "probe_status": "not_run",
+        "text_probe_status": "not_run",
         "operational": None,
         "realtime_ready": None,
         "realtime_probe_ready": None,

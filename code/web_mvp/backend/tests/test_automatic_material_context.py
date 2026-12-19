@@ -15,6 +15,7 @@ import time
 from fastapi.testclient import TestClient
 import pytest
 
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp import app as app_module
 from meeting_copilot_web_mvp.document_import import extract_document
 from meeting_copilot_web_mvp.knowledge_context import source_evidence_state
@@ -40,7 +41,7 @@ def material_app(tmp_path, monkeypatch):
     for key in ("MEETING_COPILOT_REALTIME_COACH_ENABLED", "MEETING_COPILOT_DISCUSSION_AUTOMATIC_ENABLED",
                 "MEETING_COPILOT_DISCUSSION_STATE_ENABLED"):
         monkeypatch.setenv(key, "1")
-    app = app_module.create_app(data_dir=tmp_path, prewarm_funasr=False, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, prewarm_funasr=False, semantic_projection_mode="llm_first")
     now = time.time_ns() // 1_000_000
     app.state.v2_persistence.create_meeting(meeting_id="review", title=None, now_ms=now - 100_000)
     app.state.meeting_preparation_store.save("review", live_analysis_profile="participation", updated_at_ms=now)

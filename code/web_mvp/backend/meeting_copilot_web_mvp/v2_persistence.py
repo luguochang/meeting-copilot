@@ -265,6 +265,7 @@ PUBLIC_JOB_ERROR_CLASSES = frozenset(
         "correction_text_similarity_too_low",
         "correction_result_rejected",
         "correction_not_evaluated",
+        "correction_disabled_by_setting",
         "correction_usage_record_failed",
         "correction_terminology_changed_after_response",
         "correction_post_response_failed",
@@ -298,6 +299,7 @@ PUBLIC_JOB_ERROR_CLASSES = frozenset(
         "post_meeting_source_ineligible",
         "post_meeting_provider_ineligible",
         "post_meeting_provider_auth_invalid",
+        "post_meeting_provider_unavailable",
         "post_meeting_request_invalid",
     }
 )
@@ -854,6 +856,7 @@ def _public_job_error_message(value: Any) -> str | None:
         "provider_502": "AI 中转站暂时不可用，已保留原始文字。",
         "provider_timeout": "AI 中转站响应超时，已保留原始文字。",
         "provider_transport": "无法连接 AI 中转站，已保留原始文字。",
+        "correction_disabled_by_setting": "本段未开启大模型校对，已保留识别文字。",
         "correction_usage_record_failed": "AI 已返回校对结果，但本地用量记录未确认，已保留识别原文。",
         "correction_terminology_changed_after_response": "校对期间已确认术语发生变化，已保留识别原文。",
         "correction_post_response_failed": "AI 已返回，本地校对结果未能安全保存，已保留识别原文。",
@@ -874,6 +877,7 @@ def _public_job_error_message(value: Any) -> str | None:
         "post_meeting_source_ineligible": "当前会议来源不满足整理条件，原文已保留。",
         "post_meeting_provider_ineligible": "当前 AI 配置不支持正式整理，请修改配置后再试。",
         "post_meeting_provider_auth_invalid": "AI 服务拒绝身份验证，请修改配置后再试。",
+        "post_meeting_provider_unavailable": "AI 服务暂时不可用，请稍后重试。",
         "post_meeting_request_invalid": "本轮整理请求无法执行，请核对会议素材和 AI 配置后再试。",
     }
     if error_class == "correction_not_evaluated":
@@ -4694,7 +4698,8 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
             "pending": "pending",
             "retry_wait": "pending",
             "running": "processing",
-            "succeeded": "succeeded",
+            "succeeded": ("failed_preserved_original"
+                          if error_class == "correction_disabled_by_setting" else "succeeded"),
             "failed": "failed_preserved_original",
             "cancelled": "failed_preserved_original",
         }.get(status)
@@ -4748,7 +4753,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 *segment_ids,
             ),
         )
-        if status in {"failed", "cancelled"}:
+        if normalized_status == "failed_preserved_original":
             self._settle_ended_correction_orphans_locked(str(job_row["meeting_id"]), now_ms)
 
     def claim_next_job(
@@ -4798,6 +4803,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 "completed_at_ms = COALESCE(completed_at_ms, ?), updated_at_ms = ? "
                 "WHERE kind IN ('minutes', 'approach', 'index') "
                 "AND status IN ('pending', 'retry_wait') "
+                "AND error_class IS NOT 'ProviderRuntimeNotConfiguredDeferred' "
                 "AND deadline_at_ms IS NOT NULL AND deadline_at_ms <= ?",
                 (now_ms, now_ms, now_ms),
             )
@@ -4825,7 +4831,8 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 + trigger_filter + " "
                 "AND status IN ('pending', 'retry_wait') "
                 "AND next_attempt_at_ms <= ? "
-                "AND (deadline_at_ms IS NULL OR deadline_at_ms > ?) "
+                "AND (deadline_at_ms IS NULL OR deadline_at_ms > ? OR "
+                "(kind IN ('minutes','approach') AND error_class='ProviderRuntimeNotConfiguredDeferred')) "
                 "AND attempts < max_attempts "
                 "ORDER BY priority DESC, next_attempt_at_ms, created_at_ms, id "
                 "LIMIT 1",
@@ -4835,6 +4842,8 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 return None
             result = self._conn.execute(
                 "UPDATE jobs SET status = 'running', attempts = attempts + 1, "
+                "deadline_at_ms = CASE WHEN kind IN ('minutes','approach') AND error_class='ProviderRuntimeNotConfiguredDeferred' "
+                "THEN ? ELSE deadline_at_ms END, "
                 "lease_owner = ?, lease_until_ms = ?, error_class = NULL, "
                 "job_started_at_ms = ?, updated_at_ms = ? "
                 "WHERE id = ? "
@@ -4842,6 +4851,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 "AND next_attempt_at_ms <= ? "
                 "AND attempts < max_attempts",
                 (
+                    now_ms + REVIEW_JOB_DEADLINE_MS,
                     worker_id,
                     now_ms + lease_ms,
                     now_ms,
@@ -5145,10 +5155,18 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
             if result.rowcount != 1:
                 return None
             row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            correction_outcome = output.get("status") if isinstance(output, Mapping) else None
+            correction_skipped = (
+                row["kind"] == "correction"
+                and isinstance(correction_outcome, Mapping)
+                and correction_outcome.get("status") == "disabled_by_setting"
+            )
+            # Keep unchecked text provisional and record why no model was called.
             self._sync_correction_status_for_job_locked(
                 job_row=row,
                 status="succeeded",
                 now_ms=now_ms,
+                error_class="correction_disabled_by_setting" if correction_skipped else None,
             )
         return self._job_dict(row)
 
@@ -7299,6 +7317,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                     (meeting_id,),
                 ).fetchone()
                 if latest_segment is not None:
+                    review_source = self._canonical_transcript_state_locked(meeting_id)
                     existing_correction = self._conn.execute(
                         "SELECT 1 FROM jobs WHERE meeting_id = ? AND kind = 'correction' "
                         "AND input_transcript_seq = ? AND input_version = ? "
@@ -7340,9 +7359,9 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                                 kind,
                                 priority,
                                 int(latest_segment["transcript_seq"]),
-                                int(latest_segment["revision"]),
+                                review_source["revision"] if kind in REVIEW_JOB_KINDS else int(latest_segment["revision"]),
                                 str(latest_segment["segment_id"]),
-                                str(latest_segment["evidence_hash"]),
+                                review_source["hash"] if kind in REVIEW_JOB_KINDS else str(latest_segment["evidence_hash"]),
                                 f"{kind}:{meeting_id}:meeting.ended",
                                 now_ms,
                                 deadline_at_ms,
@@ -7454,6 +7473,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
         file_size_bytes: int,
         now_ms: int,
         max_attempts: int = 3,
+        defer_transcription: bool = False,
     ) -> dict[str, Any]:
         meeting_id = _required(meeting_id, "meeting_id")
         source_relative_path = _required(source_relative_path, "source_relative_path")
@@ -7501,8 +7521,8 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 "INSERT INTO recording_import_jobs ("
                 "id, meeting_id, status, stage, progress, source_relative_path, "
                 "original_filename, file_size_bytes, attempts, max_attempts, "
-                "next_attempt_at_ms, created_at_ms, updated_at_ms"
-                ") VALUES (?, ?, 'pending', 'reading', 0, ?, ?, ?, 0, ?, ?, ?, ?)",
+                "next_attempt_at_ms, created_at_ms, updated_at_ms, error_class"
+                ") VALUES (?, ?, 'pending', 'reading', 0, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
                 (
                     job_id,
                     meeting_id,
@@ -7513,6 +7533,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                     now_ms,
                     now_ms,
                     now_ms,
+                    "user_deferred" if defer_transcription else None,
                 ),
             )
             row = self._conn.execute(
@@ -7575,6 +7596,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
             candidate = self._conn.execute(
                 "SELECT id FROM recording_import_jobs "
                 "WHERE status IN ('pending', 'retry_wait') AND next_attempt_at_ms <= ? "
+                "AND error_class IS NOT 'user_deferred' "
                 "AND attempts < max_attempts "
                 "AND NOT EXISTS (SELECT 1 FROM meeting_tombstones t "
                 "WHERE t.meeting_id = recording_import_jobs.meeting_id) "
@@ -7767,7 +7789,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
             ).fetchone()
             if current is None:
                 return None
-            if current["status"] != "failed":
+            if current["status"] != "failed" and not (current["status"] == "pending" and current["error_class"] == "user_deferred"):
                 raise ValueError("only failed recording import jobs can be retried")
             if (
                 self._conn.execute(
@@ -7781,8 +7803,8 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 "UPDATE recording_import_jobs SET status = 'pending', stage = 'reading', "
                 "progress = 0, attempts = 0, next_attempt_at_ms = ?, lease_owner = NULL, "
                 "lease_until_ms = NULL, error_class = NULL, error_message = NULL, "
-                "completed_at_ms = NULL, updated_at_ms = ? WHERE id = ? AND status = 'failed'",
-                (now_ms, now_ms, job_id),
+                "completed_at_ms = NULL, updated_at_ms = ? WHERE id = ? AND status = ?",
+                (now_ms, now_ms, job_id, current["status"]),
             )
             if result.rowcount != 1:
                 return None
@@ -9873,6 +9895,14 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
             state = self._canonical_transcript_state_locked(_required(meeting_id, "meeting_id"))
             return {"revision": state["revision"], "hash": state["hash"]}
 
+    def canonical_review_segment_ids(self, meeting_id: str) -> set[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT segment_id FROM transcript_segments WHERE meeting_id=? AND duplicate_of_segment_id IS NULL",
+                (_required(meeting_id, "meeting_id"),),
+            )
+            return {row["segment_id"] for row in rows}
+
     def _invalidate_review_sources_locked(self, *, meeting_id: str, now_ms: int, source_id: str) -> None:
         rows = self._conn.execute(
             "SELECT document_id, document_kind, revision FROM review_documents "
@@ -10173,6 +10203,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
         kind: str,
         now_ms: int,
         max_attempts: int = 3,
+        observed_job_id: str | None = None,
     ) -> dict[str, Any]:
         meeting_id = _required(meeting_id, "meeting_id")
         kind = _required(kind, "kind").lower()
@@ -10190,6 +10221,23 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
             latest = transcript["latest"]
             if latest is None:
                 raise ValueError("review job requires at least one transcript segment")
+            current = self._conn.execute(
+                "SELECT * FROM jobs WHERE meeting_id=? AND kind=? ORDER BY created_at_ms DESC, rowid DESC LIMIT 1",
+                (meeting_id, kind),
+            ).fetchone()
+            if current is not None and observed_job_id is not None and observed_job_id != current["id"]:
+                return {"created": False, "job": self._job_dict(current)}
+            # Pending legacy end jobs used the final segment hash. Like new jobs they
+            # capture the current whole transcript when their handler starts.
+            if current is not None and current["status"] in {"pending", "retry_wait"}:
+                return {"created": False, "job": self._job_dict(current)}
+            if current is not None and current["status"] == "running" and current["generation_id"] is None:
+                changed_since_claim = self._conn.execute(
+                    "SELECT 1 FROM transcript_segments WHERE meeting_id=? AND updated_at_ms>? LIMIT 1",
+                    (meeting_id, current["job_started_at_ms"] or current["created_at_ms"]),
+                ).fetchone()
+                if changed_since_claim is None:
+                    return {"created": False, "job": self._job_dict(current)}
             active = self._conn.execute(
                 "SELECT * FROM jobs WHERE meeting_id = ? AND kind = ? AND input_version = ? "
                 "AND evidence_hash = ? AND status IN ('pending', 'running', 'retry_wait') "
@@ -11055,7 +11103,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 "max_attempts": job["max_attempts"],
                 "error_class": _public_job_error_class(job["error_class"]),
                 "error_message": _public_job_error_message(job["error_class"]),
-                "retryable": job["status"] == "failed",
+                "retryable": job["status"] in {"failed", "cancelled"},
                 "created_at_ms": job["created_at_ms"],
                 "updated_at_ms": job["updated_at_ms"],
                 "completed_at_ms": job["completed_at_ms"],
@@ -11067,6 +11115,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 reason = raw_output.get("correction_degraded_reason")
                 if isinstance(reason, str) and reason in {
                     "correction_partial_coverage", "correction_jobs_missing", "correction_has_no_successful_job",
+                    "correction_no_verified_segments",
                     "correction_wait_timeout", "correction_provider_not_configured",
                     "correction_provider_rates_not_configured", "correction_provider_budget_exhausted",
                     "v2_persistence_unavailable",
@@ -11143,7 +11192,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
             "review": {
                 "status": (
                     "failed"
-                    if any(job["status"] == "failed" for job in review_jobs.values())
+                    if any(job["status"] in {"failed", "cancelled"} for job in review_jobs.values())
                     else "processing"
                     if any(job["status"] in {"pending", "running", "retry_wait"} for job in review_jobs.values())
                     else "degraded"
@@ -11822,7 +11871,7 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
                 self._conn.execute(
                     "SELECT * FROM jobs WHERE kind IN ('minutes', 'approach', 'index') "
                     f"AND meeting_id IN ({','.join('?' for _ in meeting_ids)}) "
-                    "ORDER BY meeting_id, kind, created_at_ms DESC, id DESC",
+                    "ORDER BY meeting_id, kind, created_at_ms DESC, rowid DESC",
                     meeting_ids,
                 ).fetchall()
                 if meeting_ids
@@ -13464,7 +13513,8 @@ class V2Persistence(DiscussionPersistence, TranscriptRecoveryPersistence):
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM jobs" + where + " ORDER BY input_transcript_seq, priority DESC, created_at_ms, id",
+                "SELECT * FROM jobs" + where + " ORDER BY input_transcript_seq, priority DESC, created_at_ms, "
+                "CASE WHEN kind IN ('minutes','approach','index') THEN rowid END, id",
                 parameters,
             ).fetchall()
         return [self._job_dict(row) for row in rows]

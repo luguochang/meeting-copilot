@@ -4805,6 +4805,7 @@ async def handle_stream(
                         if ev.get("authoritative") is not False:
                             endpoint_committed_source_text = source_text
                             endpoint_committed_end_ms = end_ms
+                    ev = _normalize_capture_event(ev)
                     if (
                         ev.get("event_type") == "final"
                         and not _authoritative_final_has_valid_span(
@@ -4997,6 +4998,7 @@ async def handle_stream(
                             else {}
                         ),
                     }
+                    terminal_event = _normalize_capture_event(terminal_event)
                     normalized_final_events.append(terminal_event)
                     if authoritative:
                         endpoint_committed_source_text = str(

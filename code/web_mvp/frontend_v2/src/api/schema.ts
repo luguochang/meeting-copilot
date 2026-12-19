@@ -129,6 +129,7 @@ export type ProviderLaneStatuses = Partial<Record<ProviderLaneName, ProviderLane
 export interface ProviderStatus {
   configured: boolean;
   runtime_synced: boolean;
+  text_probe_status?: ProviderProbeStatus;
   probe_status: ProviderProbeStatus;
   model: string | null;
   realtime_model?: string | null;
@@ -232,15 +233,19 @@ export function parseMeetingCorrectionCapability(value: unknown): MeetingCorrect
   };
 }
 
-export function asrPreparationBlocker(status: AsrRuntimeStatus | null, capability?: MeetingCorrectionCapability | null): string | null {
+export function asrPreparationBlocker(
+  status: AsrRuntimeStatus | null,
+  capability?: MeetingCorrectionCapability | null,
+  mode = capability?.effectiveMode,
+): string | null {
   if (capability?.effectiveMode === "local_and_llm" && !capability.localRefinement.available) {
     return capability.localRefinement.reason === "asr_resource_probe_failed"
-      ? "暂时无法确认本地精修可用内存，请重新检查识别状态，或选择仅大模型校对。"
-      : "本地精修暂不可用，请重新检查识别状态，或选择仅大模型校对。";
+      ? "暂时无法确认本地精修可用内存，请重新检查识别状态，或选择轻量转写。"
+      : "本地精修暂不可用，请重新检查识别状态，或选择轻量转写。";
   }
   if (status?.residentEnabled !== true) return null;
   if (status.onlineReady === false) return "本地识别尚未准备完成：实时识别进程尚未就绪，请稍后重新检查识别状态。";
-  if (capability?.effectiveMode === "llm_only") return null;
+  if (mode === "llm_only") return null;
   if (capability?.localRefinement.workerReady === true) return null;
   if (status.offlinePolicy === "prewarm" && status.offlineReady === false) return "本地识别尚未准备完成，请先准备离线识别，再开始会议。";
   return null;
@@ -557,6 +562,8 @@ export function parseProviderStatus(value: unknown): ProviderStatus {
   return {
     configured: source.configured,
     runtime_synced: source.runtime_synced,
+    text_probe_status: ["not_run", "probing", "succeeded", "failed"].includes(String(source.text_probe_status))
+      ? source.text_probe_status as ProviderProbeStatus : undefined,
     probe_status: probeStatus as ProviderProbeStatus,
     model: optionalString(source.model),
     realtime_model: optionalString(source.realtime_model) ?? optionalString(source.model),
@@ -659,6 +666,7 @@ export function reconcileProviderStatus(
   return {
     configured,
     runtime_synced: runtimeSynced,
+    text_probe_status: runtimeSynced ? runtime?.text_probe_status : "not_run",
     probe_status: probeStatus,
     model,
     realtime_model: realtimeModel,
@@ -945,9 +953,10 @@ export function parseImportJob(value: unknown): ImportJob | null {
   const item = optionalRecord(value);
   if (!item) return null;
   return {
+    sourceAvailable: optionalBoolean(item.source_available) ?? undefined,
     id: optionalString(first(item, "id", "job_id", "jobId")),
     meetingId: optionalString(first(item, "meeting_id", "meetingId")),
-    status: parseReviewJobStatus(item.status),
+    status: item.status === "deferred" ? "deferred" : parseReviewJobStatus(item.status),
     stage: parseImportStage(first(item, "stage", "current_stage", "currentStage", "kind")),
     progress: boundedProgress(first(item, "progress", "progress_percent", "progressPercent")),
     errorClass: optionalString(first(item, "error_class", "errorClass")),
@@ -1781,6 +1790,7 @@ function parseIndicator(value: unknown, fallbackLabel: string): RuntimeIndicator
     label: optionalString(item.label) ?? fallbackLabel,
     level: optionalNumber(first(item, "level", "input_level", "inputLevel")),
     detail: optionalString(item.detail),
+    ...(item.reason !== undefined ? { reason: optionalString(item.reason) } : {}),
     decision: optionalString(item.decision),
     errorClass: optionalString(first(item, "error_class", "errorClass")),
     ...(first(item, "job_id", "jobId") !== undefined ? { jobId: optionalString(first(item, "job_id", "jobId")) } : {}),

@@ -7,8 +7,8 @@ import time
 import httpx
 import pytest
 
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp import app as app_module
-from meeting_copilot_web_mvp.app import create_app
 from meeting_copilot_web_mvp.realtime_intelligence import IntelligenceResponseValidationError
 from meeting_copilot_web_mvp.v2_persistence import IntelligenceEvidenceSuperseded, IntelligenceProjectionError
 from meeting_copilot_web_mvp.v2_pipeline import DurableJobExecutor
@@ -19,10 +19,12 @@ from discussion_attention_fixtures import with_attention, wire_packet
 
 @pytest.fixture
 def state_app(tmp_path, monkeypatch):
+    # These scenarios exercise the state-first scheduler and its consumer.
+    monkeypatch.setenv("MEETING_COPILOT_DISCUSSION_DIRECT_ENABLED", "0")
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://synthetic.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "synthetic-test-key")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "synthetic-model")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     now = time.time_ns() // 1_000_000
     app.state.v2_persistence.create_meeting(meeting_id="review", title=None, now_ms=now - 100_000)
     app.state.meeting_preparation_store.save("review", live_analysis_profile="participation", updated_at_ms=now)

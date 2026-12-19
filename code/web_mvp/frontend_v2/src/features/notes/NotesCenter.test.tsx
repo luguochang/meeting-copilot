@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpMeetingApi, type MeetingApi } from "../../api/client";
 import type { MeetingNote } from "../../domain/events";
 import { NotesCenter } from "./NotesCenter";
@@ -29,6 +29,26 @@ function note(): MeetingNote {
     }],
   };
 }
+
+it("counts attachment citations in a saved answer's original sources after archiving and reopening it", async () => {
+  let current: MeetingNote = { ...note(), sourceKind: "ask_ai", sourceMessageId: "answer", evidence: [],
+    sourceEvidence: [{ sourceType: "meeting_attachment", sourceId: "span", setId: "set", meetingId: "meeting-1", attachmentId: "attachment",
+      title: "预算附件", versionId: "v1", version: 1, contentHash: "hash", locator: { paragraph: 1 }, quote: "预算已核对", contextRevision: 1 }] };
+  const api = { listMeetings: vi.fn().mockResolvedValue({ meetings: [] }),
+    listNotes: vi.fn(async (query) => query.status === current.status ? [current] : []),
+    updateNote: vi.fn(async (_id, _version, changes) => {
+      current = { ...current, ...changes, version: current.version + 1 };
+      return current;
+    }) } as unknown as MeetingApi;
+  render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={vi.fn()} onOpenEvidence={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "归档笔记" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "归档笔记" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "已归档" }));
+  await screen.findByRole("button", { name: "恢复笔记" });
+  const info = within(screen.getByRole("complementary", { name: "笔记信息" }));
+  expect(info.getByText("1 条")).toBeVisible();
+  expect(info.getByText("预算附件 · 第 1 版")).toBeVisible();
+});
 
 it("autosaves title and body through the actual HttpMeetingApi instance", async () => {
   let current = { note_id: "note-1", meeting_id: "meeting-1", title: "发布风险", body: "周五前关闭风险项。", source_kind: "ask_ai", version: 1, status: "active", evidence: [] };

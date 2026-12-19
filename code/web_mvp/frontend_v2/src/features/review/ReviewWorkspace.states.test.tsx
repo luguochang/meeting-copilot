@@ -71,6 +71,20 @@ describe("ReviewWorkspace truthful task states", () => {
     expect(screen.queryByRole("button", { name: "生成会议纪要" })).toBeNull();
   });
 
+  it.each([
+    ["cancelled", "deadline_exceeded", "会议纪要生成超时。可在本场会议重新生成。"],
+    ["failed", "post_meeting_provider_auth_invalid", "会议纪要生成失败。请在 AI 设置中检查服务地址和密钥，然后重新生成。"],
+  ] as const)("shows the recovery action for %s / %s in the minutes body", (status, errorClass, expected) => {
+    const state = endedState();
+    state.reviewJobs.minutes = { ...job("minutes", status), errorClass };
+    state.audio.status = "failed";
+    render(<ReviewWorkspace {...props(state)} onRetryReviewJob={vi.fn()} />);
+    expect(screen.getByText(expected)).toBeVisible();
+    expect(screen.getByText("录音整理失败")).toBeVisible();
+    expect(screen.queryByText(/会议文字和录音已保存/)).toBeNull();
+    expect(screen.getByRole("button", { name: "手动重新生成会议纪要" })).toBeVisible();
+  });
+
   it("creates missing products only after explicit clicks through a real HttpMeetingApi", async () => {
     const state = endedState();
     const fetcher = vi.fn().mockImplementation(async () => jsonResponse({ job: { status: "pending" } }, 202));

@@ -5,6 +5,8 @@ import { createInitialMeetingState } from "../../domain/reducer";
 import type { MeetingViewState, ReviewJobStatus, TranscriptSegment } from "../../domain/events";
 import { ReviewWorkspace } from "./ReviewWorkspace";
 import { segmentDomId } from "../live-meeting/domIds";
+import baseStyles from "../../styles.css?raw";
+import reviewStyles from "../../styles/review-workspace.css?raw";
 
 function segment(sequence: number): TranscriptSegment {
   return {
@@ -45,6 +47,36 @@ async function openActions(state: MeetingViewState) {
 }
 
 describe("ReviewWorkspace", () => {
+  it("keeps the export menu aligned to the end of a wrapped row and the announcement one pixel wide", () => {
+    const styles = document.createElement("style");
+    styles.textContent = baseStyles + "\n" + reviewStyles;
+    document.head.append(styles);
+    try {
+      const { container } = render(
+        <ReviewWorkspace
+          state={endedState()}
+          onReloadTranscript={vi.fn()}
+          onReloadAudio={vi.fn()}
+          onExport={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+      const trigger = screen.getByRole("button", { name: "导出会议" });
+      fireEvent.click(trigger);
+      const menu = screen.getByRole("menu", { name: "导出格式" });
+      const anchor = trigger.parentElement!;
+      expect(anchor).toContainElement(menu);
+      expect(within(menu).getAllByRole("menuitem")).toHaveLength(3);
+      expect(getComputedStyle(anchor.parentElement!).flexWrap).toBe("wrap");
+      expect.soft(getComputedStyle(anchor).marginInlineStart).toBe("auto");
+
+      const announcement = container.querySelector<HTMLElement>('.sr-live[aria-live="polite"]')!;
+      expect(announcement).toHaveTextContent("没有可复盘的会议文字");
+      expect.soft(getComputedStyle(announcement).width).toBe("1px");
+    } finally {
+      styles.remove();
+    }
+  });
+
   it("closes the export menu with Escape or an outside click and restores trigger focus", async () => {
     const user = userEvent.setup();
     render(
@@ -438,7 +470,7 @@ describe("ReviewWorkspace", () => {
     await user.click(screen.getByRole("tab", { name: "复盘" }));
 
     expect(screen.getByText("会议纪要：等待配置 AI")).toBeVisible();
-    expect(screen.getByText("AI 尚未配置，会议文字和录音已保存；配置 AI 后会自动继续生成会后产物。")).toBeVisible();
+    expect(screen.getByText("AI 尚未配置。配置 AI 后会继续生成会后产物。")).toBeVisible();
     expect(screen.getByText("会议纪要尚未生成。")).toBeVisible();
     expect(screen.getByText("分析建议尚未生成。")).toBeVisible();
     expect(screen.queryByText("会议纪要：正在重试")).not.toBeInTheDocument();

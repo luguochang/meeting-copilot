@@ -4,6 +4,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from meeting_copilot_web_mvp.app import CorrectionResultRejected, create_app
+from meeting_copilot_web_mvp import llm_service
+from meeting_copilot_web_mvp.v2_persistence import transcript_evidence_hash
 
 
 def _app_with_correction(monkeypatch, tmp_path):
@@ -29,6 +31,59 @@ def _app_with_correction(monkeypatch, tmp_path):
     job = persistence.claim_next_job(worker_id="correction-truth-test", lane="correction", now_ms=now_ms + 1, lease_ms=30_000)
     assert job is not None and job["evidence_segment_id"] == "s1"
     return app, persistence, job, raw, now_ms
+
+
+def test_manual_retry_uses_current_settings_and_keeps_old_failed_meeting_recoverable(monkeypatch, tmp_path):
+    app, persistence, _, raw, now_ms = _app_with_correction(monkeypatch, tmp_path)
+    client = TestClient(app)
+    retry = "/v2/meetings/meeting-1/transcript/correction/retry"
+    configured = llm_service.LlmConfig.from_env()
+    assert configured is not None
+    calls = []
+    monkeypatch.setattr(app.state, "run_asr_live_session_realtime_corrections_once",
+                        lambda *args, **kwargs: calls.append("provider"))
+    try:
+        verified_text = "已经核对的一段。"
+        persistence.commit_final_and_enqueue(
+            meeting_id="meeting-1", final_id="f2", segment_id="s2", text=verified_text, normalized_text=verified_text,
+            started_at_ms=1000, ended_at_ms=2000, evidence_hash=transcript_evidence_hash("s2", verified_text),
+            now_ms=now_ms, enqueue_jobs=False,
+        )
+        with persistence._write_transaction():
+            persistence._conn.execute("UPDATE jobs SET status='failed' WHERE meeting_id='meeting-1' AND kind='correction'")
+            persistence._conn.execute("UPDATE transcript_segments SET correction_status='failed_preserved_original',"
+                                      "correction_error_class='provider_timeout' WHERE meeting_id='meeting-1' AND segment_id='s1'")
+            persistence._conn.execute("UPDATE transcript_segments SET correction_status='no_change'"
+                                      " WHERE meeting_id='meeting-1' AND segment_id='s2'")
+        prior = persistence.list_jobs(meeting_id="meeting-1")
+        original = persistence.get_transcript_segment("meeting-1", "s1")
+        verified = persistence.get_transcript_segment("meeting-1", "s2")
+        assert original["normalized_text"] == raw
+        assert client.patch("/settings/llm-correction", json={"enabled": False}).status_code == 200
+        for _ in range(2):
+            refused = client.post(retry)
+            assert refused.status_code == 409
+            assert "AI 设置" in refused.json()["detail"]["message"]
+        assert client.get("/v2/meetings/meeting-1/snapshot").json()["diagnostics"]["correction_availability"]["state"] == "disabled"
+        assert client.patch("/settings/llm-correction", json={"enabled": True}).status_code == 200
+        monkeypatch.setattr(llm_service.LlmConfig, "from_env", classmethod(lambda _cls: None))
+        assert client.post(retry).status_code == 409
+        assert persistence.list_jobs(meeting_id="meeting-1") == prior
+        assert persistence.get_transcript_segment("meeting-1", "s1") == original
+        monkeypatch.setattr(llm_service.LlmConfig, "from_env", classmethod(lambda _cls: configured))
+        accepted = client.post(retry)
+        assert accepted.status_code == 202 and accepted.json()["segment_count"] == 1
+        assert client.post(retry).json()["reason"] == "in_flight"
+        assert client.patch("/settings/llm-correction", json={"enabled": False}).status_code == 200
+        pending = persistence.claim_next_job(worker_id="disabled-before-run", lane="correction",
+                                            now_ms=max(now_ms, time.time_ns() // 1_000_000) + 10, lease_ms=30_000)
+        assert pending["id"] == accepted.json()["jobs"][0]["id"]
+        assert app.state.v2_correction_job_handler_impl(pending)["called"] is False
+        assert calls == []
+        assert client.get("/settings/cost-stats").json()["breakdown"] == []
+        assert persistence.get_transcript_segment("meeting-1", "s2") == verified
+    finally:
+        persistence.close()
 
 
 @pytest.mark.parametrize("terminal", [False, True])

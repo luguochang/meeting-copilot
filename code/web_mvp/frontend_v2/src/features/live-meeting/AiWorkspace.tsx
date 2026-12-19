@@ -6,7 +6,8 @@ import { MemoryPanel } from "../memory/MemoryPanel";
 import { isTranscriptEvidence } from "../../api/sourceEvidence";
 import { MeetingKnowledgeScope } from "../knowledge-library/MeetingKnowledgeScope";
 import { SourceEvidenceList } from "../knowledge-library/SourceEvidenceList";
-import { Check, ChevronDown, ChevronUp, Clock3, FileCheck2, ListTodo, LoaderCircle, MessageSquareText, NotebookPen, Plus, Quote, Save, Send, Target } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Clock3, FileCheck2, ListTodo, LoaderCircle, MessageSquareText, Plus, Quote, Save, Send, Target } from "lucide-react";
+import { SaveAskNoteButton } from "../notes/SaveAskNoteButton";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import type { MeetingApi } from "../../api/client";
@@ -101,8 +102,9 @@ export function AiWorkspace({
   onMessage,
   ...railProps
 }: AiWorkspaceProps) {
-  // Realtime coaching is the primary meeting workflow; Ask AI remains available as a deliberate follow-up tool.
-  const [tab, setTab] = useState<WorkspaceTab>(() => readWorkspaceViewState(meetingId).tab);
+  const [selectedTab, setTab] = useState<WorkspaceTab>(() => readWorkspaceViewState(meetingId).tab);
+  const coachDisabled = railProps.coachRuntime?.reason === "disabled_by_setting";
+  const tab = coachDisabled && selectedTab === "insights" ? "ask" : selectedTab;
   const [scope, setScope] = useState<AskAiScope>("recent");
   const [includeKnowledge, setIncludeKnowledge] = useState(true);
   const [knowledgeRefresh, setKnowledgeRefresh] = useState(0);
@@ -162,14 +164,14 @@ export function AiWorkspace({
       try {
         window.sessionStorage.setItem(
           `meeting-copilot-ai-view:${meetingId}`,
-          JSON.stringify({ tab, threadId } satisfies AiWorkspaceViewState),
+          JSON.stringify({ tab: selectedTab, threadId } satisfies AiWorkspaceViewState),
         );
       } catch {
         // The workspace still works when browser storage is unavailable.
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [meetingId, tab, threadId]);
+  }, [meetingId, selectedTab, threadId]);
 
   const loadWorkspace = useCallback(async (preferredThreadId?: string | null) => {
     const [nextThreads, nextChapters, nextNotes] = await Promise.all([
@@ -293,28 +295,6 @@ export function AiWorkspace({
     }
   };
 
-  const saveMessageAsNote = async (message: AskAiMessage) => {
-    if (!api.createNote || savedNoteMessageIds.has(message.messageId) || message.evidenceStatus === "stale" || message.errorClass === "EvidenceSuperseded") return;
-    try {
-      await api.createNote(meetingId, {
-        body: message.content,
-        sourceKind: "ask_ai",
-        sourceMessageId: message.messageId,
-        evidence: message.evidence.filter(isTranscriptEvidence).map((item) => ({
-          segmentId: item.segmentId,
-          transcriptSeq: item.transcriptSeq,
-          startMs: item.startMs,
-          endMs: item.endMs,
-          quote: item.quote,
-        })),
-      });
-      setSavedNoteMessageIds((current) => new Set(current).add(message.messageId));
-      onMessage("已保存到笔记");
-    } catch (saveError) {
-      onMessage(saveError instanceof Error ? saveError.message : "笔记保存失败");
-    }
-  };
-
   const saveMessageAsEntity = async (message: AskAiMessage, kind: "decision_candidate" | "action_item") => {
     if (!api.createMeetingEntity || message.evidenceStatus === "stale" || message.errorClass === "EvidenceSuperseded") return;
     const key = `${message.messageId}:${kind}`;
@@ -422,7 +402,7 @@ export function AiWorkspace({
     .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
     .slice(0, 10);
   const visibleRecentContext = recentContextExpanded ? recentContextItems : recentContextItems.slice(0, 5);
-  const availableTabs: WorkspaceTab[] = ["insights", "ask", "context"];
+  const availableTabs: WorkspaceTab[] = coachDisabled ? ["ask", "context"] : ["insights", "ask", "context"];
   const selectAdjacentTab = (event: ReactKeyboardEvent<HTMLButtonElement>, currentTab: WorkspaceTab) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
@@ -440,19 +420,21 @@ export function AiWorkspace({
   return (
     <aside className="ai-workspace" aria-label="会议 AI 工作区">
       <div className="ai-workspace-tabs" role="tablist" aria-label="AI 工作区视图">
-        <button
-          id={`${workspaceId}-tab-insights`}
-          type="button"
-          role="tab"
-          aria-selected={tab === "insights"}
-          aria-controls={`${workspaceId}-panel-insights`}
-          tabIndex={tab === "insights" ? 0 : -1}
-          className={tab === "insights" ? "is-selected" : ""}
-          onClick={() => setTab("insights")}
-          onKeyDown={(event) => selectAdjacentTab(event, "insights")}
-        >
-          实时教练
-        </button>
+        {!coachDisabled && (
+          <button
+            id={`${workspaceId}-tab-insights`}
+            type="button"
+            role="tab"
+            aria-selected={tab === "insights"}
+            aria-controls={`${workspaceId}-panel-insights`}
+            tabIndex={tab === "insights" ? 0 : -1}
+            className={tab === "insights" ? "is-selected" : ""}
+            onClick={() => setTab("insights")}
+            onKeyDown={(event) => selectAdjacentTab(event, "insights")}
+          >
+            实时教练
+          </button>
+        )}
         <button
           id={`${workspaceId}-tab-ask`}
           type="button"
@@ -502,8 +484,8 @@ export function AiWorkspace({
             onKnowledgeSource={onKnowledgeSource}
             onProjectCandidate={addProjectCandidate}
             onMessage={onMessage}
-            onCoachRefine={requestCoachRefinement}
-            onContribute={requestContribution}
+            onCoachRefine={railProps.coachRuntime?.reason === "disabled_by_setting" ? undefined : requestCoachRefinement}
+            onContribute={railProps.coachRuntime?.reason === "disabled_by_setting" ? undefined : requestContribution}
             onOpenAsk={() => setTab("ask")}
             onReadDiscussion={api.getDiscussion ? readDiscussion : undefined}
             onUpdateDiscussion={api.updateDiscussion ? updateDiscussion : undefined}
@@ -618,15 +600,8 @@ export function AiWorkspace({
                     <button type="button" onClick={() => assistantEvidence(message) && onEvidence(assistantEvidence(message)!)} disabled={!assistantEvidence(message)}>
                       <Quote size={13} />查看依据
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void saveMessageAsNote(message)}
-                      aria-pressed={savedNoteMessageIds.has(message.messageId) || message.pinnedKind === "note"}
-                      disabled={savedNoteMessageIds.has(message.messageId) || message.pinnedKind === "note"}
-                    >
-                      {savedNoteMessageIds.has(message.messageId) || message.pinnedKind === "note" ? <Check size={13} /> : <NotebookPen size={13} />}
-                      {savedNoteMessageIds.has(message.messageId) || message.pinnedKind === "note" ? "已存笔记" : "存为笔记"}
-                    </button>
+                    <SaveAskNoteButton api={api} message={message} alreadySaved={savedNoteMessageIds.has(message.messageId)}
+                      onSaved={() => { setSavedNoteMessageIds((current) => new Set(current).add(message.messageId)); onMessage("已保存到笔记"); }} />
                     <button type="button" onClick={() => void saveMessageAsEntity(message, "decision_candidate")} aria-pressed={savedEntityKeys.has(`${message.messageId}:decision_candidate`) || message.pinnedKind === "fact"} disabled={savedEntityKeys.has(`${message.messageId}:decision_candidate`) || message.pinnedKind === "fact"}>
                       {savedEntityKeys.has(`${message.messageId}:decision_candidate`) || message.pinnedKind === "fact" ? <Check size={13} /> : <FileCheck2 size={13} />}
                       {savedEntityKeys.has(`${message.messageId}:decision_candidate`) || message.pinnedKind === "fact" ? "已存事实" : "存为事实"}

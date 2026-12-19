@@ -84,7 +84,14 @@ it("shows configured source capabilities without claiming an imported package", 
   expect(screen.getByText("支持格式：WAV")).toBeVisible();
   expect(screen.getByText("当前使用源码配置的本地运行时")).toBeVisible();
   expect(screen.queryByText("完整能力已安装")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "选择文件" })).toBeDisabled();
+  const user = userEvent.setup();
+  const command = "uv run --project code/web_mvp/backend python tools/web_quality.py start --profile live --prepare-models";
+  expect(screen.getByText(command)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "复制启动命令" }));
+  expect(await navigator.clipboard.readText()).toBe(command);
+  await user.selectOptions(screen.getByLabelText("模型配置"), "full");
+  expect(screen.getByText(command.replace("--profile live", "--profile full"))).toBeVisible();
+  expect(screen.queryByRole("button", { name: "选择文件" })).not.toBeInTheDocument();
 });
 
 it("distinguishes loading, worker failure and unknown observations", async () => {

@@ -4,7 +4,7 @@ import asyncio
 import time
 
 import meeting_copilot_web_mvp.app as app_module
-from meeting_copilot_web_mvp.app import create_app
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp.realtime_intelligence import (
     CoachIntervention,
     RealtimeIntelligenceResponse,
@@ -17,7 +17,7 @@ def test_production_due_refresh_uses_bounded_formal_event_pagination(tmp_path, m
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "test-only-key")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "test-model")
     app_module.llm_service.clear_runtime_config()
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     persistence = app.state.v2_persistence
     persistence.create_meeting(
         meeting_id="due-refresh-pagination",
@@ -135,7 +135,7 @@ def test_explicit_resolution_refreshes_pi_and_supersedes_active_card(tmp_path, m
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", fake_intelligence)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_pi_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
     persistence = app.state.v2_persistence
     meeting_id = "pi-lifecycle-refresh"
@@ -331,7 +331,7 @@ def test_production_worker_lifecycle_refresh_supersedes_old_card(tmp_path, monke
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", fake_intelligence)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_pi_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
     persistence = app.state.v2_persistence
     executor = app.state.v2_executor
@@ -504,7 +504,7 @@ def test_due_without_new_transcript_uses_pi_deep_recheck(
         return result
 
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", fake_coach)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.pi_coach_runtime = object()
     persistence = app.state.v2_persistence
     now_ms = time.time_ns() // 1_000_000
@@ -688,7 +688,7 @@ def test_generic_completion_without_card_topic_does_not_refresh() -> None:
 
 
 def test_user_request_trace_accounts_for_non_speech_input_boundary(tmp_path) -> None:
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     meeting_id = "user-request-provenance"
     committed = app.state.commit_v2_final(
         meeting_id,

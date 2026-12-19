@@ -6,6 +6,7 @@ import time
 import pytest
 
 import meeting_copilot_web_mvp.app as app_module
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp.automatic_coach_policy import (
     automatic_deep_coach_admission,
     automatic_intelligence_admission,
@@ -76,7 +77,7 @@ def _case(tmp_path, monkeypatch, *, policy="low_frequency", goal=None):
     def forbidden(*args, **kwargs):
         raise AssertionError("this automatic case must not enter any model")
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", forbidden)
-    app = app_module.create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     p = app.state.v2_persistence
     mid = "automatic-due-synthetic"
     now = time.time_ns() // 1_000_000

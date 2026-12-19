@@ -278,7 +278,7 @@ def test_file_converted_session_exports_transcript_and_minutes(monkeypatch):
     monkeypatch.setattr(
         llm_service,
         "build_minutes_artifact",
-        lambda transcript, config: (
+        lambda transcript, config, **_kwargs: (
             "# 会议纪要\n\n- 先灰度 5%\n",
             {
                 "background": "接口灰度发布",

@@ -146,6 +146,7 @@ describe("MeetingPreflightDialog", () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
 
+    fireEvent.click(screen.getByText("运行详情"));
     expect(await screen.findByText("本地中文实时识别可用")).toBeVisible();
     expect(screen.getByText("AI 已连接 · gpt-5.5")).toBeVisible();
     expect(screen.getByText("本地可写 4.0 GB · 本场预计 110 MB")).toBeVisible();
@@ -164,13 +165,14 @@ describe("MeetingPreflightDialog", () => {
       inputDeviceName: "MacBook Microphone",
       noticeAcknowledged: true,
       liveAnalysisProfile: "participation",
-      correctionMode: "local_and_llm",
+      correctionMode: "llm_only",
     }));
   });
   it("starts without a topic, role or materials using participation by default", async () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
     await screen.findByText("本地中文实时识别可用");
+    fireEvent.click(screen.getByText("会议与教练设置"));
     expect(screen.getByRole("radio", { name: "帮助我参与讨论" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByText(/无需先填写主题或上传资料/)).toBeVisible();
     await completeBrowserProbe(); fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
@@ -224,7 +226,7 @@ describe("MeetingPreflightDialog", () => {
     const knowledgeApi = { listProjects: vi.fn().mockResolvedValue({ items: [{ id: "project", name: "会前项目", archivedAtMs: null }], hasMore: false, nextCursor: null }), listFolders: vi.fn().mockResolvedValue({ items: [], hasMore: false, nextCursor: null }) } as unknown as KnowledgeApi;
     const projectApi = { previewBrief: vi.fn().mockResolvedValue({ projectId: "project", projectName: "会前项目", revision: 12, folderId: null, documentIds: null, generatedAtMs: 1000, decisions: [{ id: "decision", projectId: "project", type: "decision", text: "上次已确认需法务审核", status: "active", owner: null, due: null, sourceRefs: [], revision: 1 }], unfinishedTasks: [], openQuestions: [], needsReview: [], needsReviewDocuments: [], truncated: false }) } as unknown as ProjectOutcomesApi;
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} knowledgeApi={knowledgeApi} projectApi={projectApi} />);
-    fireEvent.click(screen.getByText("项目资料与会前准备（可选）"));
+    fireEvent.click(screen.getByText("项目资料与会前准备"));
     await screen.findByRole("option", { name: "会前项目" }); fireEvent.change(screen.getByLabelText("会议资料项目"), { target: { value: "project" } });
     expect(await screen.findByText("上次已确认需法务审核")).toBeVisible(); expect(screen.getByText(/项目第 12 版/)).toBeVisible();
     expect(projectApi.previewBrief).toHaveBeenCalledWith({ projectId: "project", folderId: null, documentIds: null }, expect.any(AbortSignal));
@@ -238,17 +240,22 @@ describe("MeetingPreflightDialog", () => {
     fireEvent.change(screen.getByRole("combobox", { name: /^主动建议/ }), { target: { value: "standard" } }); fireEvent.change(screen.getByDisplayValue("通用对话教练"), { target: { value: "project" } }); expect(screen.getByRole("combobox", { name: /^主动建议/ })).toHaveValue("standard"); expect(memoryApi.preview).toHaveBeenCalledOnce();
     await completeBrowserProbe(); fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音")); fireEvent.click(screen.getByRole("button", { name: "开始会议" })); await waitFor(() => expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ proactiveSuggestionPolicy: "standard", presetId: "project" })));
   });
-  it("waits for default lookup before start and allows a deliberate local override", async () => {
+  it("starts with the current policy when an optional preference lookup is slow", async () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
     const memoryApi = { preview: vi.fn().mockReturnValue(new Promise(() => undefined)) } as unknown as MemoryApi;
     render(<MeetingPreflightDialog open busy={false} memoryApi={memoryApi} onCancel={vi.fn()} onStart={onStart} />);
-    await screen.findByText("本地中文实时识别可用"); await completeBrowserProbe(); fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音")); expect(screen.getByRole("button", { name: "开始会议" })).toBeDisabled(); fireEvent.click(screen.getByText("会议与教练设置")); fireEvent.change(screen.getByRole("combobox", { name: /^主动建议/ }), { target: { value: "off" } }); await waitFor(() => expect(screen.getByRole("button", { name: "开始会议" })).toBeEnabled()); fireEvent.click(screen.getByRole("button", { name: "开始会议" })); await waitFor(() => expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ proactiveSuggestionPolicy: "off" })));
+    await screen.findByText("本地中文实时识别可用");
+    await completeBrowserProbe();
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
+    expect(onStart).toHaveBeenCalledOnce();
   });
 
   it("selects a scene coach skill and explains its realtime behavior", async () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
 
+    fireEvent.click(screen.getByText("运行详情"));
     expect(await screen.findByText("本地中文实时识别可用")).toBeVisible();
     fireEvent.click(screen.getByText("会议与教练设置"));
     fireEvent.change(screen.getByDisplayValue("通用对话教练"), { target: { value: "interview" } });
@@ -269,6 +276,7 @@ describe("MeetingPreflightDialog", () => {
   it("keeps system audio hidden in the Web runtime", async () => {
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
 
+    fireEvent.click(screen.getByText("运行详情"));
     expect(await screen.findByText("本地中文实时识别可用")).toBeVisible();
     expect(screen.queryByRole("radiogroup", { name: "会议声音来源" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "系统音频" })).not.toBeInTheDocument();
@@ -315,7 +323,7 @@ describe("MeetingPreflightDialog", () => {
       inputSource: "dual_track",
       inputDeviceId: null,
       inputDeviceName: "麦克风 + 系统音频",
-      correctionMode: "local_and_llm",
+      correctionMode: "llm_only",
       liveAnalysisProfile: "participation",
       noticeAcknowledged: true,
     }));
@@ -348,6 +356,7 @@ describe("MeetingPreflightDialog", () => {
 
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
 
+    fireEvent.click(screen.getByText("运行详情"));
     expect(await screen.findByText("本地中文实时识别可用")).toBeVisible();
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("dual_track_adapter_status", undefined));
     expect(screen.queryByRole("radio", { name: "双轨" })).not.toBeInTheDocument();
@@ -407,7 +416,7 @@ describe("MeetingPreflightDialog", () => {
       inputSource: "system_audio",
       inputDeviceId: "wasapi-render-1",
       inputDeviceName: "Speakers (USB)",
-      correctionMode: "local_and_llm",
+      correctionMode: "llm_only",
       liveAnalysisProfile: "participation",
       noticeAcknowledged: true,
     }));
@@ -489,6 +498,18 @@ describe("MeetingPreflightDialog", () => {
     expect(screen.getByRole("button", { name: "开始会议" })).toBeDisabled();
   });
 
+  it("checks the microphone and starts in one action after recording consent", async () => {
+    const onStart = vi.fn();
+    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
+    await screen.findByText("本地中文实时识别可用");
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
+    await finishBrowserProbe();
+    expect(onStart).toHaveBeenCalledOnce();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
+  });
+
   it("checks the browser microphone on explicit user action", async () => {
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
     await screen.findByText("本地中文实时识别可用");
@@ -513,9 +534,10 @@ describe("MeetingPreflightDialog", () => {
     expect(stopTrack).toHaveBeenCalledOnce();
   });
 
-  it("shows a sampled RMS level and a muted warning when the browser input is silent", async () => {
+  it("can start with a silent but live microphone without asking the user to make noise", async () => {
     FakeProbeAudioContext.sampleValue = 0;
-    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
+    const onStart = vi.fn();
+    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
     await screen.findByText("本地中文实时识别可用");
 
     vi.useFakeTimers();
@@ -523,7 +545,10 @@ describe("MeetingPreflightDialog", () => {
     await finishBrowserProbe();
 
     expect(screen.getByLabelText("输入音量 0.0%")).toHaveAttribute("data-probe-status", "silent");
-    expect(screen.getByRole("alert")).toHaveTextContent("未检测到声音，请检查麦克风是否静音");
+    expect(screen.getByText(/当前安静，可以开始录音/)).toBeVisible();
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
+    expect(onStart).toHaveBeenCalledOnce();
     expect(stopTrack).toHaveBeenCalledOnce();
   });
 
@@ -762,7 +787,7 @@ describe("MeetingPreflightDialog", () => {
   });
 
   it.each([
-    ["silent", "未检测到声音，请检查麦克风是否静音"],
+    ["silent", "当前安静，可以开始录音"],
     ["permission_denied", "麦克风权限被拒绝，请在系统设置中允许访问"],
     ["no_device", "没有可用的麦克风设备"],
   ])("shows native %s probe status", async (probeStatus, expectedMessage) => {
@@ -783,10 +808,11 @@ describe("MeetingPreflightDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "检查麦克风" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(expectedMessage);
     if (probeStatus === "silent") {
+      expect(await screen.findByText(/当前安静，可以开始录音/)).toBeVisible();
       expect(screen.getByLabelText("输入音量 0.0%")).toHaveAttribute("data-probe-status", "silent");
     } else {
+      expect(await screen.findByRole("alert")).toHaveTextContent(expectedMessage);
       expect(screen.getByLabelText("检查后显示输入音量")).toHaveAttribute("data-probe-status", probeStatus);
     }
   });
@@ -808,6 +834,7 @@ describe("MeetingPreflightDialog", () => {
     });
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
 
+    fireEvent.click(screen.getByText("运行详情"));
     expect(await screen.findByText("AI 未配置，会议仍可录音和转写")).toBeVisible();
     fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
     expect(screen.getByRole("button", { name: "开始会议" })).toBeDisabled();
@@ -840,6 +867,7 @@ describe("MeetingPreflightDialog", () => {
 
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
 
+    fireEvent.click(screen.getByText("运行详情"));
     expect(await screen.findByText("gpt-5.5 已保存，AI 待连接")).toBeVisible();
     expect(screen.queryByText("gpt-5.5 已配置")).not.toBeInTheDocument();
   });
@@ -876,6 +904,7 @@ describe("MeetingPreflightDialog", () => {
 
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
 
+    fireEvent.click(screen.getByText("运行详情"));
     const status = await screen.findByText(/AI 可连接，但实时教练延迟过高/);
     expect(status).toBeVisible();
     expect(status).toHaveTextContent("3000ms > 2500ms");
@@ -914,6 +943,7 @@ describe("MeetingPreflightDialog", () => {
 
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
 
+    fireEvent.click(screen.getByText("运行详情"));
     const status = await screen.findByText(/已连接，实时性待确认/);
     expect(status).toBeVisible();
     expect(status).toHaveTextContent("会议仍可录音和转写");
@@ -967,8 +997,26 @@ describe("MeetingPreflightDialog", () => {
     expect(screen.queryByText(/已连接，实时性待确认/)).not.toBeInTheDocument();
   });
 
+  it.each([false, true])("keeps the text model usable when the Pi check failed (Pi enabled=%s)", async (enabled) => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) => String(input).endsWith("/providers/status")
+      ? Promise.resolve(response({
+        configured: true, runtime_synced: true, model: "text-only", text_probe_status: "succeeded",
+        probe_status: "failed", operational: false, realtime_ready: false,
+        provider_lanes: { pi_realtime: { configured: true, enabled, circuit_status: "closed",
+          probe_scope: "realtime_model_tool_call", probe_status: "failed" } },
+      }))
+      : original(input, init));
+    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
+    fireEvent.click(screen.getByText("运行详情"));
+    const basic = await screen.findByText("通用模型文字响应正常 · text-only");
+    expect(basic.closest("div")).toHaveClass("preflight-status--ready");
+    if (enabled) expect(screen.getByText("Pi 工具测试失败，可在 AI 设置中重试。")).toBeVisible();
+    else expect(screen.queryByText(/Pi 工具测试失败/)).toBeNull();
+  });
+
   it("explicitly syncs saved desktop AI config and refreshes preflight health without probing", async () => {
-    let healthReads = 0;
+    let synced = false;
     let resolveSync!: (value: unknown) => void;
     const syncResult = new Promise((resolve) => {
       resolveSync = resolve;
@@ -985,9 +1033,8 @@ describe("MeetingPreflightDialog", () => {
         }));
       }
       if (url.endsWith("/providers/health")) {
-        healthReads += 1;
         return Promise.resolve(response({
-          llm: healthReads > 1
+          llm: synced
             ? { configured: true, provider: "relay", model: "gpt-5.5" }
             : { configured: false },
           asr: { realtime_asr_available: true, realtime_providers: ["funasr_realtime"] },
@@ -995,10 +1042,10 @@ describe("MeetingPreflightDialog", () => {
       }
       if (url.endsWith("/providers/status")) {
         return Promise.resolve(response({
-          configured: healthReads > 1,
-          runtime_synced: healthReads > 1,
+          configured: synced,
+          runtime_synced: synced,
           probe_status: "not_run",
-          model: healthReads > 1 ? "gpt-5.5" : null,
+          model: synced ? "gpt-5.5" : null,
         }));
       }
       return Promise.resolve(response({}, 404));
@@ -1018,6 +1065,7 @@ describe("MeetingPreflightDialog", () => {
 
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
 
+    fireEvent.click(screen.getByText("运行详情"));
     expect(await screen.findByText("AI 未配置，会议仍可录音和转写")).toBeVisible();
     fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
     expect(screen.getByRole("button", { name: "开始会议" })).toBeDisabled();
@@ -1031,6 +1079,7 @@ describe("MeetingPreflightDialog", () => {
     expect(invokeMock).toHaveBeenCalledWith("provider_config_sync", undefined);
     expect(screen.getByRole("button", { name: "正在连接 AI" })).toBeDisabled();
 
+    synced = true;
     resolveSync({
       command_status: "ok",
       configured: true,

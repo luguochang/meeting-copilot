@@ -1,7 +1,8 @@
 import type { KnowledgeApi } from "../../api/knowledge";
 import type { MaterialsApi, MaterialSet } from "../../api/materials";
 import { MATERIAL_START_KEY } from "./materialStartAttempt";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { useMeetingProjection } from "../../app/useMeetingProjection";
 import userEvent from "@testing-library/user-event";
 import { ApiError, HttpMeetingApi, type MeetingApi } from "../../api/client";
 import { PollingEventTransport, type MeetingEventTransport } from "../../api/eventTransport";
@@ -357,6 +358,23 @@ function preparedMaterials(): MaterialsApi {
 }
 
 describe("LiveMeetingWorkbench", () => {
+  it("refreshes pending historical corrections outside the ended meeting snapshot window", async () => {
+    const { api, transport } = dependencies();
+    const base = realSnapshot();
+    const pending = { ...base.segments[0], segmentId: "early", transcriptSeq: 1, correctionStatus: "processing", correctionUpdatedAtMs: 20 };
+    const verified = { ...pending, correctionStatus: "no_change", correctionUpdatedAtMs: 30 };
+    const recent = { ...verified, segmentId: "recent", transcriptSeq: 2 };
+    const ended = { ...base, lastSeq: 43, runtime: { ...base.runtime, phase: "ended" as const }, segments: [recent] };
+    vi.mocked(api.getSnapshot).mockResolvedValue(ended);
+    vi.mocked(api.getTranscript).mockResolvedValueOnce([pending, recent]).mockResolvedValue([verified, recent]);
+    const view = renderHook(() => useMeetingProjection("meeting-1", api, transport));
+    await waitFor(() => expect(view.result.current.state.fullTranscript[0]?.correctionStatus).toBe("processing"));
+    await act(async () => { await view.result.current.actions.refresh(); });
+    expect(view.result.current.state.fullTranscript[0].correctionStatus).toBe("no_change");
+    await act(async () => { await view.result.current.actions.refresh(); });
+    expect(api.getTranscript).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["busy", "idle"] as const)("uses this meeting's %s transcript state and waits without confirmed input", async (transcriptState) => {
     const { api, transport } = dependencies();
     const snapshot = realSnapshot();
@@ -623,6 +641,48 @@ describe("LiveMeetingWorkbench", () => {
 
     await user.click(summary);
     expect(screen.getByRole("dialog", { name: "会议连接详情" })).toBeVisible();
+  });
+
+  it("returns to the transcript when the selected assistant is collapsed and lets it reopen", async () => {
+    const user = userEvent.setup();
+    const { api, transport } = dependencies();
+    render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport} />);
+    await screen.findByRole("heading", { level: 1, name: "支付服务发布评审" });
+    const views = within(screen.getByRole("group", { name: "会中视图" }));
+    await user.click(views.getByRole("button", { name: "实时教练" }));
+    await user.click(screen.getByRole("button", { name: "收起实时教练面板" }));
+    expect(views.getByRole("button", { name: "会议文字" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("会议文字视图")).toHaveClass("is-selected");
+    await user.click(screen.getByRole("link", { name: "跳到实时教练" }));
+    expect(screen.getByLabelText("实时教练视图")).toHaveClass("is-selected");
+    expect(screen.queryByRole("button", { name: "展开实时教练面板" })).not.toBeInTheDocument();
+    await user.click(views.getByRole("button", { name: "会议文字" }));
+  });
+
+  it("warns after ten seconds of fluctuating weak input and clears the warning when speech resumes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, transport } = dependencies();
+      const mic = microphoneController({ phase: "recording", asrReady: true });
+      const atLevel = (inputLevel: number) => (
+        <LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport}
+          microphoneController={{ ...mic, state: { ...mic.state, inputLevel } }} />
+      );
+      const view = render(atLevel(0.004));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByText("当前较安静")).toBeVisible();
+      for (let step = 0; step < 20; step++) {
+        view.rerender(atLevel(step % 2 === 0 ? 0.007 : 0.004));
+        expect(screen.queryByText(/声音持续偏弱/)).not.toBeInTheDocument();
+        await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      }
+      expect(screen.getByText(/声音持续偏弱/)).toBeVisible();
+      view.rerender(atLevel(0.1));
+      expect(screen.getByText("检测到声音")).toBeVisible();
+      expect(screen.queryByText(/声音持续偏弱/)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("switches the narrow-screen meeting view without unmounting transcript or coach state", async () => {
@@ -1791,7 +1851,7 @@ describe("LiveMeetingWorkbench", () => {
     const user = userEvent.setup();
     const meetingId = "import/模拟录音";
     const retryPath = `/v2/meetings/${encodeURIComponent(meetingId)}/import-job/retry`;
-    let job = { id: "import-job", meeting_id: meetingId, status: "failed", stage: "transcribing", progress: 40, error_class: "LocalASRUnavailable", error_message: "本地转写组件尚未就绪", retryable: true, updated_at_ms: 2000 };
+    let job = { id: "import-job", meeting_id: meetingId, status: "failed", stage: "transcribing", progress: 40, error_class: "LocalASRUnavailable", error_message: "本地转写组件尚未就绪", source_available: true, retryable: true, updated_at_ms: 2000 };
     const previousFetch = globalThis.fetch;
     const jsonResponse = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1813,6 +1873,7 @@ describe("LiveMeetingWorkbench", () => {
     const microphone = microphoneController();
     render(<LiveMeetingWorkbench meetingId={meetingId} api={api} transport={transport} microphoneController={microphone} />);
     const panel = await screen.findByRole("region", { name: "本地录音导入状态" });
+    expect(within(panel).getByRole("link", { name: "下载原始录音" })).toHaveAttribute("href", `http://localhost:8768/v2/meetings/${encodeURIComponent(meetingId)}/import-job/original`);
     await user.click(within(panel).getByRole("button", { name: "重试本次录音导入" }));
     await waitFor(() => expect(fetcher).toHaveBeenCalledWith(`http://localhost:8768${retryPath}`, expect.objectContaining({ method: "POST", body: "{}" })));
     expect(fetcher.mock.calls.filter(([input, init]) => String(input).endsWith("/import-job/retry") && init?.method === "POST")).toHaveLength(1);

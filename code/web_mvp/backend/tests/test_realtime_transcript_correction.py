@@ -86,6 +86,39 @@ def test_readonly_context_is_bounded_by_chars_and_segment_count():
     assert "4" not in context
 
 
+@pytest.mark.parametrize("reply", [
+    "<<<MC_SEGMENT:0001:other>>>\n先安排演练。\n<<<MC_END:0001>>>",
+    "先安排演练。\nMC_END:0001",
+    "MC_READONLY_CONTEXT：先安排演练。",
+    "MC_KEEP\n这次先安排演练。",
+    "MC_TARGET\n这次先安排演练。",
+    "这次先安排预演。",  # Near-identical prior utterance is still the wrong target.
+])
+def test_single_target_refuses_marker_fragments_and_context_echoes(reply):
+    target = _final("target", "这次先安排演练。")
+    assert correction.decode_indexed_batch(
+        reply, [target], read_only_context="这次先安排预演。",
+    ) is None
+
+
+def test_single_target_may_confirm_literal_markers_already_in_the_transcript():
+    text = "文档中的示例是 MC_END:0001。"
+    assert correction.decode_indexed_batch(text, [_final("doc", text)]) == [text]
+
+
+@pytest.mark.parametrize("variant", ["separated", "reordered", "incomplete", "duplicate", "unmarked"])
+def test_multi_target_requires_each_exact_block_even_when_the_texts_are_similar(variant):
+    events = [_final("left", "先安排演练。"), _final("right", "再安排演练。")]
+    first = "<<<MC_SEGMENT:0001:left>>>\n先安排演练。\n<<<MC_END:0001>>>"
+    second = "<<<MC_SEGMENT:0002:right>>>\n再安排演练。\n<<<MC_END:0002>>>"
+    reply = {
+        "separated": first + "\n\n" + second, "reordered": second + "\n" + first,
+        "incomplete": first, "duplicate": first + "\n" + first, "unmarked": "先安排演练。\n再安排演练。",
+    }[variant]
+    expected = ["先安排演练。", "再安排演练。"] if variant == "separated" else None
+    assert correction.decode_indexed_batch(reply, events) == expected
+
+
 def test_llm_correction_prompt_requires_index_markers_and_facts_to_survive():
     assert "<<<MC_SEGMENT" in asr_correct._SYSTEM
     assert "负责人" in asr_correct._SYSTEM

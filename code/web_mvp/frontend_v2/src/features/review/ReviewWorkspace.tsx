@@ -22,6 +22,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { motionAwareScrollBehavior } from "../../app/motion";
 import { useDismissablePopover } from "../../components/useDismissablePopover";
 import type {
@@ -35,7 +36,7 @@ import type {
   TranscriptSegment,
   DocumentSourceEvidence,
 } from "../../domain/events";
-import { HttpMeetingApi, type MeetingExportFormat } from "../../api/client";
+import { ApiError, HttpMeetingApi, type CorrectionRetryReceipt, type MeetingApi, type MeetingExportFormat } from "../../api/client";
 import type {
   AudioTrackId,
   MeetingAudioDerivedAsset,
@@ -52,6 +53,7 @@ import type { KnowledgeApi } from "../../api/knowledge";
 import type { ProjectOutcomesApi } from "../../api/projectOutcomes";
 import type { ProjectReconcileApi } from "../../api/projectReconcile";
 import { ReviewProjectActions } from "./ReviewProjectActions";
+import { ReviewAskHistory } from "./ReviewAskHistory";
 import type { DocumentSaveState } from "./useReviewDocumentDraft";
 import type { TranscriptRecoveryApi } from "../../api/transcriptRecovery";
 import { RecoveryPanel } from "./RecoveryPanel";
@@ -60,6 +62,7 @@ import { isUncorrectedRecovery } from "../../domain/transcriptRecovery";
 type ReviewTab = "review" | "actions" | "transcript" | "audio" | "answers";
 
 interface ReviewWorkspaceProps {
+  api?: Pick<MeetingApi, "getAskThreads" | "getCoachRequestStatus" | "createNote" | "listNotes">;
   recoveryApi?: TranscriptRecoveryApi;
   knowledgeApi?: KnowledgeApi; projectApi?: ProjectOutcomesApi; reconcileApi?: ProjectReconcileApi;
   onKnowledgeSource?: (source: DocumentSourceEvidence, meetingId?: string) => void;
@@ -72,7 +75,7 @@ interface ReviewWorkspaceProps {
   onLoadDocumentRevisions?(kind: ReviewDocumentKind): Promise<ReviewDocumentRevision[]>;
   onRegenerateDocument?(kind: ReviewDocumentKind): Promise<void>;
   onRetryReviewJob?(kind: ReviewJobKind): Promise<void>;
-  onRetryTranscriptCorrection?(): Promise<void>;
+  onRetryTranscriptCorrection?(): Promise<CorrectionRetryReceipt | void>;
   onRenameSpeaker?(speakerId: string, speakerLabel: string): Promise<void>;
   onCreateMixedAudio?(signal?: AbortSignal): Promise<MeetingAudioDerivedAsset>;
   onRefresh?(): Promise<void> | void;
@@ -131,6 +134,18 @@ function audioErrorMessage(errorClass: string | null): string {
 }
 
 const PROVIDER_NOT_CONFIGURED_ERROR = "ProviderRuntimeNotConfiguredDeferred";
+
+function correctionRetryHint(availability: unknown): string | null {
+  const data = availability && typeof availability === "object" ? availability as Record<string, unknown> : {};
+  switch (data.state) {
+    case "closed": return null;
+    case "disabled": return "请在右上角的 AI 设置中开启「大模型校对」，再返回本场重试。";
+    case "unconfigured": return "请在右上角的 AI 设置中配置模型，再返回本场重试。";
+    case "half_open": return "校对服务正在恢复，请稍后刷新校对状态。";
+    case "open": return data.retry_after_ms === 0 ? null : "校对服务暂时不可用，请稍后刷新校对状态。";
+    default: return "尚未取得当前校对状态，请刷新后重试。";
+  }
+}
 
 function providerNotConfigured(job: ReviewJob | undefined): boolean {
   return job?.errorClass === PROVIDER_NOT_CONFIGURED_ERROR;
@@ -268,6 +283,7 @@ function jobState(job: ReviewJob | undefined, qualityPaused: boolean): { text: s
     if (qualityPaused && (job.kind === "minutes" || job.kind === "approach")) {
       return { text: "识别质量不足，已暂停", tone: "warning" };
     }
+    if (job.errorClass === "deadline_exceeded" || job.errorClass === "provider_timeout") return { text: "生成超时", tone: "error" };
     return job.status === "cancelled" ? { text: "已取消", tone: "muted" } : { text: "生成失败", tone: "error" };
   }
   if (job.status === "retry_wait") {
@@ -287,6 +303,12 @@ function emptyReviewProductText(kind: "minutes" | "approach", job: ReviewJob | u
   if (job.status === "running") return kind === "minutes" ? "会议纪要正在生成，完成后会自动出现在这里。" : "分析建议正在整理。";
   if (job.status === "pending") return `${name}已排队，等待处理。`;
   if (job.status === "retry_wait") return `${name}等待重试，尚未生成。`;
+  if (job.status === "failed" || job.status === "cancelled") {
+    if (job.errorClass === "deadline_exceeded" || job.errorClass === "provider_timeout") return `${name}生成超时。可在本场会议重新生成。`;
+    if (job.errorClass === "post_meeting_provider_auth_invalid") return `${name}生成失败。请在 AI 设置中检查服务地址和密钥，然后重新生成。`;
+    if (job.errorClass === "provider_429") return `${name}生成失败。AI 服务当前限流，请稍后重新生成。`;
+    if (job.errorClass === "post_meeting_provider_unavailable" || job.errorClass === "provider_transport") return `${name}生成失败。请在 AI 服务恢复连接后重新生成。`;
+  }
   if (job.status === "cancelled") return `${name}任务已取消，不会自动继续；可按需手动重新生成。`;
   if (job.status === "failed") return `${name}生成失败，可按需重试；会议文字仍保留。`;
   if (job.status === "succeeded") return `${name}任务已结束，但没有可显示的结果；请刷新状态后核对，或手动重新生成。`;
@@ -302,7 +324,7 @@ function reviewJobError(job: ReviewJob): string {
   if (job.status === "cancelled") return "任务已取消，不会自动继续。会议文字仍保留，可按需手动重新生成。";
   const error = (job.errorClass ?? "").toLocaleLowerCase();
   if (error === PROVIDER_NOT_CONFIGURED_ERROR.toLocaleLowerCase()) {
-    return "AI 尚未配置；会议文字和录音已保存，配置 AI 后可继续生成。";
+    return "AI 尚未配置。配置 AI 后可继续生成。";
   }
   if (/auth|credential|api.?key/.test(error)) return "Provider 未连接，请检查 AI 设置后重试。";
   if (/timeout/.test(error)) return "Provider 响应超时，可以单独重试此产物。";
@@ -344,21 +366,36 @@ interface TranscriptCorrectionSummary {
   failed: number;
   pending: number;
   failureReason: string | null;
-  state: "corrected" | "processing" | "failed" | "raw";
+  state: "corrected" | "processing" | "failed" | "skipped" | "raw";
 }
+
+const transcriptCorrectionFailureLabels = new Map<string, string>([
+  ["correction_not_evaluated", "未取得有效校对结果"],
+  ["provider_timeout", "响应超时"],
+  ["TimeoutError", "响应超时"],
+  ["deadline_exceeded", "响应超时"],
+  ["correction_speech_mode_changed", "未通过原意校验"],
+  ["correction_meeting_fact_changed", "未通过原意校验"],
+  ["correction_provider_rates_not_configured", "因 Provider 未配置价格费率未执行"],
+  ["correction_provider_budget_exhausted", "因本轮校对预算已用尽未执行"],
+  ["correction_batch_mapping_invalid", "校对结果无法与原文段落对应"],
+  ["correction_batch_marker_in_text", "校对结果含有分段标记"],
+  ["correction_text_similarity_too_low", "校对结果与原文差异过大"],
+  ["correction_length_ratio_out_of_bounds", "校对结果与原文差异过大"],
+  ["correction_empty_text", "校对未取得有效正文"],
+  ["correction_empty_semantic_text", "校对未取得有效正文"],
+  ["correction_result_rejected", "校对结果未通过校验"],
+  ["correction_terminology_changed_after_response", "校对期间术语发生变化"],
+  ["correction_usage_record_failed", "校对用量记录失败"],
+  ["correction_post_response_failed", "校对结果在本地处理时失败"],
+]);
 
 function transcriptCorrectionFailureReason(segments: TranscriptSegment[]): string | null {
   // These are final segment outcomes, not provider attempts or batch counts.
   const counts = new Map<string, number>();
   for (const segment of segments) {
-    if (segment.correctionStatus !== "failed_preserved_original") continue;
-    const error = segment.correctionErrorClass;
-    const reason = error === "correction_not_evaluated" ? "未取得有效校对结果"
-      : ["provider_timeout", "TimeoutError", "deadline_exceeded"].includes(error ?? "") ? "响应超时"
-        : ["correction_speech_mode_changed", "correction_meeting_fact_changed"].includes(error ?? "") ? "未通过原意校验"
-          : error === "correction_provider_rates_not_configured" ? "因 Provider 未配置价格费率未执行"
-            : error === "correction_provider_budget_exhausted" ? "因本轮校对预算已用尽未执行"
-              : "失败原因未明确";
+    if (segment.correctionStatus !== "failed_preserved_original" || segment.correctionErrorClass === "correction_disabled_by_setting") continue;
+    const reason = transcriptCorrectionFailureLabels.get(segment.correctionErrorClass ?? "") ?? "失败原因未明确";
     counts.set(reason, (counts.get(reason) ?? 0) + 1);
   }
   return counts.size ? `${[...counts].map(([reason, count]) => `${count} 段${reason}`).join("；")}。原始识别文字已保留。` : null;
@@ -368,7 +405,10 @@ function summarizeTranscriptCorrection(segments: TranscriptSegment[]): Transcrip
   const total = segments.length;
   const changed = segments.filter((segment) => segment.correctionStatus === "changed").length;
   const verified = segments.filter((segment) => ["changed", "no_change"].includes(segment.correctionStatus ?? "")).length;
-  const failed = segments.filter((segment) => segment.correctionStatus === "failed_preserved_original").length;
+  const skipped = segments.filter((segment) => segment.correctionErrorClass === "correction_disabled_by_setting").length;
+  const failed = segments.filter((segment) =>
+    segment.correctionStatus === "failed_preserved_original" && segment.correctionErrorClass !== "correction_disabled_by_setting",
+  ).length;
   const pending = segments.filter((segment) => ["pending", "processing"].includes(segment.correctionStatus ?? "") && !isUncorrectedRecovery(segment)).length;
   return {
     total,
@@ -377,13 +417,10 @@ function summarizeTranscriptCorrection(segments: TranscriptSegment[]): Transcrip
     failed,
     pending,
     failureReason: transcriptCorrectionFailureReason(segments),
-    state: total > 0 && verified === total
-      ? "corrected"
-      : pending > 0
-        ? "processing"
-        : failed > 0
-          ? "failed"
-          : "raw",
+    state: total > 0 && skipped === total ? "skipped"
+      : total > 0 && verified === total ? "corrected"
+        : pending > 0 ? "processing"
+          : failed > 0 ? "failed" : "raw",
   };
 }
 
@@ -751,6 +788,7 @@ function StructuredRevisionHistory({
 }
 
 export function ReviewWorkspace({
+  api,
   recoveryApi,
   knowledgeApi, projectApi, reconcileApi, onOpenKnowledgeDocument, onOpenProjectProposals,
   onKnowledgeSource,
@@ -785,6 +823,7 @@ export function ReviewWorkspace({
   });
   const refreshAction = onRefresh ?? (() => undefined);
   const [activeTab, setActiveTab] = useState<ReviewTab>("review");
+  const [openedProjectMeeting, setOpenedProjectMeeting] = useState<string | null>(null);
   const [minutesSaveState, setMinutesSaveState] = useState<DocumentSaveState>("saved");
   const [pendingEvidence, setPendingEvidence] = useState<string | null>(null);
   const [evidenceReturnTab, setEvidenceReturnTab] = useState<ReviewTab | null>(null);
@@ -801,6 +840,8 @@ export function ReviewWorkspace({
   const [retryingJobs, setRetryingJobs] = useState<Partial<Record<ReviewJobKind, boolean>>>({});
   const [retryingTranscriptCorrection, setRetryingTranscriptCorrection] = useState(false);
   const [transcriptCorrectionError, setTranscriptCorrectionError] = useState<string | null>(null);
+  const [correctionReceipt, setCorrectionReceipt] = useState<{ meetingId: string; message: string } | null>(null);
+  const retryHint = correctionRetryHint(state.diagnostics.correction_availability);
   const [jobErrors, setJobErrors] = useState<Partial<Record<ReviewJobKind, string>>>({});
   const [revisionHistoryKind, setRevisionHistoryKind] = useState<ReviewDocumentKind | null>(null);
   const [documentRevisions, setDocumentRevisions] = useState<ReviewDocumentRevision[]>([]);
@@ -814,6 +855,20 @@ export function ReviewWorkspace({
   const [mixedNotice, setMixedNotice] = useState<string | null>(null);
   const revisionRequestGenerationRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  function playAudioTrack(key: string) {
+    // Keep play() within the user's click even when switching mounts a new player.
+    flushSync(() => {
+      setPlaybackError(null);
+      setSelectedAudioKey(key);
+    });
+    const player = audioRef.current;
+    player?.play()?.catch((error: unknown) => {
+      if (audioRef.current === player && !(error instanceof DOMException && error.name === "AbortError")) {
+        setPlaybackError("未能开始回放，请点击播放器中的播放键重试。");
+      }
+    });
+  }
   const createMixedAudio = useMemo(
     () => onCreateMixedAudio ?? ((signal?: AbortSignal) => new HttpMeetingApi().createMixedAudio(state.meetingId, signal)),
     [onCreateMixedAudio, state.meetingId],
@@ -965,8 +1020,8 @@ export function ReviewWorkspace({
     transcriptSource === "user_final" ? editableTranscript(content, fallback) : fallback
   ), [transcriptSource]);
   const readCoachRequestStatus = useCallback((jobId: string, signal?: AbortSignal) => (
-    new HttpMeetingApi().getCoachRequestStatus(state.meetingId, jobId, signal)
-  ), [state.meetingId]);
+    api?.getCoachRequestStatus?.(state.meetingId, jobId, signal) ?? new HttpMeetingApi().getCoachRequestStatus(state.meetingId, jobId, signal)
+  ), [api, state.meetingId]);
   const transcriptEditor = useReviewDocumentDraft({
     meetingId: state.meetingId,
     kind: "transcript",
@@ -1110,18 +1165,18 @@ export function ReviewWorkspace({
     }
   }, [state.meetingId]);
 
+  const evidenceAvailable = pendingEvidence !== null && displayTranscript.some((segment) => segment.segmentId === pendingEvidence);
   useEffect(() => {
-    if (activeTab !== "transcript" || !pendingEvidence) return;
+    if (activeTab !== "transcript" || !pendingEvidence || !evidenceAvailable) return;
     const frame = window.requestAnimationFrame(() => {
       const anchor = document.getElementById(segmentDomId(pendingEvidence));
       const paragraph = anchor?.closest<HTMLElement>(".transcript-segment") ?? anchor;
       paragraph?.scrollIntoView({ behavior: motionAwareScrollBehavior(), block: "center" });
       paragraph?.focus({ preventScroll: true });
       paragraph?.classList.add("is-evidence-target");
-      setPendingEvidence(null);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeTab, pendingEvidence]);
+  }, [activeTab, pendingEvidence, evidenceAvailable, transcriptEditing]);
 
   const reviewJobEntries = useMemo(
     () => (["minutes", "approach", "index"] as const).map((kind) => ({
@@ -1159,7 +1214,10 @@ export function ReviewWorkspace({
           : state.audioDetail?.assembled || audioStatuses.includes("saved")
             ? { tone: "success", label: "录音已保存" }
             : { tone: "working", label: "录音状态待读取" };
-  const completedReviewSteps = (transcript.length || savedHumanTranscript ? 1 : 0)
+  const hasAnyTranscript = transcript.length > 0 || savedHumanTranscript;
+  const hasAnyReviewJob = reviewJobEntries.some(({ job }) => Boolean(job));
+  const audioSavedOnly = !hasAnyTranscript && audioProgress.tone === "success" && !hasAnyReviewJob;
+  const completedReviewSteps = (hasAnyTranscript ? 1 : 0)
     + (state.audioDetail?.assembled ? 1 : 0)
     + reviewJobEntries.filter(({ state: status }) => status.tone === "success").length;
   const reviewCompletionPercent = Math.round((completedReviewSteps / (2 + reviewJobEntries.length)) * 100);
@@ -1200,20 +1258,33 @@ export function ReviewWorkspace({
   };
 
   const retryTranscriptCorrection = async () => {
-    if (retryingTranscriptCorrection || transcriptCorrection.state === "processing") return;
+    if (retryHint || retryingTranscriptCorrection || transcriptCorrection.state === "processing") return;
     setRetryingTranscriptCorrection(true);
     setTranscriptCorrectionError(null);
+    setCorrectionReceipt(null);
     try {
-      await retryTranscriptCorrectionRequest();
-      await refreshAction();
-      onReloadTranscript();
+      const receipt = await retryTranscriptCorrectionRequest();
+      if (receipt) {
+        const message = receipt.reason === "queued" ? `已提交 ${receipt.segmentCount} 段文字重新校对。`
+          : receipt.reason === "in_flight" ? "已有校对任务正在处理本场文字。" : "本场目前没有需要重试的文字。";
+        setCorrectionReceipt({ meetingId: state.meetingId, message });
+      }
     } catch (error) {
       setTranscriptCorrectionError(
         error instanceof Error ? error.message : "转写校对重试失败",
       );
-    } finally {
+      if (error instanceof ApiError && error.status === 409) {
+        await Promise.resolve().then(refreshAction).catch(() => undefined);
+      }
       setRetryingTranscriptCorrection(false);
+      return;
     }
+    try {
+      await refreshAction();
+      await onReloadTranscript();
+    } catch {
+      setTranscriptCorrectionError("校对请求已受理。请刷新会议查看最新进度。");
+    } finally { setRetryingTranscriptCorrection(false); }
   };
 
   const createMixedReplay = async () => {
@@ -1335,13 +1406,15 @@ export function ReviewWorkspace({
     <main className="review-workspace">
       <section className="review-progress" aria-label="会议整理进度">
         <div className="review-progress-summary">
-          <span className={`review-progress-ring${reviewCompletionPercent === 100 ? " is-complete" : ""}`}>{reviewCompletionPercent}%</span>
+          <span className={`review-progress-ring${reviewCompletionPercent === 100 ? " is-complete" : ""}`}>
+            {audioSavedOnly ? "仅有录音" : `${reviewCompletionPercent}%`}
+          </span>
           <span>
-            <strong>整理进度</strong>
+            <strong>{audioSavedOnly ? "已保存录音，未识别到有效发言" : "整理进度"}</strong>
             <small>文件与任务就绪情况，不代表人工核对完成</small>
           </span>
         </div>
-        <div className={`review-progress-item ${savedHumanTranscript ? "review-progress-item--success" : "review-progress-item--working"}`}>
+        <div className={`review-progress-item ${savedHumanTranscript ? "review-progress-item--success" : hasAnyTranscript ? "review-progress-item--working" : "review-progress-item--muted"}`}>
           {savedHumanTranscript ? <Check size={16} /> : <CircleEllipsis size={16} />}
           <span>{textProgressLabel}</span>
         </div>
@@ -1351,7 +1424,7 @@ export function ReviewWorkspace({
               : <CircleEllipsis size={16} />}
           <span>{audioProgress.label}</span>
         </div>
-        {reviewJobEntries.map(({ kind, job, state: status, blockedByQuality }) => (
+        {!audioSavedOnly ? reviewJobEntries.map(({ kind, job, state: status, blockedByQuality }) => (
           <div
             key={kind}
             className={`review-progress-item review-progress-item--${status.tone}`}
@@ -1375,24 +1448,35 @@ export function ReviewWorkspace({
               </button>
             ) : null}
           </div>
-        ))}
+        )) : null}
       </section>
+      {audioSavedOnly ? (
+        <div className="review-action-callout" role="status">
+          <div className="review-action-callout__copy">
+            <AlertCircle size={16} aria-hidden="true" />
+            <span><strong>录音已保存</strong>，本场未识别到有效发言，因此未启动会议纪要生成。</span>
+          </div>
+          <button type="button" className="secondary-button compact-button" onClick={() => setActiveTab("audio")}>
+            回放录音
+          </button>
+        </div>
+      ) : null}
       {reviewJobEntries.some(({ job }) => providerNotConfigured(job) && job?.status === "retry_wait") ? (
         <p className="inline-warning" role="status">
-          AI 尚未配置，会议文字和录音已保存；配置 AI 后会自动继续生成会后产物。
+          AI 尚未配置。配置 AI 后会继续生成会后产物。
         </p>
       ) : null}
       {failedReviewJobNames.length ? (
         <p className="inline-error review-failure-summary" role="status">
           <strong>部分 AI 内容未完成</strong>
           <span>
-            {failedReviewJobNames.join(" ")}会议文字和录音已保存，可使用上方对应的重试按钮重新生成。
+            {failedReviewJobNames.join(" ")}可使用对应的重试按钮重新生成。
           </span>
         </p>
       ) : null}
       {transcriptCorrection.total > 0 && transcriptCorrection.state !== "corrected" ? (
         <div
-          className={transcriptCorrection.state === "failed" ? "inline-error" : "inline-warning"}
+          className={transcriptCorrection.state === "failed" ? "inline-error" : transcriptCorrection.state === "skipped" ? "review-empty" : "inline-warning"}
           role={transcriptCorrection.state === "failed" ? "alert" : "status"}
         >
           <strong>
@@ -1400,16 +1484,16 @@ export function ReviewWorkspace({
               ? transcriptCorrection.verified > 0 ? "部分文字仍为原始 ASR" : "当前文字是原始 ASR"
               : transcriptCorrection.state === "processing"
                 ? "AI 正在校对会议文字"
-                : "会议文字尚未完成校对"}
+                : transcriptCorrection.state === "skipped" ? "本场未开启大模型校对" : "会议文字尚未完成校对"}
           </strong>
           <span>
             {transcriptCorrection.state === "failed"
               ? `已校对 ${transcriptCorrection.verified}/${transcriptCorrection.total} 段；${transcriptCorrection.failureReason ?? "原始文字已保留。"}`
               : transcriptCorrection.state === "processing"
                 ? `已校对 ${transcriptCorrection.verified}/${transcriptCorrection.total} 段，剩余 ${transcriptCorrection.pending} 段处理中。${transcriptCorrection.failureReason ?? ""}`
-                : "当前没有可用的 AI 校对结果，页面仍展示原始识别文字。"}
+                : transcriptCorrection.state === "skipped" ? "识别文字已保存。" : "当前没有可用的 AI 校对结果，页面仍展示原始识别文字。"}
           </span>
-          {firstUncorrectedSegment ? (
+          {firstUncorrectedSegment && transcriptCorrection.state !== "skipped" ? (
             <button className="secondary-button compact-button" type="button"
               onClick={() => showEvidence(firstUncorrectedSegment.segmentId)}>
               查看未完成校对的原文
@@ -1420,17 +1504,30 @@ export function ReviewWorkspace({
               className="secondary-button compact-button"
               type="button"
               onClick={() => void retryTranscriptCorrection()}
-              disabled={retryingTranscriptCorrection || transcriptCorrection.state === "processing"}
+              disabled={Boolean(retryHint) || retryingTranscriptCorrection || transcriptCorrection.state === "processing"}
+              aria-describedby={retryHint ? "correction-retry-hint" : undefined}
             >
               {retryingTranscriptCorrection ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}
               重试 AI 校对
             </button>
           ) : null}
+          {onRetryTranscriptCorrection && retryHint ? (
+            <>
+              <span id="correction-retry-hint">{retryHint}</span>
+              {onRefresh ? <button type="button" className="secondary-button compact-button"
+                onClick={() => { void Promise.resolve().then(onRefresh).catch(() => setTranscriptCorrectionError("无法刷新校对状态，请稍后重试。")); }}>
+                刷新校对状态
+              </button> : null}
+            </>
+          ) : null}
         </div>
       ) : null}
+      {correctionReceipt?.meetingId === state.meetingId ? <p role="status">
+        {transcriptCorrection.state === "corrected" ? `已校对 ${transcriptCorrection.verified}/${transcriptCorrection.total} 段。` : correctionReceipt.message}
+      </p> : null}
       {transcriptCorrectionError ? (
         <p className="inline-error" role="alert">
-          转写校对重试失败：{transcriptCorrectionError}
+          {transcriptCorrectionError}
         </p>
       ) : null}
       {Object.entries(jobErrors).map(([kind, error]) => error ? (
@@ -1455,7 +1552,7 @@ export function ReviewWorkspace({
                 role="tab"
                 aria-selected={activeTab === tab.id}
                 className={activeTab === tab.id ? "is-active" : ""}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => { setPendingEvidence(null); setEvidenceReturnTab(null); setActiveTab(tab.id); }}
               >
                 <Icon size={16} />
                 {tab.label}
@@ -1466,7 +1563,7 @@ export function ReviewWorkspace({
         <div className="review-export-wrap">
           <button
             ref={exportMenu.triggerRef}
-            className="icon-button"
+            className="review-export-button"
             type="button"
             aria-label="导出会议"
             title="导出会议"
@@ -1475,7 +1572,8 @@ export function ReviewWorkspace({
             onClick={() => setExportMenuOpen((open) => !open)}
             disabled={Boolean(exporting)}
           >
-            {exporting ? <LoaderCircle className="spin" size={17} /> : <Download size={17} />}
+            {exporting ? <LoaderCircle className="spin" size={15} /> : <Download size={15} />}
+            <span>导出</span>
           </button>
           {exportMenuOpen ? (
             <div ref={exportMenu.popoverRef} className="review-export-menu" role="menu" aria-label="导出格式">
@@ -1499,7 +1597,18 @@ export function ReviewWorkspace({
         </div>
       ) : null}
 
-      {knowledgeApi ? <ReviewProjectActions knowledgeApi={knowledgeApi} projectApi={projectApi} reconcileApi={reconcileApi} meetingId={state.meetingId} documents={state.documents ?? {}} saveStates={{ minutes: minutesSaveState, decisions: decisionsEditor.saveState, action_items: actionsEditor.saveState, risks: risksEditor.saveState, transcript: transcriptEditor.saveState }} onOpenDocument={onOpenKnowledgeDocument} onOpenProposals={onOpenProjectProposals} /> : null}
+      {knowledgeApi && (
+        <details className="review-project-disclosure" key={`project:${state.meetingId}`}
+          onToggle={(event) => { if (event.currentTarget.open) setOpenedProjectMeeting(state.meetingId); }}>
+          <summary>项目归档与资料复用</summary>
+          {openedProjectMeeting === state.meetingId && (
+            <ReviewProjectActions knowledgeApi={knowledgeApi} projectApi={projectApi} reconcileApi={reconcileApi}
+              meetingId={state.meetingId} documents={state.documents ?? {}}
+              saveStates={{ minutes: minutesSaveState, decisions: decisionsEditor.saveState, action_items: actionsEditor.saveState, risks: risksEditor.saveState, transcript: transcriptEditor.saveState }}
+              onOpenDocument={onOpenKnowledgeDocument} onOpenProposals={onOpenProjectProposals} />
+          )}
+        </details>
+      )}
       <section
         className={`review-tab-panel${activeTab === "transcript" ? " review-tab-panel--transcript" : ""}`}
         role="tabpanel"
@@ -1509,7 +1618,11 @@ export function ReviewWorkspace({
             返回{tabs.find((tab) => tab.id === evidenceReturnTab)?.label}
           </button>
         ) : null}
-        {activeTab === "answers" ? (
+        {activeTab === "answers" && api?.getAskThreads ? (
+          <ReviewAskHistory key={`ask:${state.meetingId}`} api={api} meetingId={state.meetingId}
+            knowledgeApi={knowledgeApi} onEvidence={showEvidence} onKnowledgeSource={onKnowledgeSource} />
+        ) : null}
+        {activeTab === "answers" && (!api?.getAskThreads || state.coachHistory.length > 0 || state.suggestions.length > 0) ? (
           <NowRail
             key={state.meetingId}
             knowledgeApi={knowledgeApi}
@@ -1561,9 +1674,11 @@ export function ReviewWorkspace({
                 </div>
               ) : null}
               {!state.minutes && !state.documents?.minutes && qualityPaused ? (
-                <p className="inline-warning">识别语义质量不足，正式会议纪要已暂停；会议文字和录音仍已保存。</p>
+                <p className="inline-warning">识别语义质量不足，正式会议纪要已暂停。可在会议文字中核对原文。</p>
               ) : !state.minutes && !state.documents?.minutes && transcript.length === 0 ? (
-                <p className="inline-warning">本次没有形成可确认的会议文字，录音已保存；补充有效音频后可重新整理。</p>
+                <p className="inline-warning">{audioProgress.tone === "success"
+                  ? "本次没有形成可确认的会议文字，录音已保存；补充有效音频后可重新整理。"
+                  : "本次没有形成可确认的会议文字，补充有效音频后可重新整理。"}</p>
               ) : !state.minutes && !state.documents?.minutes ? (
                 <div className="review-empty">
                   <p>{emptyReviewProductText("minutes", minutesJob)}</p>
@@ -1842,7 +1957,7 @@ export function ReviewWorkspace({
                           ? transcriptCorrection.verified > 0
                             ? `部分已校对（${transcriptCorrection.verified}/${transcriptCorrection.total}）`
                             : "原始 ASR（校对失败）"
-                          : "原始 ASR"}
+                          : transcriptCorrection.state === "skipped" ? "识别文字（未启用 AI 校对）" : "原始 ASR"}
                 </span>
                 <button className="icon-button" type="button" onClick={() => void showDocumentRevisions("transcript")} title="完整文字版本历史" aria-label="查看完整文字版本历史">
                   <History size={17} />
@@ -1874,6 +1989,7 @@ export function ReviewWorkspace({
                       {index + 1} · {segment.startedAtMs === null ? "时间未知" : `${Math.floor(segment.startedAtMs / 60_000)}:${String(Math.floor(segment.startedAtMs / 1_000) % 60).padStart(2, "0")}`}
                     </span>
                     <textarea
+                      id={segmentDomId(segment.segmentId)}
                       value={segment.text}
                       onChange={(event) => transcriptEditor.setDraft((items) => items.map((item, itemIndex) => itemIndex === index ? { ...item, text: event.target.value } : item))}
                       aria-label={`编辑会议文字第 ${index + 1} 段`}
@@ -1887,6 +2003,7 @@ export function ReviewWorkspace({
             ) : (
               <TranscriptPane
                 segments={displayTranscript}
+                evidenceSegmentId={pendingEvidence}
                 semanticParagraphs={reviewSemanticParagraphs}
                 archivedTranscript=""
                 archivedSegmentCount={0}
@@ -1948,7 +2065,7 @@ export function ReviewWorkspace({
                       type="button"
                       title="播放会议全程"
                       aria-label="播放会议全程"
-                      onClick={() => setSelectedAudioKey("continuous")}
+                      onClick={() => playAudioTrack("continuous")}
                     >
                       <Play size={14} />
                       播放
@@ -1985,7 +2102,7 @@ export function ReviewWorkspace({
                             type="button"
                             title={`播放${audioTrackLabel(trackId)}`}
                             aria-label={`播放${audioTrackLabel(trackId)}`}
-                            onClick={() => setSelectedAudioKey(key)}
+                            onClick={() => playAudioTrack(key)}
                           >
                             <Play size={14} />
                             播放
@@ -2020,7 +2137,7 @@ export function ReviewWorkspace({
                       type="button"
                       title="播放混合回放"
                       aria-label="播放混合回放"
-                      onClick={() => setSelectedAudioKey(`mixed:${mixedAsset.assetId}`)}
+                      onClick={() => playAudioTrack(`mixed:${mixedAsset.assetId}`)}
                     >
                       <Play size={14} />
                       播放
@@ -2029,6 +2146,7 @@ export function ReviewWorkspace({
                 ) : null}
                 {selectedAudio?.sourceUrl ? (
                   <div className="audio-current-replay">
+                    {playbackError && <p role="alert">{playbackError}</p>}
                     <div className="audio-current-replay-heading">
                       <span>当前回放</span>
                       <strong>{selectedAudio.label}</strong>

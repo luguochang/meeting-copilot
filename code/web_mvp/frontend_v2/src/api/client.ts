@@ -74,6 +74,16 @@ export interface ContributionRequestOptions {
 export interface MeetingCreateOptions { materialSetId?: string; expectedMaterialSetRevision?: number; idempotencyKey?: string }
 export interface DiscussionWorkItem { id: string; title: string; state: string; version: number; context: Record<string, unknown>; analysis_basis_revision?: number }
 
+export interface ImportReadiness {
+  state: "ready" | "unavailable" | "unknown";
+  message: string;
+}
+
+export interface CorrectionRetryReceipt {
+  reason: "queued" | "in_flight" | "no_retryable_segments";
+  segmentCount: number;
+}
+
 export interface MeetingApi {
   getDiscussion?(meetingId: string, signal?: AbortSignal): Promise<DiscussionWorkItem | null>;
   updateDiscussion?(meetingId: string, item: DiscussionWorkItem, changes: { title?: string; context?: Record<string, unknown>; state?: string }): Promise<DiscussionWorkItem>;
@@ -89,8 +99,10 @@ export interface MeetingApi {
     preparation: MeetingPreparationInput,
     signal?: AbortSignal,
   ): Promise<void>;
-  importRecording(file: File, title?: string, signal?: AbortSignal): Promise<ImportRecordingResult>;
+  importRecording(file: File, title?: string, signal?: AbortSignal, deferTranscription?: boolean): Promise<ImportRecordingResult>;
+  getImportReadiness?(extension: string, signal?: AbortSignal): Promise<ImportReadiness>;
   retryImportJob(meetingId: string, signal?: AbortSignal): Promise<ImportJob>;
+  importOriginalUrl?(meetingId: string): string;
   updateMeetingTitle(meetingId: string, title: string, signal?: AbortSignal): Promise<void>;
   deleteMeeting(
     meetingId: string,
@@ -130,9 +142,9 @@ export interface MeetingApi {
     kind: ReviewDocumentKind,
     signal?: AbortSignal,
   ): Promise<ReviewDocumentRevision[]>;
-  regenerateDocument(meetingId: string, kind: ReviewDocumentKind, signal?: AbortSignal): Promise<void>;
-  retryReviewJob(meetingId: string, kind: ReviewJobKind, signal?: AbortSignal): Promise<void>;
-  retryTranscriptCorrection(meetingId: string, signal?: AbortSignal): Promise<void>;
+  regenerateDocument(meetingId: string, kind: ReviewDocumentKind, signal?: AbortSignal, expectedJobId?: string | null): Promise<void>;
+  retryReviewJob(meetingId: string, kind: ReviewJobKind, signal?: AbortSignal, expectedJobId?: string | null): Promise<void>;
+  retryTranscriptCorrection(meetingId: string, signal?: AbortSignal): Promise<CorrectionRetryReceipt>;
   endMeeting(meetingId: string, signal?: AbortSignal): Promise<void>;
   saveSuggestionFeedback(
     meetingId: string,
@@ -625,6 +637,11 @@ export async function prepareLocalAsrRefiner(signal?: AbortSignal): Promise<void
 }
 
 export async function checkAsrCapturePreparation(mode?: MeetingCorrectionMode, meetingId?: string): Promise<void> {
+  if (mode === "llm_only") {
+    const blocker = asrPreparationBlocker(await fetchAsrRuntimeStatus(), null, mode);
+    if (blocker) throw new Error(blocker);
+    return;
+  }
   const [status, capability] = await Promise.all([
     fetchAsrRuntimeStatus(),
     mode ? fetchMeetingCorrectionCapability(mode, undefined, meetingId) : Promise.resolve(undefined),
@@ -728,9 +745,16 @@ export class HttpMeetingApi implements MeetingApi {
     );
   }
 
-  async importRecording(file: File, title?: string, signal?: AbortSignal): Promise<ImportRecordingResult> {
+  async getImportReadiness(extension: string, signal?: AbortSignal): Promise<ImportReadiness> {
+    const item = apiRecord(await this.request(`/v2/recording-import/readiness?extension=${encodeURIComponent(extension)}`, { signal }), "文件转写检查");
+    if (item.state !== "ready" && item.state !== "unavailable" && item.state !== "unknown") throw new ContractError("未知文件转写状态");
+    return { state: item.state, message: apiString(item.message, "文件转写状态说明") };
+  }
+
+  async importRecording(file: File, title?: string, signal?: AbortSignal, deferTranscription = false): Promise<ImportRecordingResult> {
     const form = new FormData();
     form.append("file", file, file.name);
+    if (deferTranscription) form.append("defer_transcription", "true");
     if (title?.trim()) form.append("title", title.trim());
     const body = await this.request("/v2/meetings/import-audio", {
       method: "POST",
@@ -747,6 +771,10 @@ export class HttpMeetingApi implements MeetingApi {
       : job?.meetingId ?? null;
     if (!meetingId && !job?.id) throw new ContractError("import response is missing meeting_id and job_id");
     return { meetingId, job };
+  }
+
+  importOriginalUrl(meetingId: string): string {
+    return endpoint(this.baseUrl, `/v2/meetings/${encodeURIComponent(meetingId)}/import-job/original`);
   }
 
   async retryImportJob(meetingId: string, signal?: AbortSignal): Promise<ImportJob> {
@@ -1046,25 +1074,32 @@ export class HttpMeetingApi implements MeetingApi {
     return parseReviewDocumentRevisions(body);
   }
 
-  async regenerateDocument(meetingId: string, kind: ReviewDocumentKind, signal?: AbortSignal): Promise<void> {
+  async regenerateDocument(meetingId: string, kind: ReviewDocumentKind, signal?: AbortSignal, expectedJobId?: string | null): Promise<void> {
     await this.request(
       `/v2/meetings/${encodeURIComponent(meetingId)}/documents/${encodeURIComponent(kind)}/regenerate`,
-      { method: "POST", body: JSON.stringify({ preserve_user_final: true }), signal },
+      { method: "POST", body: JSON.stringify({ preserve_user_final: true, expected_job_id: expectedJobId }), signal },
     );
   }
 
-  async retryReviewJob(meetingId: string, kind: ReviewJobKind, signal?: AbortSignal): Promise<void> {
+  async retryReviewJob(meetingId: string, kind: ReviewJobKind, signal?: AbortSignal, expectedJobId?: string | null): Promise<void> {
     await this.request(
       `/v2/meetings/${encodeURIComponent(meetingId)}/jobs/${encodeURIComponent(kind)}/retry`,
-      { method: "POST", body: JSON.stringify({ use_current_transcript_revision: true }), signal },
+      { method: "POST", body: JSON.stringify({ use_current_transcript_revision: true, expected_job_id: expectedJobId }), signal },
     );
   }
 
-  async retryTranscriptCorrection(meetingId: string, signal?: AbortSignal): Promise<void> {
-    await this.request(
+  async retryTranscriptCorrection(meetingId: string, signal?: AbortSignal): Promise<CorrectionRetryReceipt> {
+    const result = apiRecord(await this.request(
       `/v2/meetings/${encodeURIComponent(meetingId)}/transcript/correction/retry`,
       { method: "POST", body: JSON.stringify({}), signal },
-    );
+    ), "correction retry");
+    const reason = result.reason;
+    const segmentCount = result.segment_count;
+    if ((reason !== "queued" && reason !== "in_flight" && reason !== "no_retryable_segments")
+      || typeof segmentCount !== "number" || !Number.isSafeInteger(segmentCount) || segmentCount < 0) {
+      throw new ContractError("校对服务尚未返回有效的任务状态，请刷新会议。");
+    }
+    return { reason, segmentCount };
   }
 
   async endMeeting(meetingId: string, signal?: AbortSignal): Promise<void> {

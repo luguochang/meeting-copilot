@@ -229,6 +229,7 @@ def test_provider_status_is_stable_across_refresh_probe_and_model_switch(monkeyp
 
     def status_fields(response):
         body = response.json()
+        assert body.pop("text_probe_status") == "not_run"
         lanes = body.pop("provider_lanes")
         assert set(lanes) == {"answer", "pi_realtime", "pi_deep", "direct_semantic", "correction"}
         for name, lane in lanes.items():

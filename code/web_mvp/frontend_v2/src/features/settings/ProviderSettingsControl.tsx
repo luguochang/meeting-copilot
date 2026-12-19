@@ -8,7 +8,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import { createPortal } from "react-dom";
 import { fetchProviderStatus } from "../../api/client";
 import {
   parseProviderProbeResult,
@@ -22,6 +23,17 @@ import { resolveTauriInvoke } from "../../desktop/tauri";
 import { useModalDialog } from "../../components/useModalDialog";
 
 type ProviderApiStyle = "chat_completions" | "responses";
+
+function sameServiceOrigin(previous: string | null, next: string): boolean {
+  if (!previous) return false;
+  try {
+    const saved = new URL(previous);
+    const draft = new URL(next);
+    return (draft.protocol === "https:" || draft.protocol === "http:") && saved.origin === draft.origin;
+  } catch {
+    return false;
+  }
+}
 
 function laneLabel(lane: ProviderLaneStatus): string {
   if (!lane.configured) return "未配置";
@@ -84,9 +96,9 @@ interface CostStatsResponse {
 type ProviderPhase = "loading" | "unavailable" | "unconfigured" | "saved" | "configured" | "error";
 type ProviderConnectionState = "testing" | "connected" | "slow" | "unknown" | "failed" | "untested" | "unconfigured";
 
-const DEFAULT_BASE_URL = "https://codexai.club";
+const DEFAULT_BASE_URL = "https://api.deepseek.com";
 const BASE_URL_PLACEHOLDER = "https://api.example.com/v1";
-const DEFAULT_MODEL = "gpt-5.5";
+const DEFAULT_MODEL = "deepseek-flash";
 
 const emptyResponse: ProviderConfigResponse = {
   command_status: "ok",
@@ -164,10 +176,11 @@ function probeSuccessMessage(probeResult: ProviderProbeResult | null, suffix = "
   return `Provider 已连接，模型工具调用待确认${suffix}`;
 }
 
-async function getJson<T>(path: string): Promise<T> {
+async function requestJson<T>(path: string, patch?: { enabled: boolean }): Promise<T> {
   const response = await fetch(path, {
-    method: "GET",
-    headers: { Accept: "application/json" },
+    method: patch ? "PATCH" : "GET",
+    headers: { Accept: "application/json", ...(patch && { "Content-Type": "application/json" }) },
+    ...(patch && { body: JSON.stringify(patch) }),
   });
   const body = await response.json().catch(() => null) as { detail?: { message?: unknown } } | null;
   if (!response.ok) {
@@ -203,18 +216,23 @@ function formatTokenCount(value: number): string {
   return new Intl.NumberFormat("zh-CN").format(value);
 }
 
-async function verifyProviderConnection(): Promise<ProviderProbeResult | null> {
-  const response = await fetch("/providers/llm/probe", {
+async function requestProbe(scope: "text" | "pi_tool_call") {
+  const response = await fetch(scope === "text" ? "/providers/llm/probe?scope=text" : "/providers/llm/probe", {
     method: "POST",
     headers: { "X-Meeting-Copilot-Verification": "1" },
   });
   const body = await response.json().catch(() => null) as {
+    ok?: boolean; operational?: boolean; probe_kind?: string;
     detail?: { message?: unknown };
   } | null;
   if (!response.ok) {
     const detailMessage = typeof body?.detail?.message === "string" ? body.detail.message : null;
     throw new Error(detailMessage ?? `连接测试失败（${response.status}）`);
   }
+  return body;
+}
+
+function piProbeResult(body: unknown): ProviderProbeResult | null {
   try {
     return parseProviderProbeResult(body);
   } catch {
@@ -273,7 +291,59 @@ function hasUsageData(stats: CostStatsResponse | null): boolean {
   ].some((value) => typeof value === "number" && Number.isFinite(value) && value > 0);
 }
 
-export function ProviderSettingsControl() {
+function AiFeatureSwitch({ endpoint, label, description, onChange, children }: {
+  endpoint: string;
+  label: string;
+  description: string;
+  onChange: () => void;
+  children?: ReactNode;
+}) {
+  const descriptionId = useId();
+  const [value, setValue] = useState<{ enabled: boolean; available?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      setValue(await requestJson<{ enabled: boolean; available?: boolean }>(endpoint));
+    } catch {
+      setError("读取失败");
+    }
+  }, [endpoint]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async (enabled: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setValue(await requestJson<{ enabled: boolean; available?: boolean }>(endpoint, { enabled }));
+      onChange();
+    } catch {
+      setError("保存失败，请重试");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <div className="provider-feature-row">
+    <label className="provider-feature-toggle">
+      <span>{label}</span>
+      <input type="checkbox" role="switch" aria-describedby={descriptionId} checked={value?.enabled ?? false}
+        disabled={!value || value.available === false || busy}
+        onChange={(event) => void save(event.currentTarget.checked)} />
+    </label>
+    <p id={descriptionId}>{description}</p>
+    {value?.enabled && value.available !== false ? children : null}
+    {value?.available === false ? <small>当前服务不可用</small> : null}
+    {error ? <small role="status">{error}{!value ? (
+      <> <button type="button" className="secondary-button" onClick={() => void load()}>重试</button></>
+    ) : null}</small> : null}
+  </div>;
+}
+
+export function ProviderSettingsControl({ onFeatureChanged }: { onFeatureChanged?: () => void }) {
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<ProviderPhase>("loading");
   const [config, setConfig] = useState<ProviderConfigResponse>(emptyResponse);
@@ -284,13 +354,19 @@ export function ProviderSettingsControl() {
   const [correctionModel, setCorrectionModel] = useState("");
   const [apiStyle, setApiStyle] = useState<ProviderApiStyle>("chat_completions");
   const [apiKey, setApiKey] = useState("");
-  const [busy, setBusy] = useState<"save" | "probe" | "clear" | null>(null);
+  const [busy, setBusy] = useState<"save" | "probe" | "piProbe" | "clear" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [costStats, setCostStats] = useState<CostStatsResponse | null>(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [editingConnection, setEditingConnection] = useState(false);
   const [confirmingClose, setConfirmingClose] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const showConnectionForm = phase !== "unavailable" && (!config.configured || editingConnection);
+  const canReuseKey = config.api_key_present && sameServiceOrigin(config.base_url, baseUrl);
+  const changedService = config.api_key_present && !canReuseKey;
+  const missingRequiredKey = !canReuseKey && !apiKey.trim();
 
   const requestClose = useCallback(() => {
     if (busy) return;
@@ -337,7 +413,7 @@ export function ProviderSettingsControl() {
 
   const loadUsage = useCallback(async () => {
     try {
-      setCostStats(await getJson<CostStatsResponse>("/settings/cost-stats"));
+      setCostStats(await requestJson<CostStatsResponse>("/settings/cost-stats"));
     } catch {
       setCostStats(null);
     }
@@ -347,10 +423,15 @@ export function ProviderSettingsControl() {
     if (open) void loadUsage();
   }, [loadUsage, open]);
 
+  const refreshFeatureStatus = () => {
+    void fetchProviderStatus().then(setProviderStatus).catch(() => undefined);
+    onFeatureChanged?.();
+  };
+
   const save = async (event: FormEvent) => {
     event.preventDefault();
     const invoke = resolveTauriInvoke();
-    if (busy) return;
+    if (busy || missingRequiredKey) return;
     setBusy("save");
     setError(null);
     setMessage(null);
@@ -383,6 +464,7 @@ export function ProviderSettingsControl() {
       }
       const savedStatus: ProviderStatus = {
         ...providerStatus,
+        text_probe_status: "not_run",
         configured: true,
         runtime_synced: true,
         probe_status: "not_run",
@@ -401,7 +483,9 @@ export function ProviderSettingsControl() {
       setProviderStatus(savedStatus);
       setPhase("configured");
       setApiKey("");
-      setMessage("AI 配置已保存，请点击“测试连接”验证模型工具调用");
+      setEditingConnection(true);
+      setMessage("AI 配置已保存，可测试通用模型的文字响应。");
+      onFeatureChanged?.();
       setConfirmingClear(false);
       setConfirmingClose(false);
       setDirty(false);
@@ -414,25 +498,12 @@ export function ProviderSettingsControl() {
     }
   };
 
-  const probe = async () => {
+  const probe = async (scope: "text" | "pi_tool_call" = "text") => {
     if (busy || !config.configured) return;
-    setBusy("probe");
+    setBusy(scope === "text" ? "probe" : "piProbe");
     setError(null);
     setMessage(null);
-    let activeModel = config.model;
-    let probeBaseStatus: ProviderStatus = {
-      ...providerStatus,
-      configured: true,
-      runtime_synced: true,
-      probe_status: "not_run",
-      model: config.model,
-      realtime_model: config.realtime_model ?? config.model,
-      operational: null,
-      realtime_ready: null,
-      probe_latency_ms: null,
-      probe_usage: null,
-      realtime_cutoff_ms: providerStatus.realtime_cutoff_ms || 2_500,
-    };
+    let probeBaseStatus = providerStatus;
     try {
       if (!providerStatus.runtime_synced) {
         const invoke = resolveTauriInvoke();
@@ -443,11 +514,11 @@ export function ProviderSettingsControl() {
           throw responseError(synced, "AI 配置连接失败");
         }
         setConfig(synced);
-        activeModel = synced.model;
         probeBaseStatus = {
           ...providerStatus,
           configured: true,
           runtime_synced: true,
+          text_probe_status: "not_run",
           probe_status: "not_run",
           model: synced.model,
           realtime_model: synced.realtime_model ?? synced.model,
@@ -460,28 +531,29 @@ export function ProviderSettingsControl() {
         setProviderStatus(probeBaseStatus);
         setPhase(phaseFor(synced, probeBaseStatus));
       }
-      const probeResult = await verifyProviderConnection();
-      const probedStatus = statusAfterProbe({
-        ...probeBaseStatus,
-        model: activeModel,
-      }, probeResult);
-      setProviderStatus(probedStatus);
+      const body = await requestProbe(scope);
+      if (scope === "text") {
+        const verified = body?.ok === true && body.operational === true && body.probe_kind === "text";
+        setProviderStatus((current) => ({ ...current, text_probe_status: verified ? "succeeded" : "not_run" }));
+        if (!verified) setMessage("服务尚未返回文字连接测试结果。");
+      } else {
+        const result = piProbeResult(body);
+        setProviderStatus(statusAfterProbe(probeBaseStatus, result));
+        setMessage(probeSuccessMessage(result));
+      }
       setPhase("configured");
-      setMessage(probeSuccessMessage(probeResult));
       await loadUsage();
     } catch (probeError) {
-      setPhase("error");
-      setProviderStatus((current) => current.runtime_synced
-        ? {
-          ...current,
-          probe_status: "failed",
-          operational: false,
-          realtime_ready: false,
-          probe_latency_ms: null,
-          probe_usage: null,
-        }
-        : current);
-      setError(probeError instanceof Error ? probeError.message : "连接测试失败");
+      if (scope === "text") {
+        setProviderStatus((current) => ({ ...current, text_probe_status: "failed" }));
+      } else {
+        setProviderStatus((current) => current.runtime_synced
+          ? { ...current, probe_status: "failed", operational: false,
+              realtime_ready: false, probe_latency_ms: null, probe_usage: null }
+          : current);
+      }
+      const failure = probeError instanceof Error ? probeError.message : "连接测试失败";
+      setError(scope === "pi_tool_call" ? `Pi 工具测试失败：${failure}` : failure);
     } finally {
       setBusy(null);
     }
@@ -508,6 +580,7 @@ export function ProviderSettingsControl() {
       setApiStyle("chat_completions");
       setApiKey("");
       setMessage("AI 配置已移除");
+      onFeatureChanged?.();
       setConfirmingClear(false);
       setConfirmingClose(false);
       setDirty(false);
@@ -527,7 +600,7 @@ export function ProviderSettingsControl() {
     && providerStatus.realtime_ready === false;
   const realtimeCircuitUnavailable = providerStatus.realtime_circuit?.state === "open"
     || providerStatus.realtime_circuit?.state === "half_open";
-  const connectionState: ProviderConnectionState = busy === "save" || busy === "probe"
+  const piConnectionState: ProviderConnectionState = busy === "piProbe"
     ? "testing"
     : realtimeCircuitUnavailable
       || providerStatus.probe_status === "failed"
@@ -544,18 +617,16 @@ export function ProviderSettingsControl() {
               ? "untested"
               : "unconfigured";
 
+  const textStatus = providerStatus.text_probe_status;
+  const connectionState: ProviderConnectionState = busy === "save" || busy === "probe" ? "testing"
+    : textStatus === "succeeded" ? "connected" : textStatus === "failed" ? "failed"
+    : config.configured ? "untested" : "unconfigured";
   const triggerLabel = phase === "configured"
     ? (connectionState === "connected"
       ? `AI 已连接 · ${providerStatus.model ?? config.model ?? model}`
-      : connectionState === "slow"
-        ? "AI 已连接 · 实时延迟较高"
-        : connectionState === "unknown"
-          ? "AI 已连接 · 实时性待确认"
-          : connectionState === "failed"
-            ? realtimeCircuitUnavailable
-              ? `AI 实时通道异常 · ${providerStatus.model ?? config.model ?? model}`
-              : `AI 连接失败 · ${providerStatus.model ?? config.model ?? model}`
-            : "AI 已配置")
+      : connectionState === "failed"
+        ? `AI 连接失败 · ${providerStatus.model ?? config.model ?? model}`
+        : "AI 已配置")
     : phase === "saved"
       ? "AI 待连接"
       : phase === "error"
@@ -565,50 +636,40 @@ export function ProviderSettingsControl() {
           : "配置 AI";
 
   const connectionLabel = connectionState === "testing"
-    ? "正在测试模型工具调用"
+    ? "正在测试通用模型"
     : connectionState === "connected"
-      ? "模型工具调用通过"
-      : connectionState === "slow"
-        ? "模型可调用工具，但实时响应过慢"
-        : connectionState === "unknown"
-          ? "已连接，实时性待确认"
-          : connectionState === "failed"
-            ? realtimeCircuitUnavailable
-              ? "实时通道暂不可用"
-              : "连接失败"
-            : connectionState === "untested"
-              ? "已保存，待测试"
-              : "尚未配置";
+      ? "通用模型文字响应正常"
+      : connectionState === "failed" ? "连接失败"
+        : connectionState === "untested" ? "已保存，待测试" : "尚未配置";
 
-  const realtimeReadinessLabel = connectionState === "slow"
+  const realtimeReadinessLabel = piConnectionState === "slow"
     ? `工具调用超过实时窗口${providerStatus.probe_latency_ms !== null
       ? ` · 工具调用 ${providerStatus.probe_latency_ms}ms > 实时窗口 ${providerStatus.realtime_cutoff_ms}ms`
       : ""}`
-    : connectionState === "connected"
+    : piConnectionState === "connected"
       ? `模型工具调用通过 · Pi 实时链路待验收 · ${providerStatus.probe_latency_ms ?? 0}ms`
-      : connectionState === "unknown"
-        ? "实时性待确认 · 请完成一次完整连接测试"
-        : connectionState === "untested"
-          ? "配置已保存 · 尚未发起连接测试"
-        : realtimeCircuitUnavailable
-          ? "连续实时请求失败 · 请完成连接测试后恢复"
-        : null;
+      : piConnectionState === "unknown"
+        ? "实时性待确认 · 请测试 Pi 工具调用"
+        : piConnectionState === "untested"
+          ? "尚未测试 Pi 工具调用"
+          : realtimeCircuitUnavailable
+            ? "连续实时请求失败 · 请测试 Pi 工具调用后恢复"
+            : piConnectionState === "failed" ? "Pi 工具测试失败" : null;
 
   const markConfigChanged = () => {
     setDirty(true);
     setConfirmingClose(false);
     setMessage(null);
     setError(null);
-    setProviderStatus((current) => current.probe_status === "succeeded"
-      ? {
-        ...current,
-        probe_status: "not_run",
-        operational: null,
-        realtime_ready: null,
-        probe_latency_ms: null,
-        probe_usage: null,
-      }
-      : current);
+    setProviderStatus((current) => ({
+      ...current,
+      text_probe_status: "not_run",
+      probe_status: "not_run",
+      operational: null,
+      realtime_ready: null,
+      probe_latency_ms: null,
+      probe_usage: null,
+    }));
   };
 
   const discardChangesAndClose = () => {
@@ -627,6 +688,8 @@ export function ProviderSettingsControl() {
         onClick={() => {
           setConfirmingClear(false);
           setConfirmingClose(false);
+          setDiagnosticsOpen(false);
+          setEditingConnection(false);
           setOpen(true);
         }}
         aria-label="打开 AI 设置"
@@ -636,7 +699,7 @@ export function ProviderSettingsControl() {
         <span>{triggerLabel}</span>
       </button>
 
-      {open ? (
+      {open ? createPortal(
         <div className="drawer-layer" role="presentation">
           <button className="drawer-scrim" aria-label="关闭 AI 设置" onClick={requestClose} disabled={Boolean(busy)} />
           <section ref={dialogRef} tabIndex={-1} className="provider-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="provider-settings-title">
@@ -654,7 +717,7 @@ export function ProviderSettingsControl() {
                     ? <LoaderCircle className="spin" size={18} />
                     : connectionState === "connected"
                       ? <CheckCircle2 size={18} />
-                      : connectionState === "slow" || connectionState === "unknown" || connectionState === "failed"
+                      : connectionState === "failed"
                         ? <AlertTriangle size={18} />
                         : <Settings size={18} />}
                 </span>
@@ -665,45 +728,44 @@ export function ProviderSettingsControl() {
                       ? `${config.model ?? model}${dirty ? " · 配置有修改" : ""}`
                       : dirty ? "配置有修改，尚未保存" : "未配置，不影响本地转写"}
                   </span>
-                  {realtimeReadinessLabel ? (
-                    <span className={providerStatus.realtime_ready === true ? "provider-realtime-ready" : "provider-realtime-warning"} role="status">
-                      {realtimeReadinessLabel}
-                    </span>
-                  ) : null}
                 </div>
+                {config.configured && phase !== "unavailable" ? (
+                  <button className="secondary-button provider-edit-connection" type="button"
+                    aria-expanded={showConnectionForm} aria-controls={showConnectionForm ? "provider-config-panel" : undefined}
+                    disabled={Boolean(busy) || dirty} onClick={() => setEditingConnection(!editingConnection)}>
+                    {showConnectionForm ? "收起连接设置" : "编辑连接"}
+                  </button>
+                ) : null}
               </section>
 
-              {providerStatus.provider_lanes ? (
-                <section className="provider-lane-status" aria-label="AI 功能通道状态">
-                  <strong>各功能当前状态</strong>
-                  <p className="provider-settings-note">连接测试仅验证实时模型的最小工具调用。各功能的实际效果和速度需独立确认。</p>
-                  <dl>
-                    {Object.entries(laneNames).map(([name, label]) => {
-                      const lane = providerStatus.provider_lanes?.[name as keyof typeof laneNames];
-                      return <div key={name}>
-                        <dt>{label}</dt>
-                        <dd>{lane ? <>
-                          <strong>{laneLabel(lane)}</strong>{lane.model ? ` · ${lane.model}` : ""}
-                          {lane.active_count !== null && lane.active_count > 0 ? ` · ${lane.admission_group === "realtime" ? "实时共享通道" : "当前通道"}处理中 ${lane.active_count}` : ""}
-                          {lane.pending_count !== null && lane.pending_count > 0 ? ` · 等待 ${lane.pending_count}` : ""}
-                          {lane.last_result ? <p className="provider-settings-note">本次运行最近请求：{resultLabels[lane.last_result.outcome] ?? "结果未知"}；不代表当前配置已验证</p> : null}
-                        </> : "状态未知"}</dd>
-                      </div>;
-                    })}
-                  </dl>
-                </section>
-              ) : null}
+              <div className="provider-boundary-strip" aria-label="本地与远程能力分工">
+                <div className="provider-boundary-card">
+                  <strong>本地语音识别（免费）</strong>
+                  <span>录音与实时转文字在本机运行，不依赖 API Key。</span>
+                </div>
+                <div className="provider-boundary-card">
+                  <strong>远程文本 AI（可选）</strong>
+                  <span>用于纪要、问答与校对；支持 DeepSeek 与 OpenAI 中转。</span>
+                </div>
+              </div>
+
+              <section className="provider-features" aria-label="AI 功能开关">
+                <AiFeatureSwitch endpoint="/settings/llm-correction" label="大模型校对" description="用 AI 校对转写文字" onChange={refreshFeatureStatus} />
+                <AiFeatureSwitch endpoint="/settings/pi-coach" label="Pi 教练" description="会中主动给建议，关闭后仍可手动问答" onChange={refreshFeatureStatus}>
+                  <button type="button" className="secondary-button compact-button" disabled={Boolean(busy) || dirty || !config.configured}
+                    onClick={() => void probe("pi_tool_call")}>{busy === "piProbe" ? "正在测试 Pi…" : "测试 Pi 工具调用"}</button>
+                </AiFeatureSwitch>
+              </section>
 
               {phase === "unavailable" ? (
                 <div className="provider-desktop-only" role="status">
                   <Settings size={20} />
                   <p>请在桌面客户端中配置 AI。</p>
                 </div>
-              ) : (
+              ) : showConnectionForm ? (
                 <form className="provider-settings-form" id="provider-config-panel" onSubmit={(event) => void save(event)}>
                   <div className="provider-form-heading">
-                    <strong>OpenAI-compatible 服务</strong>
-                    <span>可选</span>
+                    <strong>连接服务</strong>
                   </div>
                   <label>
                     <span>服务地址（Base URL）</span>
@@ -711,6 +773,7 @@ export function ProviderSettingsControl() {
                       type="url"
                       value={baseUrl}
                       onChange={(event) => {
+                        if (apiKey && !sameServiceOrigin(baseUrl, event.target.value)) setApiKey("");
                         setBaseUrl(event.target.value);
                         markConfigChanged();
                       }}
@@ -745,15 +808,15 @@ export function ProviderSettingsControl() {
                         setApiKey(event.target.value);
                         markConfigChanged();
                       }}
-                      placeholder={config.api_key_present ? "留空以继续使用已保存密钥" : "输入 API Key"}
+                      placeholder={canReuseKey ? "留空以继续使用已保存密钥" : changedService ? "输入新服务的 API Key" : "输入 API Key"}
                       autoComplete="new-password"
-                      required={!config.api_key_present}
+                      required={!canReuseKey}
                       disabled={Boolean(busy)}
                     />
                   </label>
                   <div className="credential-status">
-                    {config.api_key_present ? <Check size={15} /> : <KeyRound size={15} />}
-                    <span>{config.api_key_present ? "API Key 已安全保存" : "API Key 尚未保存"}</span>
+                    {canReuseKey ? <Check size={15} /> : <KeyRound size={15} />}
+                    <span>{canReuseKey ? "API Key 已安全保存" : changedService ? "更换服务后，请输入新服务的 API Key" : "API Key 尚未保存"}</span>
                   </div>
 
                   <details className="provider-advanced">
@@ -814,10 +877,39 @@ export function ProviderSettingsControl() {
                     ) : null}
                   </details>
 
-                  <p className="provider-settings-note">AI 仅接收会议文字，不上传录音。测试连接会按当前实时模型和协议发送一次最小 Pi 工具调用，可能产生少量费用。</p>
-                  {error ? <p className="inline-error" role="alert">{error}</p> : null}
-                  {message ? <p className="inline-success" role="status">{message}</p> : null}
-
+                  <p className="provider-settings-note">AI 功能使用会议文字。录音保存在本机。</p>
+                </form>
+              ) : null}
+              {error ? <p className="inline-error provider-feedback" role="alert">{error}</p> : null}
+              {message ? <p className="inline-success provider-feedback" role="status">{message}</p> : null}
+              <details className="provider-advanced provider-diagnostics" onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}>
+                <summary>诊断与用量</summary>
+                {diagnosticsOpen ? <div className="provider-advanced-fields">
+                  {realtimeReadinessLabel ? (
+                    <span className={providerStatus.realtime_ready === true ? "provider-realtime-ready" : "provider-realtime-warning"} role="status">
+                      {realtimeReadinessLabel}
+                    </span>
+                  ) : null}
+                  {providerStatus.provider_lanes ? (
+                    <section className="provider-lane-status" aria-label="AI 功能通道状态">
+                      <strong>各功能当前状态</strong>
+                      <p className="provider-settings-note">连接测试验证通用模型的文字响应。开启 Pi 后可单独测试实时模型的工具调用。</p>
+                      <dl>
+                        {Object.entries(laneNames).map(([name, label]) => {
+                          const lane = providerStatus.provider_lanes?.[name as keyof typeof laneNames];
+                          return <div key={name}>
+                            <dt>{label}</dt>
+                            <dd>{lane ? <>
+                              <strong>{laneLabel(lane)}</strong>{lane.model ? ` · ${lane.model}` : ""}
+                              {lane.active_count !== null && lane.active_count > 0 ? ` · ${lane.admission_group === "realtime" ? "实时共享通道" : "当前通道"}处理中 ${lane.active_count}` : ""}
+                              {lane.pending_count !== null && lane.pending_count > 0 ? ` · 等待 ${lane.pending_count}` : ""}
+                              {lane.last_result ? <p className="provider-settings-note">本次运行最近请求：{resultLabels[lane.last_result.outcome] ?? "结果未知"}；不代表当前配置已验证</p> : null}
+                            </> : "状态未知"}</dd>
+                          </div>;
+                        })}
+                      </dl>
+                    </section>
+                  ) : null}
                   {hasUsageData(costStats) ? (
                     <div className="provider-usage-summary" aria-label="AI 用量">
                       <strong>用量</strong>
@@ -830,9 +922,13 @@ export function ProviderSettingsControl() {
                       {monthlyTokenCount(costStats) ? <span>本月 {formatTokenCount(monthlyTokenCount(costStats) ?? 0)} token</span> : null}
                     </div>
                   ) : null}
-
-                </form>
-              )}
+                  {config.configured ? (
+                    <button className="danger-text-button" type="button" onClick={() => setConfirmingClear(true)} disabled={Boolean(busy) || confirmingClear}>
+                      <Trash2 size={15} />移除配置
+                    </button>
+                  ) : null}
+                </div> : null}
+              </details>
             </div>
 
             {phase !== "unavailable" ? (
@@ -855,11 +951,6 @@ export function ProviderSettingsControl() {
                   </div>
                 ) : null}
                 <div className="provider-settings-action-row">
-                  {config.configured ? (
-                    <button className="danger-text-button" type="button" onClick={() => setConfirmingClear(true)} disabled={Boolean(busy) || confirmingClear}>
-                      <Trash2 size={15} />移除配置
-                    </button>
-                  ) : <span />}
                   <div className="provider-settings-primary-actions">
                     <button
                       className={`secondary-button provider-test-button provider-test-button--${connectionState}`}
@@ -871,16 +962,17 @@ export function ProviderSettingsControl() {
                       {busy === "probe" ? <LoaderCircle className="spin" size={15} /> : null}
                       {busy === "probe" ? "测试中" : "测试连接"}
                     </button>
-                    <button className="primary-button" type="submit" form="provider-config-panel" disabled={Boolean(busy)}>
+                    {showConnectionForm ? <button className="primary-button" type="submit" form="provider-config-panel" disabled={Boolean(busy) || missingRequiredKey}>
                       {busy === "save" ? <LoaderCircle className="spin" size={15} /> : null}
                       {busy === "save" ? "正在保存" : "保存配置"}
-                    </button>
+                    </button> : null}
                   </div>
                 </div>
               </footer>
             ) : null}
           </section>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </>
   );

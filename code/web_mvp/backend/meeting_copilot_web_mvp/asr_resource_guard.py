@@ -153,6 +153,10 @@ def check_capacity(profile: ResourceProfile, input_bytes: int = 0, *, reader: Me
 _COLD_START_LOCK = threading.Lock()
 
 
+def cold_start_busy() -> bool:
+    return _COLD_START_LOCK.locked()
+
+
 class ColdStartLease:
     def __init__(self) -> None:
         self._released = False

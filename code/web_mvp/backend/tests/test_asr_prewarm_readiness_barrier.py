@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -207,7 +208,20 @@ def test_offline_readiness_terminal_saves_pcm_and_does_not_stop_shared_owner(mon
 def test_offline_readiness_uses_remaining_online_deadline_and_preserves_pcm(monkeypatch, isolated_prewarm):
     async def scenario():
         runtime = isolated_prewarm
-        online, ws, repo = OnlineRecognizer(ready_delay=0.08), ControlledWebSocket(), InMemoryAsrLiveSessionRepository()
+        online, ws, repo = OnlineRecognizer(), ControlledWebSocket(), InMemoryAsrLiveSessionRepository()
+        # Measure the stream's shared admission budget independently of Windows
+        # worker startup, filesystem writes and event-loop scheduling.
+        clock = Mock(wraps=time)
+        clock.monotonic.return_value = 0.0
+        monkeypatch.setattr(asr_stream, "time", clock)
+        original_online_wait = online.wait_ready
+
+        def wait_online(timeout):
+            ready = original_online_wait(timeout)
+            clock.monotonic.return_value += 0.08
+            return ready
+
+        monkeypatch.setattr(online, "wait_ready", wait_online)
         monkeypatch.setattr(asr_stream, "get_recognizer", lambda _sid: online)
         monkeypatch.setattr(asr_stream, "ASR_READY_TIMEOUT_S", 0.12)
         offline_budgets = []
@@ -218,21 +232,21 @@ def test_offline_readiness_uses_remaining_online_deadline_and_preserves_pcm(monk
 
             def wait(remaining, cancelled):
                 offline_budgets.append(remaining)
-                return waiter(remaining, cancelled)
+                ready = waiter(remaining, cancelled)
+                clock.monotonic.return_value += remaining
+                return ready
 
             return wait
 
         monkeypatch.setattr(asr_stream, "get_refiner_readiness_waiter", observing_waiter)
-        began = time.monotonic()
         task = asyncio.create_task(asr_stream.handle_stream(
             ws, "prewarm-timeout", asr_live_repo=repo, audio_asset_data_dir=runtime.audio_dir,
         ))
         await ws.messages.put({"bytes": struct.pack("<f", -0.25) * 1600})
         try:
-            await asyncio.wait_for(asyncio.shield(task), timeout=0.4)
-            elapsed = time.monotonic() - began
-            assert 0.1 <= elapsed < 0.2
-            assert len(offline_budgets) == 1 and 0 < offline_budgets[0] < 0.05
+            await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
+            assert online.ready_calls == pytest.approx([0.12])
+            assert offline_budgets == pytest.approx([0.04])
             assert ws.sent[-1]["error_code"] == "asr_ready_timeout"
             assert not any(e["event_type"] == "asr_ready" for e in ws.sent)
             record = saved_record(repo, "prewarm-timeout", runtime.audio_dir)

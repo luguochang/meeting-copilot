@@ -18,7 +18,15 @@ def test_snapshot_policy_off_is_distinct_from_global_disabled_and_keeps_manual_l
     # A normal typed host publication, real material evidence and HTTP snapshot;
     # the isolated Sidecar transport is fixed/no-network, not a paid model.
     with fixture_tool.build_fixture(tmp_path / "public-policy") as (app, controller):
-        original = controller.snapshot()["coach_intervention"]
+        before = controller.snapshot()
+        original = before["coach_intervention"]
+        history_entry, = before["coach_history"]
+        publication, = controller.publications
+        assert (history_entry["job_id"], history_entry["decision_id"]) == (publication["job_id"], publication["decision_id"])
+        assert history_entry["history_id"] in {
+            event["event_id"] for event in app.state.v2_persistence.list_events(controller.meeting_id)
+            if event["type"] == "meeting.intelligence.applied"
+        }
         original_jobs = [(job["id"], job["status"], job["attempts"]) for job in app.state.v2_persistence.list_jobs(meeting_id=controller.meeting_id)]
         monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1" if global_enabled else "0")
         snapshot = controller.snapshot()
@@ -30,14 +38,13 @@ def test_snapshot_policy_off_is_distinct_from_global_disabled_and_keeps_manual_l
             assert "仍可主动提问" in capability["detail"]
             assert snapshot["coach_intervention"] == original
             assert snapshot["coach_decision"]["trigger_type"] == "user_request"
-            assert snapshot["coach_history"]
         else:
             assert capability["label"] == "实时教练已关闭"
             assert capability["reason"] == "disabled_by_setting"
             assert capability["detail"] is None
             assert snapshot["coach_intervention"] is None
             assert snapshot["coach_decision"] is None
-            assert snapshot["coach_history"] == []
+        assert snapshot["coach_history"] == [history_entry]
         # Policy/global labeling neither suppresses the independent state wire
         # nor enqueues, cancels, retries or changes the published TTL/data.
         assert "discussion_state" in snapshot["runtime"]["ai"]["capabilities"]

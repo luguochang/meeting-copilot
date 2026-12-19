@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 import meeting_copilot_web_mvp.app as app_module
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp.realtime_intelligence import CoachIntervention, RealtimeIntelligenceResponse, build_realtime_coach_provenance_decision
 from meeting_copilot_web_mvp.user_memory import UserMemory
 
@@ -44,7 +45,7 @@ def test_explicit_meeting_policy_overrides_memory_and_off_stops_automatic_pi_but
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", semantic)
     monkeypatch.setattr(app_module, "run_realtime_coach_routed", coach)
-    app = app_module.create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.streaming_llm_client = object()
     persistence = app.state.v2_persistence
     try:

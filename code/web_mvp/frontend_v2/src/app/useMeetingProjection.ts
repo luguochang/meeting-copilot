@@ -9,9 +9,11 @@ import {
 import type { CoachUiRenderReceipt, MeetingEvent, MeetingViewState, SuggestionFeedback } from "../domain/events";
 import { parseCoachUiRenderReceipt } from "../domain/coachUiRenderReceipt";
 import { createInitialMeetingState, meetingReducer } from "../domain/reducer";
+import { isUncorrectedRecovery } from "../domain/transcriptRecovery";
 
 const ASR_FINALIZATION_RETRY_WINDOW_MS = 10_000;
 const ASR_FINALIZATION_RETRY_INTERVAL_MS = 250;
+const ARCHIVED_CORRECTION_REFRESH_INTERVAL_MS = 10_000;
 type PendingRenderAck = { event: MeetingEvent } | { receipt: CoachUiRenderReceipt };
 
 function isAsrFinalizationPending(error: unknown): boolean {
@@ -51,6 +53,8 @@ export function useMeetingProjection(
   const normalizedMeetingId = meetingId?.trim() ?? "";
   const [state, dispatch] = useReducer(meetingReducer, normalizedMeetingId, createInitialMeetingState);
   const snapshotInFlight = useRef(false);
+  const earliestPendingCorrection = useRef<number | null>(null);
+  const archivedCorrectionReads = useRef({ nextAt: 0 });
   const lastSeqRef = useRef(0);
   const pendingRenderAcksRef = useRef(new Map<string, PendingRenderAck>());
   const sentRenderAcksRef = useRef(new Set<string>());
@@ -60,6 +64,8 @@ export function useMeetingProjection(
     lastSeqRef.current = 0;
     pendingRenderAcksRef.current.clear();
     sentRenderAcksRef.current.clear();
+    earliestPendingCorrection.current = null;
+    archivedCorrectionReads.current = { nextAt: 0 };
   }, [normalizedMeetingId]);
 
   const queueRenderAck = (event: MeetingEvent) => {
@@ -98,34 +104,21 @@ export function useMeetingProjection(
     lastSeqRef.current = state.lastSeq;
   }, [state.lastSeq]);
 
-  const refreshSnapshot = useCallback(
-    async (signal?: AbortSignal) => {
-      if (!normalizedMeetingId || snapshotInFlight.current) return;
-      snapshotInFlight.current = true;
-      try {
-        const snapshot = await api.getSnapshot(normalizedMeetingId, signal);
-        const receipt = snapshot.followUp?.uiRenderReceipt;
-        if (receipt && receipt.meetingId === normalizedMeetingId) {
-          pendingRenderAcksRef.current.set(`${receipt.jobId}:${receipt.eventSeq}`, { receipt });
-        }
-        dispatch({ type: "snapshot.received", snapshot, receivedAtMs: Date.now() });
-        lastSeqRef.current = Math.max(lastSeqRef.current, snapshot.lastSeq);
-      } finally {
-        snapshotInFlight.current = false;
-      }
-    },
-    [api, normalizedMeetingId],
-  );
+  useEffect(() => {
+    earliestPendingCorrection.current = state.fullTranscript.find((row) =>
+      row.meetingId === normalizedMeetingId && (row.correctionStatus === "pending" || row.correctionStatus === "processing")
+      && !isUncorrectedRecovery(row))?.transcriptSeq ?? null;
+  }, [normalizedMeetingId, state.fullTranscript]);
 
   const loadFullTranscript = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, background = false) => {
       if (!normalizedMeetingId) return;
-      dispatch({ type: "transcript.loading" });
+      if (!background) dispatch({ type: "transcript.loading" });
       try {
         const segments = await api.getTranscript(normalizedMeetingId, signal);
-        dispatch({ type: "transcript.received", segments });
+        if (!signal?.aborted) dispatch({ type: "transcript.received", segments, meetingId: normalizedMeetingId });
       } catch (error) {
-        if (signal?.aborted) return;
+        if (signal?.aborted || background) return;
         dispatch({
           type: "transcript.failed",
           error: error instanceof Error ? error.message : "完整会议文字加载失败",
@@ -133,6 +126,37 @@ export function useMeetingProjection(
       }
     },
     [api, normalizedMeetingId],
+  );
+
+  const refreshSnapshot = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!normalizedMeetingId || snapshotInFlight.current) return;
+      snapshotInFlight.current = true;
+      try {
+        const snapshot = await api.getSnapshot(normalizedMeetingId, signal);
+        if (signal?.aborted) return;
+        const receipt = snapshot.followUp?.uiRenderReceipt;
+        if (receipt && receipt.meetingId === normalizedMeetingId) {
+          pendingRenderAcksRef.current.set(`${receipt.jobId}:${receipt.eventSeq}`, { receipt });
+        }
+        dispatch({ type: "snapshot.received", snapshot, receivedAtMs: Date.now() });
+        lastSeqRef.current = Math.max(lastSeqRef.current, snapshot.lastSeq);
+        const firstInWindow = snapshot.segments[0]?.transcriptSeq;
+        const pending = earliestPendingCorrection.current;
+        const reads = archivedCorrectionReads.current;
+        if (snapshot.runtime.phase === "ended" && pending !== null && firstInWindow !== undefined
+          && pending < firstInWindow && Date.now() >= reads.nextAt) {
+          // One background read at a time. A long paginated transcript must not block newer snapshots.
+          reads.nextAt = Infinity;
+          void loadFullTranscript(signal, true).finally(() => {
+            reads.nextAt = Date.now() + ARCHIVED_CORRECTION_REFRESH_INTERVAL_MS;
+          });
+        }
+      } finally {
+        snapshotInFlight.current = false;
+      }
+    },
+    [api, normalizedMeetingId, loadFullTranscript],
   );
 
   const loadAudio = useCallback(

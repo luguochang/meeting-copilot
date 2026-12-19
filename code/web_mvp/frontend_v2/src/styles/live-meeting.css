@@ -1,0 +1,400 @@
+/* ==========================================================================
+   V4 Apple Desktop Tool — Live Meeting Studio & Voice Memos Telemetry Strip
+   ========================================================================== */
+
+.workbench-shell {
+  grid-template-rows: 58px minmax(0, 1fr);
+  background: var(--tt-bg);
+}
+
+.workbench-shell--status-band {
+  grid-template-rows: 58px auto minmax(0, 1fr);
+}
+
+.app-header {
+  height: 58px;
+  min-height: 58px;
+  padding: 0 22px;
+  gap: 14px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: saturate(180%) blur(18px);
+  border-bottom: 1px solid var(--tt-line);
+  box-shadow: none;
+}
+
+.app-header .meeting-identity {
+  min-width: 0;
+  gap: 10px;
+}
+
+.app-header .meeting-identity h1 {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--tt-ink);
+}
+
+.meeting-header-meta {
+  gap: 10px;
+  font-size: 12px;
+  color: var(--tt-ink-subtle);
+}
+
+/* Always keep the verbose updated-at stamp hidden on desktop header */
+.app-header .meeting-header-meta > .meeting-header-updated-at {
+  display: none;
+}
+
+.meeting-statuses {
+  gap: 8px;
+}
+
+.capture-health-summary {
+  padding: 4px 12px;
+  min-height: 32px;
+  border-radius: var(--tt-radius-pill);
+  border: 0;
+  background: var(--tt-surface-subtle);
+  gap: 7px;
+}
+
+.capture-health-summary strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.capture-health-summary small {
+  font-size: 11px;
+  color: var(--tt-ink-muted);
+}
+
+.elapsed-time {
+  font-size: 13.5px;
+  font-weight: 650;
+  padding: 5px 12px;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  color: var(--tt-ink);
+  border: 0;
+}
+
+.header-actions {
+  gap: 8px;
+}
+
+/* ==========================================================================
+   Apple Voice Memos Dark Obsidian Telemetry Strip
+   ========================================================================== */
+
+.live-capture-telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 9px 22px;
+  background: #1d1d1f;
+  border-bottom: 1px solid rgb(255 255 255 / 8%);
+  font-size: 12.5px;
+  color: #f5f5f7;
+}
+
+.live-capture-telemetry--warning {
+  background: #3a2606;
+  color: #ffe2b3;
+}
+
+.live-capture-telemetry--error {
+  background: #3b1210;
+  color: #ffd2cf;
+}
+
+.live-telemetry__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.live-telemetry__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.live-telemetry__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--tt-danger);
+  flex-shrink: 0;
+}
+
+.live-telemetry__dot--active {
+  animation: tt-pulse 1.6s ease-in-out infinite;
+}
+
+.live-telemetry__dot--paused {
+  background: var(--tt-warning-dot);
+}
+
+.live-telemetry__dot--busy {
+  background: var(--tt-accent);
+}
+
+@keyframes tt-pulse {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgb(255 59 48 / 45%);
+  }
+  50% {
+    opacity: 0.72;
+    box-shadow: 0 0 0 5px rgb(255 59 48 / 0%);
+  }
+}
+
+.live-telemetry__meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.live-telemetry__meter-track {
+  display: inline-block;
+  width: 68px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 16%);
+  overflow: hidden;
+}
+
+.live-telemetry__meter-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: #30d158;
+  transform-origin: left center;
+  transition: transform 90ms linear;
+}
+
+.live-capture-telemetry--warning .live-telemetry__meter-fill {
+  background: #ff9f0a;
+}
+
+.live-telemetry__sep {
+  color: rgb(255 255 255 / 24%);
+  user-select: none;
+}
+
+.live-telemetry__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.live-telemetry__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 11px;
+  min-height: 26px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: rgb(255 255 255 / 14%);
+  color: #f5f5f7;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.live-telemetry__link:hover {
+  background: rgb(255 255 255 / 22%);
+}
+
+/* ==========================================================================
+   Split Pane — 68% Transcript Default + Collapsible Silver AI Panel
+   ========================================================================== */
+
+.meeting-split-pane {
+  background: var(--tt-bg);
+}
+
+.meeting-split-pane.is-ai-collapsed {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.meeting-split-pane.is-ai-collapsed .meeting-view-panel--coach,
+.meeting-split-pane.is-ai-collapsed .meeting-column-divider {
+  display: none !important;
+}
+
+.meeting-split-pane.is-ai-collapsed .transcript-pane {
+  max-width: 920px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.meeting-view-panel--transcript {
+  background: var(--tt-bg);
+  position: relative;
+}
+
+.meeting-view-panel--coach {
+  background: var(--tt-sidebar);
+  border-left: 1px solid var(--tt-line);
+}
+
+.meeting-ai-collapse-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 8px 14px 0;
+  background: var(--tt-sidebar);
+}
+
+.meeting-ai-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: rgb(0 0 0 / 6%);
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.meeting-ai-toggle-btn:hover {
+  background: rgb(0 0 0 / 11%);
+  color: var(--tt-ink);
+}
+
+.meeting-ai-expand-fab {
+  position: absolute;
+  top: 14px;
+  right: 20px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-dark);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 550;
+  box-shadow: var(--tt-shadow-sm);
+}
+
+.meeting-ai-expand-fab:hover {
+  background: #323236;
+}
+
+.transcript-pane {
+  padding: 20px 32px 32px;
+}
+
+.transcript-segment,
+.transcript-paragraph {
+  line-height: 1.78;
+  font-size: 15px;
+  border-radius: 14px;
+}
+
+.transcript-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--tt-radius-pill);
+  border: 1px solid transparent;
+  background: var(--tt-surface-subtle);
+}
+
+.transcript-search:focus-within {
+  background: #ffffff;
+  border-color: var(--tt-accent);
+  box-shadow: 0 0 0 3px rgb(0 113 227 / 14%);
+}
+
+.transcript-search input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+}
+
+.transcript-search input:focus-visible {
+  border: 0;
+  box-shadow: none;
+}
+
+.ai-workspace {
+  background: var(--tt-sidebar);
+}
+
+.ai-workspace-tabs {
+  min-height: 0;
+  padding: 8px 14px 10px;
+  gap: 4px;
+  background: var(--tt-sidebar);
+  border-bottom: 1px solid var(--tt-line);
+}
+
+.ai-workspace-tabs button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  font-weight: 550;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  color: var(--tt-ink-muted);
+  background: transparent;
+}
+
+.ai-workspace-tabs button.is-selected {
+  background: #ffffff;
+  color: var(--tt-ink);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 8%);
+}
+
+.ask-ai-toolbar select,
+.ask-ai-scope-row select,
+.preflight-ai-context select {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 30px 0 10px;
+  border: 1px solid var(--tt-line-strong);
+  border-radius: 10px;
+  background-color: #ffffff;
+  background-image: var(--tt-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 13px 13px;
+  color: var(--tt-ink);
+  font-size: 12.5px;
+}
+
+@media (max-width: 1200px) {
+  .app-header {
+    padding: 0 14px;
+    gap: 8px;
+  }
+
+  .capture-health-summary small {
+    display: none;
+  }
+}

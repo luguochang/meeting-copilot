@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import sys
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +65,94 @@ def test_incomplete_profile_refuses_to_start(monkeypatch, tmp_path):
     monkeypatch.setattr(tool.sys, "argv", ["web_quality.py", "start", "--data-dir", str(tmp_path)])
     monkeypatch.setattr(tool.subprocess, "run", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("must not start")))
     assert tool.main() == 1
+
+
+def test_live_models_reuse_verified_local_folder_before_requiring_downloader(monkeypatch, tmp_path):
+    source = tmp_path / "existing/online"
+    source.mkdir(parents=True)
+    (source / "model.pt").write_bytes(b"verified")
+    spec = {"model_id": "vendor/model", "files": {"model.pt": tool.sha256(source / "model.pt")}}
+    monkeypatch.setattr(tool, "model_specs", lambda: {"online": spec, "offline": spec})
+    monkeypatch.setattr(tool, "ASR_ROOT", tmp_path / "no-interpreter")
+    target = tmp_path / "new"
+    tool.download_models(target, source.parent, profile="live", local_only=True)
+    assert (target / "online/model.pt").read_bytes() == b"verified"
+    assert not (target / "offline").exists()
+    (target / "online/model.pt").write_bytes(b"damaged")
+    with pytest.raises(RuntimeError, match="online.*sha256_mismatch"):
+        tool.download_models(target, tmp_path / "absent", profile="live", local_only=True)
+
+
+def test_live_doctor_checks_live_assets_but_never_loads_pi(monkeypatch, tmp_path):
+    frontend = tmp_path / "code/web_mvp/frontend_v2/dist/index.html"
+    frontend.parent.mkdir(parents=True)
+    frontend.touch()
+    model = tmp_path / "models/online/model.pt"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"verified")
+    spec = {"files": {"model.pt": tool.sha256(model)}}
+    monkeypatch.setattr(tool, "ROOT", tmp_path)
+    monkeypatch.setattr(tool, "model_specs", lambda: {"online": spec, "offline": spec})
+    commands = []
+    def run(command, **kwargs):
+        commands.append(command)
+        assert "node" not in Path(command[0]).name
+        return tool.subprocess.CompletedProcess(command, 0)
+    monkeypatch.setattr(tool.subprocess, "run", run)
+    report = tool.doctor(model.parents[1], tmp_path / "data", "live")
+    assert report["ready"] and report["runtime"] == "direct" and report["refiner_policy"] == "online_only"
+    assert {item["name"] for item in report["checks"]} == {"frontend", "model.online", "backend", "asr.dependencies"}
+    assert len(commands) == 2
+    model.unlink()
+    report = tool.doctor(model.parents[1], tmp_path / "data", "live")
+    assert not report["ready"]
+    assert next(item["detail"] for item in report["checks"] if item["name"] == "model.online") == "missing:model.pt"
+
+
+def test_bad_download_preserves_target_and_stops_before_launch(monkeypatch, tmp_path):
+    target = tmp_path / "models/online"
+    target.mkdir(parents=True)
+    (target / "model.pt").write_bytes(b"user's previous model")
+    monkeypatch.setattr(tool, "ASR_ROOT", tmp_path / "asr")
+    interpreter = tool.python_in(tool.ASR_ROOT / ".venv-funasr")
+    interpreter.parent.mkdir(parents=True)
+    interpreter.touch()
+    monkeypatch.setattr(tool, "model_specs", lambda: {"online": {
+        "model_id": "vendor/model", "revision": "v1", "files": {"model.pt": "0" * 64},
+    }})
+    def invalid_download(command, **kwargs):
+        assert command[0] == str(interpreter)
+        Path(command[5], "model.pt").write_bytes(b"incomplete")
+    monkeypatch.setattr(tool.subprocess, "run", invalid_download)
+    monkeypatch.setattr(tool.sys, "argv", ["web_quality.py", "start", "--profile", "live",
+        "--prepare-models", "--model-root", str(target.parent), "--cache-root", str(tmp_path / "cache")])
+    with pytest.raises(RuntimeError, match="sha256_mismatch"):
+        tool.main()
+    assert (target / "model.pt").read_bytes() == b"user's previous model"
+
+
+def test_live_start_can_prepare_then_check_before_launch(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(tool.sys, "argv", ["web_quality.py", "start", "--profile", "live",
+                        "--prepare-models", "--local-only", "--model-root", str(tmp_path)])
+    def install(model_root, cache_root, profile, local_only):
+        assert model_root == tmp_path and profile == "live" and local_only is True
+        calls.append("install")
+    monkeypatch.setattr(tool, "download_models", install)
+    def doctor(model_root, data_dir, profile):
+        calls.append("check")
+        return {"ready": True}
+    monkeypatch.setattr(tool, "doctor", doctor)
+    def start(command, **kwargs):
+        assert command[command.index("--realtime-refiner-policy") + 1] == "online_only"
+        assert kwargs["env"]["MEETING_COPILOT_REALTIME_COACH_RUNTIME"] == "direct"
+        assert kwargs["env"]["MEETING_COPILOT_REALTIME_COACH_ENABLED"] == "0"
+        assert kwargs["env"]["MEETING_COPILOT_PI_BRIDGE_PREWARM"] == "0"
+        calls.append("start")
+        return tool.subprocess.CompletedProcess(command, 0)
+    monkeypatch.setattr(tool.subprocess, "run", start)
+    assert tool.main() == 0
+    assert calls == ["install", "check", "start"]
 
 
 def test_doctor_handles_utf8_dependency_output_on_legacy_windows_locale(monkeypatch, tmp_path):

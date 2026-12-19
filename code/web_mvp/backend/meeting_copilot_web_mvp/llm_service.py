@@ -804,6 +804,57 @@ def provider_error_payload(*, error_code: str, message: str) -> dict[str, str]:
     }
 
 
+def _probe_usage(usage: Any) -> dict[str, int]:
+    fields = ("prompt_tokens", "completion_tokens", "total_tokens")
+    if not isinstance(usage, dict) or not set(fields).issubset(usage):
+        raise ValueError("gateway response missing usage metadata")
+    counts = {field: usage[field] for field in fields}
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        raise ValueError("gateway response reported invalid token usage")
+    total = counts["total_tokens"]
+    if total <= 0 or total != counts["prompt_tokens"] + counts["completion_tokens"]:
+        raise ValueError("gateway response reported inconsistent token usage")
+    return counts
+
+
+def probe_text_gateway(config: LlmConfig) -> dict[str, Any]:
+    """Check the general model with synthetic text using its configured wire protocol."""
+    if config.is_mock:
+        raise ValueError("mock LLM provider cannot pass production verification")
+    started = time.monotonic_ns()
+    data = _configured_httpx_client(config).post_json(
+        f"{config.base_url}/v1/chat/completions",
+        {"Authorization": f"Bearer {config.api_key}", "Content-Type": "application/json"},
+        {
+            "model": config.model,
+            "messages": [{"role": "user", "content": "请回复 OK。"}],
+            **_reasoning_compatibility_parameters(config),
+            **_completion_token_parameter(config, 64),
+        },
+        min(float(config.timeout_seconds), _provider_probe_timeout_seconds()),
+    )
+    choices = data.get("choices")
+    first_choice = choices[0] if isinstance(choices, list) and choices else None
+    message = first_choice.get("message") if isinstance(first_choice, Mapping) else None
+    content = message.get("content") if isinstance(message, Mapping) else None
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("gateway returned no assistant text")
+    # Some compatible services omit usage. A real assistant response still
+    # demonstrates text capability. Only submit validated counts to billing.
+    try:
+        usage = _probe_usage(data.get("usage"))
+    except ValueError:
+        usage = None
+    return {
+        "operational": True,
+        "probe_kind": "text",
+        "model": config.model,
+        "api_style": config.api_style,
+        "probe_latency_ms": (time.monotonic_ns() - started + 999_999) // 1_000_000,
+        "usage": usage,
+    }
+
+
 def probe_gateway(
     config: LlmConfig,
     client: LlmClient | None = None,
@@ -898,23 +949,7 @@ def probe_gateway(
         arguments = None
     if arguments != {"status": "ok"}:
         raise ValueError("gateway returned invalid Pi tool arguments")
-    usage = data.get("usage") if isinstance(data, dict) else None
-    if not isinstance(usage, dict) or not {
-        "prompt_tokens",
-        "completion_tokens",
-        "total_tokens",
-    }.issubset(usage):
-        raise ValueError("gateway response missing usage metadata")
-    raw_usage = (
-        usage.get("prompt_tokens"),
-        usage.get("completion_tokens"),
-        usage.get("total_tokens"),
-    )
-    if any(type(value) is not int or value < 0 for value in raw_usage):
-        raise ValueError("gateway response reported invalid token usage")
-    prompt_tokens, completion_tokens, total_tokens = raw_usage
-    if total_tokens <= 0 or total_tokens != prompt_tokens + completion_tokens:
-        raise ValueError("gateway response reported inconsistent token usage")
+    usage = _probe_usage(data.get("usage"))
     elapsed_ns = max(0, time.monotonic_ns() - started_at_ns)
     probe_latency_ms = (elapsed_ns + 999_999) // 1_000_000
     return {
@@ -925,11 +960,7 @@ def probe_gateway(
         "model": config.model,
         "api_style": config.api_style,
         "probe_latency_ms": probe_latency_ms,
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": total_tokens,
-        },
+        "usage": usage,
     }
 
 
@@ -998,6 +1029,16 @@ def _validated_base_url(value: str) -> str:
     if normalized_path == "/v1":
         normalized_path = ""
     return urlunsplit((parsed.scheme, parsed.netloc, normalized_path, "", ""))
+
+
+def same_provider_origin(saved_base_url: str, requested_base_url: str) -> bool:
+    """Compare credential destinations using the provider transport's URL parser."""
+    try:
+        saved = httpx.URL(_validated_base_url(saved_base_url))
+        requested = httpx.URL(_validated_base_url(requested_base_url))
+    except (ValueError, httpx.InvalidURL):
+        return False
+    return (saved.scheme, saved.raw_host, saved.port) == (requested.scheme, requested.raw_host, requested.port)
 
 
 def _validated_api_style(value: str) -> str:
@@ -1324,6 +1365,8 @@ def build_approach_cards(
     transcript_text: str,
     config: LlmConfig,
     client: LlmClient | None = None,
+    *,
+    durable: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, int], bool]:
     """Ask the LLM to produce approach-consideration cards from the transcript.
 
@@ -1351,11 +1394,14 @@ def build_approach_cards(
     url = f"{config.base_url}/v1/chat/completions"
     _log.info("approach.call.start", model=config.model)
     try:
-        data = _call_with_retry(client, url, headers, body, config.timeout_seconds)
+        data = _call_with_retry(client, url, headers, body, config.timeout_seconds,
+                                retries=0 if durable else config.max_retries)
         content = data["choices"][0]["message"]["content"]
         parsed = json.loads(_strip_json_fences(content))
         usage = data.get("usage", {})
     except Exception as exc:
+        if durable:
+            raise
         _log.error("approach.call.failed", error=str(exc), exc_info=True)
         return [], {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}, True
     usage_record = {
@@ -1520,6 +1566,8 @@ def build_minutes_json(
     transcript_text: str,
     config: LlmConfig,
     client: LlmClient | None = None,
+    *,
+    durable: bool = False,
 ) -> tuple[dict[str, Any], dict[str, int], bool]:
     """Generate structured minutes (parsed JSON dict) via LLM. Degrades gracefully.
     Returns (parsed_dict, usage_record, degraded)."""
@@ -1539,11 +1587,14 @@ def build_minutes_json(
     url = f"{config.base_url}/v1/chat/completions"
     _log.info("minutes.call.start", model=config.model)
     try:
-        data = _call_with_retry(client, url, headers, body, config.timeout_seconds)
+        data = _call_with_retry(client, url, headers, body, config.timeout_seconds,
+                                retries=0 if durable else config.max_retries)
         content = data["choices"][0]["message"]["content"]
         parsed = _normalize_minutes_payload(json.loads(_strip_json_fences(content)))
         usage = data.get("usage", {})
     except Exception as exc:
+        if durable:
+            raise
         _log.error("minutes.call.failed", error=str(exc), exc_info=True)
         return {}, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}, True
     usage_record = {
@@ -1573,9 +1624,11 @@ def build_minutes_artifact(
     transcript_text: str,
     config: LlmConfig,
     client: LlmClient | None = None,
+    *,
+    durable: bool = False,
 ) -> tuple[str, dict[str, Any], dict[str, int], bool]:
     """Generate one structured minutes artifact and its Markdown projection."""
-    parsed, usage, degraded = build_minutes_json(transcript_text, config, client)
+    parsed, usage, degraded = build_minutes_json(transcript_text, config, client, durable=durable)
     if degraded:
         return "", {}, usage, True
     return _minutes_to_markdown(parsed), parsed, usage, False

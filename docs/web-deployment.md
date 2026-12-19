@@ -1,8 +1,8 @@
 # Windows 网页版安装、启动与使用
 
-更新：2026-10-11。适用分支：`feat/pi-realtime-coach-agent-loop`。本次交付是源码运行的本地网页版：浏览器打开工作台，后端同时提供 API 和构建好的页面，不需要客户端安装包、Rust/Tauri 或单独常驻的 Vite 前端服务。
+更新于 2026-12-05。适用分支为 `feat/pi-realtime-coach-agent-loop`。浏览器打开工作台，后端同时提供 API 和构建好的页面。
 
-服务默认只绑定本机 `127.0.0.1`，当前面向单机用户。不是部署一个公网地址供多人共用；公网、多用户和远程设备采音尚未交付。
+服务默认只绑定本机 `127.0.0.1`，当前面向单机用户。拿到 GitHub 地址的用户，需要在自己的 Windows 电脑安装并启动本地服务，才能在浏览器里录会。直接打开源码里的 HTML 缺少录音保存、识别和会议库服务。已有环境的用户下次只需启动服务并打开书签。
 
 按顺序完成下列 Windows PowerShell 流程。所有命令从**仓库根目录**执行，也就是能看到 `tools/`、`code/` 和 `.env.example` 的目录。新电脑请独立克隆，不复制开发者的 `artifacts/`、虚拟环境、`.env`、会议数据库或录音。
 
@@ -22,7 +22,7 @@
 | GPU | 当前本地精修走 CPU，不要求独立显卡 | 有显卡不会自动切到 GPU；GPU 推理尚未验收 |
 | 网络 | 首次安装、模型下载与 L2/Pi 远端文字推理需要联网 | 声音识别在本机；云端模型速度与错误另行评估 |
 
-“仅大模型校对”可以省去本场离线精修进程，但仍需本地在线 ASR、Python 环境和模型，不是免模型或云端语音识别版本。标准安装入口目前仍检查五类模型全部齐全。
+首次使用实时转写可选轻量配置 `live`，只需一个流式识别模型，约 0.83 GiB。完整配置 `full` 共约 2.9 GiB，提供文件转写、本地精修、说话人模型和 Pi 教练。容量为本机模型目录的近似值，安装时还需预留缓存、暂存文件及 Python 环境空间。两种配置均支持使用已配置的大模型校对会议文字。
 
 ## 2. 干净克隆与安装依赖
 
@@ -35,7 +35,6 @@ uv sync --project code/web_mvp/backend --python 3.13 --frozen
 uv venv --python 3.11 code/asr_runtime/.venv-funasr
 uv pip install --python code/asr_runtime/.venv-funasr/Scripts/python.exe -r code/asr_runtime/requirements-funasr.lock
 
-npm --prefix code/agent_runtime/pi_coach_bridge ci
 npm --prefix code/web_mvp/frontend_v2 ci
 npm --prefix code/web_mvp/frontend_v2 run build
 ```
@@ -44,14 +43,34 @@ npm --prefix code/web_mvp/frontend_v2 run build
 
 这些命令无需激活虚拟环境。`code/web_mvp/frontend_v2/dist/` 之后由后端托管。正常使用无需运行 `npm run dev`，也无需复制前端 `.env.example`；后者用于独立 Vite 开发实例，API 目标和事件传输可能与标准部署不同。
 
-## 3. 下载模型与安装检查
+## 3. 获取模型并启动
+
+完成上述依赖安装后，在**仓库根目录**运行下面一条命令，即可校验已有流式模型、下载缺失文件、检查运行环境并启动本地网页。
 
 ```powershell
-uv run --project code/web_mvp/backend python tools/web_quality.py models
-uv run --project code/web_mvp/backend python tools/web_quality.py doctor
+uv run --project code/web_mvp/backend python tools/web_quality.py start --profile live --prepare-models
 ```
 
-`models` 下载缺失模型，或复制已经通过校验的公开缓存。每个推理文件必须匹配仓库记录的 SHA-256，哈希不符不能绕过。默认模型目录为 `data/local_runtime/web-models/`，模型来自以下上游，版本身份以文件哈希为准：
+启动成功后打开 [本地工作台](http://127.0.0.1:8765/workbench)。只想准备模型时使用 `models --profile live`，仅检查时使用 `doctor --profile live`。离线能力页也提供按配置复制的启动命令。
+
+升级完整功能时先安装 Pi 依赖，再准备并检查完整模型。切换运行中的实例前，请按第 5 节结束会议并停止原服务，再执行完整模式启动命令。
+
+```powershell
+npm --prefix code/agent_runtime/pi_coach_bridge ci
+uv run --project code/web_mvp/backend python tools/web_quality.py models --profile full
+uv run --project code/web_mvp/backend python tools/web_quality.py doctor --profile full
+uv run --project code/web_mvp/backend python tools/web_quality.py start --profile full
+```
+
+无 `--profile` 的既有调用仍采用完整配置。`models` 优先使用目标目录，其次检查 `--cache-root` 下的同名分组目录或 ModelScope 的 `iic/<模型名>` 缓存。默认目标目录为 `data/local_runtime/web-models/`。模型文件逐个校验 SHA-256。
+
+已有模型可以直接使用原目录。例如下面的命令会检查 `D:/Talktrace/models/online`。如果目录中缺文件或校验失败且本地缓存无法补齐，命令报错退出。
+
+```powershell
+uv run --project code/web_mvp/backend python tools/web_quality.py start --profile live --prepare-models --model-root "D:/Talktrace/models" --local-only
+```
+
+如需复制另一份本地模型到目标目录，用 `models --profile live --model-root "D:/Talktrace/models" --cache-root "E:/saved-models" --local-only`。此选项仅控制模型下载；首次安装 Python、Node 与依赖仍需准备相应的软件包。
 
 | 目录 | 上游来源 | 本项目用途 |
 | --- | --- | --- |
@@ -61,11 +80,16 @@ uv run --project code/web_mvp/backend python tools/web_quality.py doctor
 | `punc` | [CT-Transformer 标点](https://www.modelscope.cn/models/iic/punc_ct-transformer_cn-en-common-vocab471067-large) | 本地恢复标点 |
 | `camplus` | [CAM++](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common) | 现有语音配套资源，定位 `v2.0.2`；多人归属不是本轮验收主线 |
 
-`doctor` 检查前端构建、五类模型哈希、后端/FFmpeg、FunASR/Torch 依赖、Node 版本和 Pi bridge smoke。它不请求远端 AI、不采集麦克风、不播放音频，也不加载语音模型做推理。`ready=true` 只表示安装检查通过，不表示精修进程已经就绪、识别准确或整场时延达标。Pi smoke 使用测试 Provider；真实模型的协议/工具能力在页面配置后单独检查。
+`doctor` 报告实际模型目录与数据目录。轻量检查涵盖流式模型哈希、前端构建、后端/FFmpeg 和 FunASR/Torch 依赖。完整检查另含四组模型、Node 版本与 Pi bridge 本机测试。`ready=true` 表示选定配置的安装检查通过。识别进程是否就绪、麦克风输入、远端模型连接与整场质量需分别验证。
 
 ## 4. 配置 AI：页面保存的选择会持续使用
 
-新用户可以先启动页面，再到“AI 设置”填写自己的地址、Key、模型和协议。本轮已使用的示例为服务地址 `https://codexai.club`、模型 `gpt-6-sol`、协议 `Responses`。仓库不提供可用 Key。页面“连接测试”会访问用户配置的模型；`doctor` 不做这一步。
+第一次使用可直接录会。需要纪要、问答或大模型校对时，打开「AI 设置」。新配置已预填 DeepSeek 官方地址和 Flash 模型，填入自己的 Key 并保存，再点「测试连接」。已有配置会显示原来的地址、模型和协议。要使用 Responses 中转，可以在「高级设置」中选择接口协议。Pi 教练默认关闭。已有会议的录音和原文会保留，模型可用后可以继续生成纪要。
+
+| 服务 | 地址、模型与协议 | 12 月 5 日本机结果 |
+| --- | --- | --- |
+| DeepSeek 官方 | `https://api.deepseek.com`，`deepseek-flash`，`chat_completions`。[官方接入说明](https://api-docs.deepseek.com/zh-cn/) | 真实会议完成了问答、校对和纪要。 |
+| 现有 OpenAI Responses 中转 | `https://codexai.club`，使用自己账户开放的模型，协议选 `responses` | 当天可列出模型。实际向 `gpt-6-sol` 和 `gpt-5.4-mini` 发起文本请求都收到 HTTP 503。上游恢复后，可在原配置点击连接测试复验。 |
 
 也可以在仓库根目录使用本地 `.env`。复制示例时保留已有文件：
 
@@ -99,7 +123,7 @@ LLM_GATEWAY_PROXY_URL=
 默认使用端口 **8765**、数据目录 **data/local_runtime/web-quality**。以下三个命令在同一克隆的仓库根目录执行：
 
 ```powershell
-uv run --project code/web_mvp/backend python tools/web_quality.py start
+uv run --project code/web_mvp/backend python tools/web_quality.py start --profile live
 uv run --project code/web_mvp/backend python tools/web_quality.py status
 uv run --project code/web_mvp/backend python tools/web_quality.py stop
 ```
@@ -112,7 +136,7 @@ uv run --project code/web_mvp/backend python tools/web_quality.py stop
 Start-Process 'http://127.0.0.1:8765/workbench'
 ```
 
-`status` 的 `running` 和 `runtime_identity_verified=true` 表示后端/页面来源匹配，仍需核对在线 ASR 与离线精修的独立状态。服务启动准备在线 ASR/Pi 本地 bridge；离线精修延后到本场选择本地模式并准备。启动成功不表示已完成精修或远端文字校对。
+`status` 的 `running` 和 `runtime_identity_verified=true` 表示后端与页面来源匹配。轻量配置启用实时识别，关闭实时教练调度与离线精修。完整配置会准备 Pi bridge，本场离线精修的实际状态可在会前查看。
 
 ### 自定义实例：一组参数贯穿启停
 
@@ -201,6 +225,6 @@ Get-Content -LiteralPath "data/local_runtime/web-quality/server.log" -Tail 80
 
 本轮仅交付网页版源码与文档。入口脚本、语音 worker、模型 manifest、热词和依赖锁文件均受版本控制；公开运行流程不依赖开发机便利脚本、私人会议库或仅在开发机存在的证据文件。
 
-2026-10-11 本轮入口检查：两脚本 `--help` 通过；`tests/test_web_quality.py`、`tests/test_workbench_server_tool.py`、`tests/test_workbench_server_runtime_identity.py` 共 **44 passed / 1.04 秒**。覆盖模型哈希失败、配置继承、受管身份、端口拒绝及不停止无归属进程等合同；这组检查没有新开语音模型、麦克风、付费模型或操作现役服务。本轮没有重做全新 Windows 安装或真实模型下载，不把静态入口和既有依赖检查称作新机全流程通过。
+2026-12-05 在已有依赖与模型的 Windows 机器上，`models --profile full --local-only` 校验了五组模型，轻量与完整 `doctor` 均通过。三个启动工具测试文件共 48 项通过，覆盖本地缓存复用、哈希校验失败保留已有文件、轻量启动与受管实例边界。离线能力页的 11 项测试通过。全新 Windows 的网络下载、首次安装及麦克风端到端识别仍待验证。
 
 现有运行实例的会前模式、资源界面与被动检查已通过，在线 ASR 已就绪。一次明确执行的本地准备触发资源保护，离线精修未就绪，也没有完成精修推理；不能将会前界面通过称作完整双层精修通过。真实收音准确率、完整本地精修、教练持续价值、整场性能和用户最终验收仍开放。32 GB 参考值、一次短 PCM 峰值及历史失败不替代这些验收。

@@ -4,6 +4,7 @@ import asyncio
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 
 from meeting_copilot_web_mvp import app as app_module
 from meeting_copilot_web_mvp import llm_service
@@ -55,6 +56,89 @@ def _reconcile(persistence, job, hashes, now):
 def _segment(persistence, meeting_id, segment_id):
     return next(row for row in persistence.list_transcript_segments(meeting_id)["segments"]
                 if row["segment_id"] == segment_id)
+
+
+@pytest.mark.parametrize("guard", ["valid", "valid_change", "different_text", "different_epoch", "missing_link"])
+def test_manual_retry_rechecks_exact_legacy_endpoint_on_the_canonical_job(monkeypatch, tmp_path, guard):
+    app, p, _, _, now = _fixture(monkeypatch, tmp_path)
+    meeting = "legacy"
+    alias = "vad_endpoint_006"
+    canonical = "microphone:e1:" + alias
+    raw = "会议结尾请大家核对原文。"
+    try:
+        for sid, track in [(canonical, "microphone"), (alias, None)]:
+            p.commit_final_and_enqueue(meeting_id=meeting, final_id="f:" + sid, segment_id=sid,
+                text=raw, normalized_text=raw, started_at_ms=4000, ended_at_ms=6000,
+                source_track=track, evidence_hash=transcript_evidence_hash(sid, raw), now_ms=now, enqueue_jobs=False)
+        with p._write_transaction():
+            p._conn.execute("UPDATE transcript_segments SET duplicate_of_segment_id=?,correction_status='no_change' "
+                            "WHERE meeting_id=? AND segment_id=?", (None if guard == "missing_link" else canonical, meeting, alias))
+            p._conn.execute("UPDATE transcript_segments SET correction_status='failed_preserved_original' WHERE meeting_id=? AND segment_id=?", (meeting, canonical))
+        event = {"event_type": "transcript_final", "id": "transcript_final:" + alias, "payload": {
+            "segment_id": alias, "source_track": "microphone", "capture_epoch": 2 if guard == "different_epoch" else 1,
+            "text": raw, "normalized_text": "不同的原文。" if guard == "different_text" else raw,
+            "start_ms": 4000, "end_ms": 6000, "evidence_spans": [{"id": "asr_ev_" + alias, "segment_id": alias, "quote": raw}],
+        }}
+        app.state.asr_live_repository.create({"session_id": meeting, "source": "live_asr_stream",
+            "trace_kind": "live_event", "provider": "funasr_realtime", "provider_mode": "real", "is_mock": False,
+            "input_source": "browser_live_mic", "events": [event], "realtime_transcript_correction": {
+                "failed_segment_ids": [alias], "terminal_failed_segment_ids": [alias], "failure_counts": {alias: 2},
+            }})
+        result = TestClient(app).post(f"/v2/meetings/{meeting}/transcript/correction/retry").json()
+        job = p.get_job(result["jobs"][0]["id"])
+        assert job["evidence_segment_id"] == canonical
+        calls = []
+        async def correct(text, *args, **kwargs):
+            calls.append(text)
+            return (text.replace("原文", "原稿") if guard == "valid_change" else text), {"total_tokens": 3}, False
+        monkeypatch.setattr(app_module.asr_correct, "async_correct_transcript", correct)
+        execute = app.state.v2_correction_job_handler_async_impl
+        if guard in {"valid", "valid_change"}:
+            asyncio.run(execute({**job, "created_at_ms": now - 60000}))
+            assert calls == [raw]
+            segment = p.get_transcript_segment(meeting, canonical)
+            if guard == "valid_change":
+                assert (segment["correction_status"], segment["normalized_text"]) == ("changed", "会议结尾请大家核对原稿。")
+            else:
+                assert segment["correction_status"] == "no_change"
+            correction = app.state.asr_live_repository.get(meeting)["realtime_transcript_correction"]
+            assert alias not in correction["failure_counts"]
+            assert correction["processed_segment_ids"] == [canonical]
+        else:
+            with pytest.raises(app_module.CorrectionResultRejected, match="correction_not_evaluated"):
+                asyncio.run(execute({**job, "created_at_ms": now - 60000}))
+            assert calls == []
+            assert p.get_transcript_segment(meeting, canonical)["correction_status"] != "no_change"
+    finally:
+        p.close()
+
+
+def test_split_mapping_retry_checks_the_claimed_job_even_if_an_older_target_is_pending(monkeypatch, tmp_path):
+    app, persistence, _, _, now = _fixture(monkeypatch, tmp_path)
+    try:
+        job = persistence.claim_next_job(worker_id="another-anchor", lane="correction",
+                                         now_ms=now + 1, lease_ms=60_000)
+        assert job["evidence_segment_id"] == "s2"
+        app.state.asr_live_repository.update("meeting-1", lambda record: {
+            **record, "realtime_transcript_correction": {
+                "failed_segment_ids": ["s1", "s2"], "rejected_segment_ids": ["s1", "s2"],
+                "failure_counts": {"s1": 1, "s2": 1},
+                "rejection_reasons": {"s1": "batch_mapping_invalid", "s2": "batch_mapping_invalid"},
+            },
+        })
+        calls = []
+        async def unchanged(raw, *args, **kwargs):
+            calls.append(raw)
+            return raw, {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}, False
+        monkeypatch.setattr(app_module.asr_correct, "async_correct_transcript", unchanged)
+        asyncio.run(app.state.v2_correction_job_handler_async_impl(
+            {**job, "created_at_ms": now - 60_000, "attempts": 2},
+        ))
+        assert calls == ["第2段讨论需要保留未经确认的原话。"]
+        assert _segment(persistence, "meeting-1", "s2")["correction_status"] == "no_change"
+        assert _segment(persistence, "meeting-1", "s1")["correction_status"] == "processing"
+    finally:
+        persistence.close()
 
 
 def test_future_batch_failure_settles_only_exact_targets_and_retains_current_lease(monkeypatch, tmp_path):

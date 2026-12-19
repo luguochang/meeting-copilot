@@ -197,7 +197,7 @@ from meeting_copilot_web_mvp.asr_semantic_quality import (
 from meeting_copilot_web_mvp.transcript_normalizer import normalize as _normalize_text
 from meeting_copilot_web_mvp import metrics as _metrics
 from meeting_copilot_web_mvp.recording_status import recording_attempt_failed, recording_needs_assembly
-from meeting_copilot_web_mvp.post_meeting_failures import permanent_post_meeting_failure
+from meeting_copilot_web_mvp.post_meeting_failures import permanent_post_meeting_failure, post_meeting_provider_failure
 from meeting_copilot_web_mvp.discussion_state_diagnostics import state_failure_output
 from meeting_copilot_web_mvp.storage_governance import (
     UnsafeManagedPathError,
@@ -306,6 +306,12 @@ def _realtime_intelligence_debounce_ms() -> int:
     return value
 
 
+def _coach_enabled_by_environment() -> bool:
+    return os.environ.get("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1").strip().lower() not in {
+        "0", "false", "off", "no",
+    }
+
+
 def _configured_intelligence_debounce_for_app(
     semantic_projection_mode: str,
 ) -> int | None:
@@ -313,10 +319,7 @@ def _configured_intelligence_debounce_for_app(
 
     if str(semantic_projection_mode or "").strip().lower() != "llm_first":
         return None
-    coach_enabled = str(
-        os.environ.get("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
-    ).strip().lower() not in {"0", "false", "off", "no"}
-    if not coach_enabled or configured_coach_runtime() != "pi":
+    if not _coach_enabled_by_environment() or configured_coach_runtime() != "pi":
         return None
     return _realtime_intelligence_debounce_ms()
 
@@ -1353,11 +1356,11 @@ def _snapshot_with_owned_asr_draft(
                      "detail": "已闭合的在线识别原文已保存；离线精修未完成，AI校对和教练可继续使用原文。",
                       "error_class": unrefined_online_final["payload"]["refinement_reason"]}
     elif any(status in {"pending", "processing"} for status in statuses):
-        indicator = {"state": "busy", "label": "精修处理中"}
+        indicator = {"state": "busy", "label": "原文已保存，AI 校对中", "reason": "asr_original_saved"}
     elif "failed_preserved_original" in statuses:
-        indicator = {"state": "paused", "label": "部分保留识别原文"}
+        indicator = {"state": "paused", "label": "部分保留识别原文", "reason": "asr_original_saved"}
     elif draft is not None:
-        indicator = {"state": "busy", "label": "识别草稿待确认",
+        indicator = {"state": "busy", "label": "识别草稿待确认", "reason": "asr_partial_received",
                      "detail": "已保留本场非正式识别草稿；完整封句及精修前不会用于实时教练。"}
     elif statuses:
         indicator = {"state": "active", "label": "精修已稳定"}
@@ -2039,6 +2042,14 @@ class CreateLlmExecutionRunsRequest(BaseModel):
     max_candidates: int | None = Field(default=None, ge=1, le=LLM_EXECUTION_HARD_MAX_CANDIDATES_PER_RUN)
 
 
+class ReviewGenerationRequest(BaseModel):
+    expected_job_id: str | None = Field(default=None, max_length=256)
+
+    def observed_job_id(self) -> str | None:
+        # An explicit null means this client saw no job. Older clients omit the field.
+        return (self.expected_job_id or "") if "expected_job_id" in self.model_fields_set else None
+
+
 class PatchAutoSuggestionStatusRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -2049,6 +2060,10 @@ class RunRealtimeCorrectionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     force: bool = False
+
+
+class _DurableCorrectionRequest(RunRealtimeCorrectionsRequest):
+    anchor_segment_id: str
 
 
 class AsrSettings(BaseModel):
@@ -2062,6 +2077,7 @@ class SuggestionSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
+    pi_coach_enabled: bool = False
     window_seconds: int = Field(default=20, ge=1, le=3_600)
     cooldown_minutes: int = Field(default=5, ge=0, le=1_440)
     confidence_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
@@ -2081,6 +2097,12 @@ class SettingsPayload(BaseModel):
     asr: AsrSettings = Field(default_factory=AsrSettings)
     suggestions: SuggestionSettings = Field(default_factory=SuggestionSettings)
     budget: BudgetSettings = Field(default_factory=BudgetSettings)
+
+
+class FeatureSwitchPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    enabled: bool
 
 
 class DesktopProviderConfigRequest(BaseModel):
@@ -2617,11 +2639,23 @@ def create_app(
             cursor = next_cursor
         return formal_events
 
+    def _current_correction_availability() -> dict[str, Any]:
+        if not _current_settings()["asr"]["l2_correction_enabled"]:
+            return {"scope": "correction", "state": "disabled", "status": "disabled",
+                    "message": "AI校对已关闭，识别原文已保存"}
+        config = llm_service.LlmConfig.from_env()
+        if config is None:
+            return {"scope": "correction", "state": "unconfigured", "status": "unconfigured",
+                    "message": "AI校对尚未配置，识别原文已保存"}
+        return correction_availability.snapshot(config).to_dict()
+
     def _decorate_v2_snapshot(snapshot: dict[str, Any], meeting_id: str) -> dict[str, Any]:
         snapshot = {**snapshot, "live_analysis_profile": _live_analysis_profile(meeting_id),
             "live_analysis_profile_locked": _live_analysis_profile_locked(meeting_id),
             "correction_mode": _meeting_correction_mode(meeting_id),
             "correction_mode_locked": _meeting_correction_mode_locked(meeting_id)}
+        if snapshot.get("import_job"):
+            snapshot["import_job"] = _public_import_job(snapshot["import_job"])
         try:
             own_asr_record = asr_live_repo.get(meeting_id)
         except KeyError:
@@ -2633,16 +2667,7 @@ def create_app(
         snapshot = _snapshot_with_owned_asr_draft(snapshot, meeting_id=meeting_id,
             live_record=own_asr_record, persistence=v2_persistence)
         transcript_capability = snapshot["runtime"]["ai"]["capabilities"]["transcript"]
-        correction_enabled = bool(_current_settings()["asr"]["l2_correction_enabled"])
-        correction_provider_config = llm_service.LlmConfig.from_env()
-        if not correction_enabled:
-            correction_availability_status = {"scope": "correction", "state": "disabled",
-                "status": "disabled", "message": "AI校对已关闭，识别原文已保存"}
-        elif correction_provider_config is None:
-            correction_availability_status = {"scope": "correction", "state": "unconfigured",
-                "status": "unconfigured", "message": "AI校对尚未配置，识别原文已保存"}
-        else:
-            correction_availability_status = correction_availability.snapshot(correction_provider_config).to_dict()
+        correction_availability_status = _current_correction_availability()
         diagnostics = dict(snapshot.get("diagnostics") or {})
         diagnostics["correction_availability"] = correction_availability_status
         snapshot["diagnostics"] = diagnostics
@@ -2650,12 +2675,14 @@ def create_app(
         # Keep more specific ASR/draft failures visible; only replace an L2
         # pending indicator, and do not imply background work on ended meetings.
         if (snapshot["runtime"].get("phase") != "ended"
+                and transcript_capability.get("reason") == "asr_original_saved"
                 and not transcript_capability.get("error_class")
                 and any(s.get("correction_status") in {"pending", "processing"} for s in snapshot.get("segments") or [])
                 and correction_availability_status["state"] != "closed"):
             transcript_capability = {
-                "state": "active" if not correction_enabled else "busy" if correction_availability_status["state"] == "half_open" else "paused",
+                "state": "active" if correction_availability_status["state"] == "disabled" else "busy" if correction_availability_status["state"] == "half_open" else "paused",
                 "label": correction_availability_status["message"],
+                "reason": "asr_original_saved",
                 "detail": "收音与识别原文保留，实时教练使用已确认文字独立运行。",
                 "error_class": correction_availability_status.get("reason"),
             }
@@ -2848,9 +2875,7 @@ def create_app(
             runtime["ai"] = {"state": "active", "label": "AI 已连接", "level": None, "detail": None}
         review = dict(projected.get("review") or {})
         preparation = meeting_preparation_store.get(meeting_id) if meeting_preparation_store is not None else None
-        coach_enabled = str(
-            os.environ.get("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
-        ).strip().lower() not in {"0", "false", "off", "no"}
+        coach_enabled = _realtime_coach_enabled()
         coach_policy_enabled = (
             coach_enabled
             and (
@@ -2863,8 +2888,9 @@ def create_app(
                 projected["follow_up"] = None
                 projected["coach_intervention"] = None
                 projected["coach_decision"] = None
-            projected["coach_history"] = [entry for entry in projected.get("coach_history") or []
-                if coach_enabled and (entry.get("coach_decision") or entry).get("trigger_type") == "user_request"]
+            if coach_enabled:
+                projected["coach_history"] = [entry for entry in projected.get("coach_history") or []
+                    if (entry.get("coach_decision") or entry).get("trigger_type") == "user_request"]
         provider_circuit = (
             realtime_provider_circuit.snapshot(_realtime_provider_identity(provider_config))
             if provider_config is not None
@@ -3486,6 +3512,30 @@ def create_app(
     class _FileAsrComponentMissing(RuntimeError):
         pass
 
+    def _retained_import_source(job: dict[str, Any]) -> Path | None:
+        if data_dir_path is None:
+            return None
+        relative = Path(job["source_relative_path"])
+        if relative.parent not in {Path("audio_assets") / job["meeting_id"], Path("imports") / job["meeting_id"]}:
+            return None
+        try:
+            path = audio_assets.safe_audio_path(data_dir_path, relative)
+            if path != data_dir_path.resolve() / relative or not path.is_file():
+                return None
+            return path if path.stat().st_size == int(job["file_size_bytes"]) > 0 else None
+        except (OSError, ValueError):
+            return None
+
+    def _public_import_job(job: dict[str, Any]) -> dict[str, Any]:
+        available = _retained_import_source(job) is not None
+        deferred = job["status"] == "pending" and job.get("error_class") == "user_deferred"
+        status = "deferred" if deferred else job["status"]
+        result = {**job, "status": status, "source_available": available, "retryable": available and status in {"deferred", "failed"}}
+        if not available and status in {"deferred", "failed"}:
+            result["status"] = "failed"
+            result["error_message"] = "本次导入未完成，保存的原始录音已缺失或不完整。请重新选择原文件导入。"
+        return result
+
     def _recording_import_runtime_ready() -> bool:
         return v2_persistence is not None and all(
             callable(getattr(v2_persistence, method, None)) for method in import_runtime_methods
@@ -4102,6 +4152,15 @@ def create_app(
         "result": None,
         "circuit_identity_generation": None,
     }
+    text_probe_cache: dict[str, Any] = {}
+
+    def _text_probe_key(config: llm_service.LlmConfig | None) -> tuple[str, str, str, str, int] | None:
+        if config is None:
+            return None
+        return (config.base_url, config.model, config.api_style, config.provider_label, llm_service.runtime_config_generation())
+
+    def _text_probe_status(config: llm_service.LlmConfig | None) -> str:
+        return text_probe_cache.get("status", "not_run") if _text_probe_key(config) == text_probe_cache.get("key") else "not_run"
     # The breaker persists separate rows per lane-scoped Provider identity.
     # Correction, Fast Answer and post-meeting work retain independent
     # availability contracts as well.
@@ -4259,8 +4318,15 @@ def create_app(
     app.state.sync_realtime_provider_reservations = _sync_realtime_provider_reservations
     app.state.sync_deep_provider_reservations = _sync_deep_provider_reservations
 
+    settings_write_lock = threading.Lock()
+
     def _current_settings() -> dict[str, Any]:
         return SettingsPayload.model_validate(settings_usage_repo.get_settings()).model_dump(mode="json")
+
+    def _realtime_coach_enabled() -> bool:
+        return _coach_enabled_by_environment() and (
+            configured_coach_runtime() != "pi" or _current_settings()["suggestions"]["pi_coach_enabled"]
+        )
 
     def _current_auto_suggestion_runtime_policy() -> dict[str, Any]:
         return auto_suggestion_orchestrator.build_runtime_policy(
@@ -4994,11 +5060,38 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"meeting": meeting, "snapshot": snapshot}
 
+    @app.get("/v2/recording-import/readiness")
+    def get_recording_import_readiness(extension: str) -> dict[str, str]:
+        suffix = extension.lower().removeprefix(".")
+        if suffix not in {"wav", "mp3", "m4a", "aac", "flac", "mp4", "mov"}:
+            raise HTTPException(status_code=422, detail="不支持此导入格式。")
+        batch = batch_transcribe.capability_status()
+        warm = False
+        if not batch["available"]:
+            if asr_refiner.refinement_capability().get("status") != "ready":
+                return {"state": "unavailable", "reason": "file_model_missing", "message": "本机离线文件转写组件或模型尚未就绪。"}
+            worker = asr_refiner.refiner_worker_status()
+            if worker.get("recovery_required") or worker.get("cleanup_incomplete"):
+                return {"state": "unavailable", "reason": "worker_recovery_required", "message": "离线文件转写进程需要恢复，可保存原件后在会议中重新开始。"}
+            warm = worker.get("process_ready") is True
+        if suffix != "wav" and batch["components"]["ffmpeg"]["status"] != "ready":
+            return {"state": "unavailable", "reason": "converter_missing", "message": f"本机缺少转换 {suffix.upper()} 文件所需的 FFmpeg。"}
+        try:
+            if not warm and asr_resource_guard.cold_start_busy():
+                raise asr_resource_guard.AsrResourceError("asr_cold_start_busy")
+            check = asr_resource_guard.check_capacity(asr_resource_guard.WARM_INFERENCE_PROFILE if warm else asr_resource_guard.COLD_LOAD_PROFILE)
+        except asr_resource_guard.AsrResourceError as error:
+            return {"state": "unknown" if error.code == "asr_resource_probe_failed" else "unavailable", "reason": error.code, "message": error.safe_message}
+        if not check.checked:
+            return {"state": "unknown", "reason": "memory_not_measured", "message": "本机文件转写组件已就绪，当前平台未提供可用内存读数。"}
+        return {"state": "ready", "reason": "file_asr_ready", "message": f"本机可离线转写 {suffix.upper()} 文件。开始转写时会按实际录音重新检查资源。"}
+
     @app.post("/v2/meetings/import-audio", status_code=202)
     async def import_v2_meeting_audio(
         response: Response,
         file: UploadFile = File(...),
         title: str = Form(""),
+        defer_transcription: bool = Form(False),
     ) -> dict[str, Any]:
         """Persist an upload and enqueue the durable local import pipeline."""
 
@@ -5086,6 +5179,7 @@ def create_app(
                 original_filename=original_filename,
                 file_size_bytes=int(source_audio_asset["file_size_bytes"]),
                 now_ms=now_ms,
+                defer_transcription=defer_transcription,
             )
         except HTTPException:
             await rollback_unqueued_import()
@@ -5108,7 +5202,7 @@ def create_app(
             "source": "uploaded_file",
             "provider": "local_funasr_batch",
             "source_audio": source_audio_asset,
-            "import_job": import_job,
+            "import_job": _public_import_job(import_job),
         }
 
     @app.get("/v2/meetings/{meeting_id}/import-job")
@@ -5117,7 +5211,15 @@ def create_app(
         jobs = persistence.list_import_jobs(meeting_id=meeting_id)
         if not jobs:
             raise HTTPException(status_code=404, detail="recording import job not found")
-        return {"import_job": jobs[0]}
+        return {"import_job": _public_import_job(jobs[0])}
+
+    @app.get("/v2/meetings/{meeting_id}/import-job/original")
+    def get_v2_import_original(meeting_id: str) -> FileResponse:
+        jobs = _require_v2_persistence().list_import_jobs(meeting_id=meeting_id)
+        path = _retained_import_source(jobs[0]) if jobs else None
+        if path is None:
+            raise HTTPException(status_code=404, detail="这场会议没有可下载的完整导入原件。")
+        return FileResponse(path, media_type="application/octet-stream", filename=jobs[0]["original_filename"])
 
     @app.post("/v2/meetings/{meeting_id}/import-job/retry", status_code=202)
     async def retry_v2_recording_import_job(
@@ -5132,23 +5234,15 @@ def create_app(
         if not jobs:
             raise HTTPException(status_code=404, detail="recording import job not found")
         current = jobs[0]
-        if current.get("status") != "failed":
+        if current.get("status") != "failed" and not (current.get("status") == "pending" and current.get("error_class") == "user_deferred"):
             raise HTTPException(
                 status_code=409,
                 detail="only a failed recording import job can be retried",
             )
-        source_path = (
-            audio_assets.safe_audio_path(
-                data_dir_path,
-                str(current["source_relative_path"]),
-            )
-            if data_dir_path is not None
-            else None
-        )
-        if source_path is None or not source_path.is_file():
+        if _retained_import_source(current) is None:
             raise HTTPException(
                 status_code=409,
-                detail="the original recording is missing and cannot be retried",
+                detail="保存的原始录音已缺失或不完整，请重新选择原文件导入。",
             )
         retry_import_job = getattr(persistence, "retry_import_job", None)
         if not callable(retry_import_job):
@@ -5182,7 +5276,7 @@ def create_app(
             )
         recording_import_wake_event.set()
         response.headers["Location"] = f"/v2/meetings/{meeting_id}/import-job"
-        return {"meeting_id": meeting_id, "import_job": retried}
+        return {"meeting_id": meeting_id, "import_job": _public_import_job(retried)}
 
     @app.get("/v2/meetings")
     def list_v2_meetings(
@@ -5193,13 +5287,17 @@ def create_app(
         before_meeting_id: str | None = None,
     ) -> dict[str, Any]:
         try:
-            return _require_v2_persistence().list_meetings_page(
+            page = _require_v2_persistence().list_meetings_page(
                 limit=limit,
                 query=query,
                 status=status,
                 before_updated_at_ms=before_updated_at_ms,
                 before_meeting_id=before_meeting_id,
             )
+            for meeting in page["meetings"]:
+                if meeting.get("import_job") and (meeting["import_job"]["status"] == "failed" or meeting["import_job"].get("error_class") == "user_deferred"):
+                    meeting["import_job"] = _public_import_job(meeting["import_job"])
+            return page
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -5626,6 +5724,11 @@ def create_app(
     ) -> dict[str, Any]:
         """Queue an explicit Pi coach request against the current live evidence."""
 
+        if configured_coach_runtime() == "pi" and not _realtime_coach_enabled():
+            raise HTTPException(
+                status_code=409,
+                detail={"error": "pi_coach_disabled", "message": "Pi 教练已关闭，可在 AI 设置中开启。"},
+            )
         user_request = " ".join(str(payload.get("request") or payload.get("user_request") or "").split())
         intent = payload.get("intent")
         if intent is not None and (not isinstance(intent, str) or intent not in {"ask_question", "compare_options", "formulate_response", "freeform"}):
@@ -6015,7 +6118,7 @@ def create_app(
         return {"meeting_id": meeting_id, "document_kind": kind, "revisions": revisions}
 
     @app.post("/v2/meetings/{meeting_id}/documents/{document_kind}/regenerate")
-    def regenerate_v2_review_document(meeting_id: str, document_kind: str) -> dict[str, Any]:
+    def regenerate_v2_review_document(meeting_id: str, document_kind: str, payload: ReviewGenerationRequest | None = None) -> dict[str, Any]:
         kind = _review_document_kind(document_kind)
         job_kind = {
             "minutes": "minutes",
@@ -6028,6 +6131,7 @@ def create_app(
             result = _require_v2_persistence().enqueue_review_job(
                 meeting_id=meeting_id,
                 kind=job_kind,
+                observed_job_id=payload.observed_job_id() if payload else None,
                 now_ms=time.time_ns() // 1_000_000,
             )
         except KeyError as exc:
@@ -6045,7 +6149,7 @@ def create_app(
         }
 
     @app.post("/v2/meetings/{meeting_id}/jobs/{job_kind}/retry")
-    def retry_v2_review_job(meeting_id: str, job_kind: str) -> dict[str, Any]:
+    def retry_v2_review_job(meeting_id: str, job_kind: str, payload: ReviewGenerationRequest | None = None) -> dict[str, Any]:
         kind = str(job_kind or "").strip().lower()
         if kind not in {"minutes", "approach", "index"}:
             raise HTTPException(status_code=422, detail="unsupported review job kind")
@@ -6053,6 +6157,7 @@ def create_app(
             result = _require_v2_persistence().enqueue_review_job(
                 meeting_id=meeting_id,
                 kind=kind,
+                observed_job_id=payload.observed_job_id() if payload else None,
                 now_ms=time.time_ns() // 1_000_000,
             )
         except KeyError as exc:
@@ -6070,10 +6175,23 @@ def create_app(
 
         persistence = _require_v2_persistence()
         try:
-            result = persistence.enqueue_transcript_correction_retry(
-                meeting_id=meeting_id,
-                now_ms=time.time_ns() // 1_000_000,
-            )
+            with settings_write_lock:
+                availability = _current_correction_availability()
+                state = availability["state"]
+                blocked = {
+                    "disabled": "请在右上角的 AI 设置中开启「大模型校对」，再返回本场重试。",
+                    "unconfigured": "请在右上角的 AI 设置中配置模型，再返回本场重试。",
+                    "half_open": "校对服务正在恢复，请稍后刷新校对状态。",
+                }.get(state)
+                if state == "open" and availability["retry_after_ms"] > 0:
+                    blocked = "校对服务暂时不可用，请稍后刷新校对状态。"
+                if blocked:
+                    persistence.get_meeting(meeting_id)
+                    raise HTTPException(409, detail={"error": "correction_retry_unavailable", "state": state, "message": blocked})
+                result = persistence.enqueue_transcript_correction_retry(
+                    meeting_id=meeting_id,
+                    now_ms=time.time_ns() // 1_000_000,
+                )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -6084,9 +6202,30 @@ def create_app(
             for job in result.get("jobs") or []
             if str(job.get("evidence_segment_id") or "").strip()
         }
-        if segment_ids:
+        if segment_ids and result.get("created"):
             try:
+                aliases: dict[str, dict[str, Any]] = {}
+                for job in result["jobs"]:
+                    canonical = str(job["evidence_segment_id"])
+                    parts = canonical.split(":", 2)
+                    if len(parts) != 3 or parts[0] not in {"microphone", "system_audio"}:
+                        continue
+                    try:
+                        duplicate = persistence.get_transcript_segment(meeting_id, parts[2])
+                    except KeyError:
+                        continue
+                    target = persistence.get_transcript_segment(meeting_id, canonical)
+                    if (duplicate["duplicate_of_segment_id"] == canonical and target["revision"] == 1
+                            and target["source_track"] == parts[0] and job["evidence_hash"] == target["evidence_hash"]
+                            and transcript_evidence_hash(canonical, target["normalized_text"]) == job["evidence_hash"]
+                            and all(duplicate[key] == target[key] for key in ("text", "normalized_text", "started_at_ms", "ended_at_ms"))):
+                        aliases[parts[2]] = target
+
                 def reset_live_correction_state(latest: dict[str, Any]) -> dict[str, Any]:
+                    events, rebound = realtime_transcript_correction.repair_capture_final_ids(
+                        latest.get("events") or [], aliases,
+                    )
+                    reset_ids = segment_ids | rebound
                     status = dict(latest.get("realtime_transcript_correction") or {})
                     for field in (
                         "failed_segment_ids",
@@ -6095,25 +6234,25 @@ def create_app(
                         "skipped_segment_ids",
                     ):
                         status[field] = sorted(
-                            set(status.get(field) or []).difference(segment_ids)
+                            set(status.get(field) or []).difference(reset_ids)
                         )
                     failure_counts = {
                         str(key): int(value or 0)
                         for key, value in dict(status.get("failure_counts") or {}).items()
-                        if str(key) not in segment_ids
+                        if str(key) not in reset_ids
                     }
                     status["failure_counts"] = failure_counts
                     for field in ("rejected_segment_ids", "processed_segment_ids"):
-                        status[field] = sorted(set(status.get(field) or []).difference(segment_ids))
+                        status[field] = sorted(set(status.get(field) or []).difference(reset_ids))
                     status["rejection_reasons"] = {
                         str(key): value
                         for key, value in dict(status.get("rejection_reasons") or {}).items()
-                        if str(key) not in segment_ids
+                        if str(key) not in reset_ids
                     }
                     status["status"] = "waiting"
                     status["retry_requested_at_ms"] = time.time_ns() // 1_000_000
                     status.pop("reservation", None)
-                    return {**latest, "realtime_transcript_correction": status}
+                    return {**latest, "realtime_transcript_correction": status, "events": events}
 
                 asr_live_repo.update(meeting_id, reset_live_correction_state)
             except KeyError:
@@ -7049,6 +7188,7 @@ def create_app(
         }
         return {
             **runtime_status,
+            "text_probe_status": _text_probe_status(llm_config),
             "realtime_circuit": circuit,
             "provider_lanes": capability_status.provider_lane_status(
                 llm_config,
@@ -7056,9 +7196,7 @@ def create_app(
                 lane_circuits,
                 provider_lane_registry,
                 pi_enabled=(
-                    configured_coach_runtime() == "pi"
-                    and str(os.environ.get("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1"))
-                    .strip().lower() not in {"0", "false", "off", "no"}
+                    configured_coach_runtime() == "pi" and _realtime_coach_enabled()
                 ),
                 correction_enabled=bool(_current_settings()["asr"]["l2_correction_enabled"]),
                 snapshots=pipeline_traces.slo_snapshots(),
@@ -7132,14 +7270,23 @@ def create_app(
                     status_code=422,
                     detail={"error": "invalid_provider_config", "message": "本地 AI 配置无效，请重新保存"},
                 ) from exc
-        api_key = supplied_key or (
-            str(stored["api_key"]) if stored is not None else (current.api_key if current is not None else "")
-        )
+        api_key = supplied_key
         if not api_key:
-            raise HTTPException(
-                status_code=422,
-                detail={"error": "api_key_required", "message": "请输入 API Key"},
-            )
+            if stored is not None:
+                saved_url, saved_key = stored["base_url"], stored["api_key"]
+            elif current is not None:
+                saved_url, saved_key = current.base_url, current.api_key
+            else:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"error": "api_key_required", "message": "请输入 API Key"},
+                )
+            if not llm_service.same_provider_origin(saved_url, payload.base_url):
+                raise HTTPException(
+                    status_code=422,
+                    detail={"error": "api_key_required_for_new_origin", "message": "服务地址已更换，请输入新服务的 API Key"},
+                )
+            api_key = saved_key
         try:
             correction_model = payload.correction_model
             # Older Web clients do not know this field. Preserve an existing
@@ -7283,6 +7430,7 @@ def create_app(
                 # reach the separate status route during a transient startup.
                 "runtime_synced": bool(llm_runtime_status.get("runtime_synced")),
                 "probe_status": llm_runtime_status.get("probe_status", "not_run"),
+                "text_probe_status": _text_probe_status(llm_config),
                 "operational": llm_runtime_status.get("operational"),
                 # A successful tiny probe is not enough to claim the shared
                 # realtime lane is usable after its circuit has opened.
@@ -7566,7 +7714,7 @@ def create_app(
         return get_degradation_controller().to_status_dict()
 
     @app.post("/providers/llm/probe")
-    def probe_llm_provider(request: Request) -> dict[str, Any]:
+    def probe_llm_provider(request: Request, scope: Literal["pi_tool_call", "text"] = "pi_tool_call") -> dict[str, Any]:
         verification_header = request.headers.get("x-meeting-copilot-verification")
         origin = request.headers.get("origin")
         origin_host = str(urlsplit(origin).hostname or "") if origin else ""
@@ -7600,20 +7748,8 @@ def create_app(
                     "message": "Mock LLM不被接受，请使用真实LLM配置",
                 },
             )
-        # The live coach circuit is keyed by the effective realtime config.
-        # Probing the general model identity used to leave the realtime-model
-        # identity open after a successful probe, so the next Pi job was
-        # incorrectly protected-silent despite the probe passing.
-        probe_config = llm_service.realtime_config(config)
-        realtime_provider_identities = {
-            scope: _realtime_provider_identity(probe_config, scope=scope)
-            for scope in REALTIME_PROVIDER_CIRCUIT_SCOPES
-        }
-        realtime_provider_identity = realtime_provider_identities["pi_realtime"]
-        cache_key = (
-            *realtime_provider_identity,
-            str(llm_service.runtime_config_generation()),
-        )
+        realtime_provider_identities: dict[str, tuple[str, ...]] = {}
+        text_key = _text_probe_key(config)
         lane_lease = llm_lane_locks.try_acquire("provider_probe", "probe")
         if lane_lease is None:
             raise HTTPException(
@@ -7624,10 +7760,27 @@ def create_app(
                     "message": "LLM探测正在进行中，请稍后重试",
                 },
             )
-        provider_config_runtime.mark_probe_started(config)
+        if scope == "pi_tool_call":
+            provider_config_runtime.mark_probe_started(config)
         try:
             now = time.monotonic()
             _enforce_llm_budget("provider_probe", purpose="provider_probe", config=config)
+            if scope == "text":
+                if (text_probe_cache.get("key") == text_key and text_probe_cache.get("status") == "succeeded"
+                        and now < text_probe_cache["expires"]):
+                    return {"ok": True, **text_probe_cache["result"], "cached": True}
+                text_probe_cache.update(key=text_key, status="probing")
+                result = llm_service.probe_text_gateway(config)
+                _record_llm_usage("provider_probe", purpose="provider_probe", config=config, usage=result["usage"])
+                text_probe_cache.update(status="succeeded", result=result, expires=now + 60.0)
+                return {"ok": True, **result}
+            # Only a verified tool response can close a circuit for the realtime model.
+            probe_config = llm_service.realtime_config(config)
+            realtime_provider_identities = {
+                lane: _realtime_provider_identity(probe_config, scope=lane)
+                for lane in REALTIME_PROVIDER_CIRCUIT_SCOPES
+            }
+            cache_key = (*realtime_provider_identities["pi_realtime"], str(llm_service.runtime_config_generation()))
             circuits_before_probe = {
                 scope: realtime_provider_circuits[scope].snapshot(identity)
                 for scope, identity in realtime_provider_identities.items()
@@ -7679,11 +7832,14 @@ def create_app(
                 **result,
             }
         except Exception as exc:
-            provider_config_runtime.mark_probe_failed(config)
+            if scope == "text":
+                text_probe_cache.update(key=text_key, status="failed")
+            else:
+                provider_config_runtime.mark_probe_failed(config)
             if isinstance(exc, HTTPException):
                 raise
             failure_class = classify_realtime_provider_failure(exc)
-            if failure_class is not None:
+            if failure_class is not None and scope == "pi_tool_call":
                 for scope, identity in realtime_provider_identities.items():
                     realtime_provider_circuits[scope].record_probe_failure(
                         identity,
@@ -7791,6 +7947,31 @@ def create_app(
     def get_settings() -> dict[str, Any]:
         return _current_settings()
 
+    @app.get("/settings/pi-coach")
+    def get_pi_coach_settings() -> dict[str, bool]:
+        available = configured_coach_runtime() == "pi" and _coach_enabled_by_environment()
+        return {"available": available, "enabled": available and _realtime_coach_enabled()}
+
+    @app.patch("/settings/pi-coach")
+    def patch_pi_coach_settings(payload: FeatureSwitchPatch) -> dict[str, bool]:
+        with settings_write_lock:
+            settings = _current_settings()
+            settings["suggestions"]["pi_coach_enabled"] = payload.enabled
+            settings_usage_repo.replace_settings(settings)
+        return get_pi_coach_settings()
+
+    @app.get("/settings/llm-correction")
+    def get_llm_correction_settings() -> dict[str, bool]:
+        return {"enabled": _current_settings()["asr"]["l2_correction_enabled"]}
+
+    @app.patch("/settings/llm-correction")
+    def patch_llm_correction_settings(payload: FeatureSwitchPatch) -> dict[str, bool]:
+        with settings_write_lock:
+            settings = _current_settings()
+            settings["asr"]["l2_correction_enabled"] = payload.enabled
+            settings_usage_repo.replace_settings(settings)
+        return {"enabled": payload.enabled}
+
     @app.patch("/settings")
     def patch_settings(payload: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -7804,7 +7985,10 @@ def create_app(
                 },
             ) from None
         settings = validated.model_dump(mode="json")
-        settings_usage_repo.replace_settings(settings)
+        with settings_write_lock:
+            if "pi_coach_enabled" not in validated.suggestions.model_fields_set:
+                settings["suggestions"]["pi_coach_enabled"] = _current_settings()["suggestions"]["pi_coach_enabled"]
+            settings_usage_repo.replace_settings(settings)
         return settings
 
     @app.post("/live/asr/sessions/{session_id}/minutes.json")
@@ -9080,6 +9264,7 @@ def create_app(
         *,
         provider_runner: Any | None = None,
     ) -> dict[str, Any]:
+        anchor_segment_id = payload.anchor_segment_id if isinstance(payload, _DurableCorrectionRequest) else ""
         record = _get_asr_live_record_for_derivation(session_id)
         if not _current_settings()["asr"]["l2_correction_enabled"]:
             return {
@@ -9277,6 +9462,7 @@ def create_app(
                 gate = realtime_transcript_correction.eligible_final_batch(
                     record,
                     force=payload.force,
+                    anchor_segment_id=anchor_segment_id,
                     now_ms=now_wall_clock_ms,
                 )
                 batch_id = f"rtc_batch_{uuid.uuid4().hex}"
@@ -9310,6 +9496,7 @@ def create_app(
                     gate = realtime_transcript_correction.eligible_final_batch(
                         current_record,
                         force=payload.force,
+                        anchor_segment_id=anchor_segment_id,
                         now_ms=now_wall_clock_ms,
                     )
                 elif gate.get("oversized_segment_ids"):
@@ -9413,6 +9600,7 @@ def create_app(
                     claimed_gate = realtime_transcript_correction.eligible_final_batch(
                         latest,
                         force=payload.force,
+                        anchor_segment_id=anchor_segment_id,
                         now_ms=now_wall_clock_ms,
                     )
                     if not claimed_gate.get("eligible"):
@@ -9685,7 +9873,9 @@ def create_app(
                     durable_error_class=provider_error_code,
                     failed_batch=failed_batch,
                 ) from exc
-            decoded = realtime_transcript_correction.decode_indexed_batch(corrected_batch, final_events)
+            decoded = realtime_transcript_correction.decode_indexed_batch(
+                corrected_batch, final_events, read_only_context=read_only_context,
+            )
             batch_at_ms = max((int(event.get("at_ms") or 0) for event in final_events), default=0)
 
             def correction_status(
@@ -10425,6 +10615,14 @@ def create_app(
             **({"candidate_selection": candidate_selection} if candidate_selection else {}),
         }
 
+    def _post_meeting_provider_config(config: llm_service.LlmConfig, deadline_at_ms: int | None) -> llm_service.LlmConfig:
+        if deadline_at_ms is None:
+            return config
+        remaining = (deadline_at_ms - time.time_ns() // 1_000_000) / 1000
+        if remaining <= 0:
+            raise IntelligenceDeadlineExceeded("post-meeting deadline before provider request")
+        return replace(config, timeout_seconds=min(config.timeout_seconds, remaining))
+
     def _asr_live_session_approach_cards_response(
         session_id: str,
         payload: CreateLlmExecutionRunsRequest,
@@ -10432,6 +10630,7 @@ def create_app(
         allow_non_acceptance_execution: bool,
         execution_boundary: str,
         persist_result: bool = True,
+        deadline_at_ms: int | None = None,
     ) -> dict[str, Any]:
         record = _get_asr_live_record_for_derivation(session_id, persist_quality=persist_result)
         if payload.mode == "disabled":
@@ -10512,7 +10711,9 @@ def create_app(
         )
         transcript_text = _transcript_text_from_record(record)
         _enforce_llm_budget(session_id, purpose="approach_cards", config=config)
-        cards, usage, degraded = llm_service.build_approach_cards(transcript_text, config)
+        cards, usage, degraded = llm_service.build_approach_cards(
+            transcript_text, _post_meeting_provider_config(config, deadline_at_ms), durable=not persist_result,
+        )
         _record_llm_usage(
             session_id,
             purpose="approach_cards",
@@ -10569,6 +10770,7 @@ def create_app(
         allow_non_acceptance_execution: bool,
         execution_boundary: str,
         persist_result: bool = True,
+        deadline_at_ms: int | None = None,
     ) -> dict[str, Any]:
         record = _get_asr_live_record_for_derivation(session_id, persist_quality=persist_result)
         if payload.mode == "disabled":
@@ -10641,7 +10843,8 @@ def create_app(
         _enforce_llm_budget(session_id, purpose="minutes_markdown", config=config)
         markdown, structured, usage, degraded = llm_service.build_minutes_artifact(
             _transcript_text_from_record(record),
-            config,
+            _post_meeting_provider_config(config, deadline_at_ms),
+            durable=not persist_result,
         )
         _record_llm_usage(
             session_id,
@@ -10655,7 +10858,7 @@ def create_app(
             "llm_usage": usage,
             "degraded": degraded,
         }
-        if persist_result:
+        if persist_result and markdown.strip():
             record = _persist_asr_live_record_fields(
                 asr_live_repo,
                 record,
@@ -10722,11 +10925,8 @@ def create_app(
                 "minutes_json_degraded": degraded,
             }
         )
-        _persist_asr_live_record_fields(
-            asr_live_repo,
-            record,
-            minutes=minutes,
-        )
+        if markdown.strip():
+            _persist_asr_live_record_fields(asr_live_repo, record, minutes=minutes)
         return {
             "session_id": session_id,
             "execution_boundary": execution_boundary,
@@ -12070,9 +12270,7 @@ def create_app(
             if trigger_type in {"user_request", "task_due", "answer_ready", "discussion_update"}
             else "realtime"
         )
-        coach_enabled = str(
-            os.environ.get("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
-        ).strip().lower() not in {"0", "false", "off", "no"}
+        coach_enabled = _realtime_coach_enabled()
         proactive_policy = (preparation.proactive_suggestion_policy if preparation is not None
             else user_memory.get("preferences", {}).get("suggestion_policy", "low_frequency"))
         coach_enabled = coach_enabled and (trigger_type == "user_request" or proactive_policy != "off")
@@ -12896,6 +13094,8 @@ def create_app(
 
         def before_coach_attempt(_attempt: int) -> None:
             nonlocal coach_provider_attempt_count, pi_coach_attempt_count, coach_correction_wait
+            if not _realtime_coach_enabled():
+                raise IntelligenceEvidenceSuperseded("coach disabled before provider attempt")
             if request_metadata.get("automatic_direct") is True and pi_coach_attempt_count == 0:
                 if v2_persistence.discussion_request_state(meeting_id, request_metadata, require_latest=True) != "valid":
                     raise IntelligenceEvidenceSuperseded("fresh discussion advanced before provider attempt")
@@ -15074,7 +15274,7 @@ def create_app(
         try:
             result = run_once(
                 str(job["meeting_id"]),
-                RunRealtimeCorrectionsRequest(force=force),
+                _DurableCorrectionRequest(force=force, anchor_segment_id=str(job.get("evidence_segment_id") or "")),
             )
             if inspect.isawaitable(result):
                 result = await result
@@ -15218,6 +15418,11 @@ def create_app(
                 retry_after_ms=retry_after_ms,
             )
             raise CorrectionBatchDeferred(retry_after_ms)
+        if (str(job.get("idempotency_key") or "").startswith("correction.retry:") and anchor_segment_id
+                and anchor_segment_id not in satisfied_segment_ids and v2_persistence is not None):
+            anchor = v2_persistence.get_transcript_segment(str(job["meeting_id"]), anchor_segment_id)
+            if anchor["correction_status"] not in {"changed", "no_change"}:
+                raise CorrectionResultRejected("correction_not_evaluated", retryable=True)
         _mark_v2_job_stage(
             job,
             "validated",
@@ -16181,23 +16386,16 @@ def create_app(
 
     def _realtime_correction_job_coverage(
         meeting_id: str,
-        correction_jobs: list[dict[str, Any]],
-    ) -> dict[str, bool]:
-        expected_segment_ids = {
-            str(job.get("evidence_segment_id") or "").strip()
-            for job in correction_jobs
-            if str(job.get("evidence_segment_id") or "").strip()
-        }
-        if not expected_segment_ids:
-            return {"completed": False, "partial": False}
+        expected_segment_ids: set[str],
+    ) -> str | None:
         try:
             live_record = asr_live_repo.get(meeting_id)
         except KeyError:
-            return {"completed": False, "partial": False}
+            return None
         projection = dict(live_record.get("realtime_transcript_correction") or {})
         projection_status = str(projection.get("status") or "")
         if not projection_status or projection_status.startswith("disabled"):
-            return {"completed": False, "partial": False}
+            return None
         processed_segment_ids = {
             str(segment_id)
             for segment_id in projection.get("processed_segment_ids") or []
@@ -16216,8 +16414,13 @@ def create_app(
         # A failure status must not hide that partial coverage, and processed
         # includes terminally rejected/failed segments that remain unverified.
         covered = expected_segment_ids.intersection(processed_segment_ids) - unverified_segment_ids
-        completed = projection_status == "completed" and expected_segment_ids <= covered
-        return {"completed": completed, "partial": bool(covered) and not completed}
+        if covered:
+            if projection_status in {"completed", "no_revision_needed"} and covered == expected_segment_ids:
+                return "completed"
+            return "partial"
+        if processed_segment_ids or unverified_segment_ids or projection_status in {"completed", "no_revision_needed"}:
+            return "none_verified"
+        return None
 
     def _wait_for_v2_correction_jobs(
         meeting_id: str,
@@ -16228,7 +16431,7 @@ def create_app(
             return {"correction_degraded": True, "reason": "v2_persistence_unavailable"}
         lane = "correction"
         deadline = time.monotonic() + timeout_seconds
-        while time.monotonic() < deadline:
+        while True:
             correction_jobs = v2_persistence.list_jobs(
                 meeting_id=meeting_id,
                 lane=lane,
@@ -16245,14 +16448,12 @@ def create_app(
                     "job_count": len(correction_jobs),
                 }
             if not active:
-                succeeded = [item for item in correction_jobs if item["status"] == "succeeded"]
-                projection_coverage = _realtime_correction_job_coverage(
-                    meeting_id,
-                    correction_jobs,
+                expected_ids = v2_persistence.canonical_review_segment_ids(meeting_id)
+                succeeded = any(
+                    item["status"] == "succeeded" and item.get("evidence_segment_id") in expected_ids
+                    for item in correction_jobs
                 )
-                completed_projection = projection_coverage["completed"]
-                partial_projection = projection_coverage["partial"]
-                degraded = partial_projection or not correction_jobs or (not succeeded and not completed_projection)
+                projection_coverage = _realtime_correction_job_coverage(meeting_id, expected_ids)
                 terminal_degraded_error = next(
                     (
                         str(item.get("error_class") or "")
@@ -16266,20 +16467,16 @@ def create_app(
                     ),
                     None,
                 )
-                reason = (
-                    f"{lane}_partial_coverage"
-                    if partial_projection
-                    else f"{lane}_jobs_missing"
-                    if not correction_jobs
-                    else terminal_degraded_error
-                    if terminal_degraded_error is not None
-                    and not succeeded
-                    and not completed_projection
-                    else f"{lane}_has_no_successful_job"
-                    if not succeeded and not completed_projection
-                    else None
-                )
-                if degraded:
+                reason = None
+                if not correction_jobs:
+                    reason = f"{lane}_jobs_missing"
+                elif projection_coverage == "partial":
+                    reason = f"{lane}_partial_coverage"
+                elif projection_coverage == "none_verified":
+                    reason = f"{lane}_no_verified_segments"
+                elif projection_coverage != "completed" and not succeeded:
+                    reason = terminal_degraded_error or f"{lane}_has_no_successful_job"
+                if reason:
                     _log.warning(
                         "meeting.post_job.realtime_quality_degraded",
                         meeting_id=meeting_id,
@@ -16287,13 +16484,16 @@ def create_app(
                         reason=reason,
                     )
                 return {
-                    "correction_degraded": degraded,
+                    "correction_degraded": reason is not None,
                     "reason": reason,
                     "lane": lane,
                     "job_count": len(correction_jobs),
-                    "quality_source": "realtime_correction_projection" if completed_projection or partial_projection else "durable_jobs",
+                    "quality_source": "realtime_correction_projection" if correction_jobs and projection_coverage else "durable_jobs",
                 }
-            time.sleep(0.1)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.1, remaining))
         _log.warning(
             "meeting.post_job.realtime_quality_wait_timeout",
             meeting_id=meeting_id,
@@ -16308,10 +16508,20 @@ def create_app(
 
     app.state.wait_for_v2_correction_jobs = _wait_for_v2_correction_jobs
 
+    def _post_meeting_input_quality(job: dict[str, Any]) -> dict[str, Any]:
+        # Re-read coverage on every attempt. Only the first attempt waits for
+        # optional correction, leaving at least half its remaining time for generation.
+        wait_seconds = 8.0 if int(job.get("attempts") or 1) == 1 else 0.0
+        deadline_at_ms = job.get("deadline_at_ms")
+        if deadline_at_ms is not None:
+            remaining_seconds = max(0, int(deadline_at_ms) - time.time_ns() // 1_000_000) / 1000
+            wait_seconds = min(wait_seconds, remaining_seconds / 2)
+        return _wait_for_v2_correction_jobs(str(job["meeting_id"]), timeout_seconds=wait_seconds)
+
     def _run_v2_minutes_job(job: dict[str, Any]) -> dict[str, Any]:
         if v2_persistence is None:
             raise RuntimeError("V2 persistence is unavailable")
-        quality_gate = _wait_for_v2_correction_jobs(str(job["meeting_id"]))
+        quality_gate = _post_meeting_input_quality(job)
         source = v2_persistence.capture_review_source(str(job["meeting_id"]))
         try:
             result = _asr_live_session_minutes_response(
@@ -16320,7 +16530,10 @@ def create_app(
                 allow_non_acceptance_execution=False,
                 execution_boundary="durable_post_meeting_job",
                 persist_result=False,
+                deadline_at_ms=job.get("deadline_at_ms"),
             )
+        except (llm_service.LlmProviderHttpError, llm_service.LlmProviderTransportError) as exc:
+            raise post_meeting_provider_failure(exc) from None
         except HTTPException as exc:
             if exc.status_code in {422, 503} and llm_service.LlmConfig.from_env() is None:
                 raise ProviderRuntimeNotConfiguredDeferred() from None
@@ -16354,7 +16567,7 @@ def create_app(
     def _run_v2_approach_job(job: dict[str, Any]) -> dict[str, Any]:
         if v2_persistence is None:
             raise RuntimeError("V2 persistence is unavailable")
-        quality_gate = _wait_for_v2_correction_jobs(str(job["meeting_id"]))
+        quality_gate = _post_meeting_input_quality(job)
         source = v2_persistence.capture_review_source(str(job["meeting_id"]))
         try:
             result = _asr_live_session_approach_cards_response(
@@ -16363,7 +16576,10 @@ def create_app(
                 allow_non_acceptance_execution=False,
                 execution_boundary="durable_post_meeting_job",
                 persist_result=False,
+                deadline_at_ms=job.get("deadline_at_ms"),
             )
+        except (llm_service.LlmProviderHttpError, llm_service.LlmProviderTransportError) as exc:
+            raise post_meeting_provider_failure(exc) from None
         except HTTPException as exc:
             if exc.status_code in {422, 503} and llm_service.LlmConfig.from_env() is None:
                 raise ProviderRuntimeNotConfiguredDeferred() from None
@@ -17214,10 +17430,7 @@ def create_app(
             return 0
         if v2_persistence.semantic_projection_mode != "llm_first":
             return 0
-        coach_enabled = str(
-            os.environ.get("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
-        ).strip().lower() not in {"0", "false", "off", "no"}
-        if not coach_enabled:
+        if not _realtime_coach_enabled():
             return 0
         try:
             provider_configured = llm_service.LlmConfig.from_env() is not None
@@ -17446,10 +17659,7 @@ def create_app(
             status["reason"] = "runtime_not_pi"
             app.state.pi_coach_prewarm = status
             return
-        coach_enabled = str(
-            os.environ.get("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
-        ).strip().lower() not in {"0", "false", "off", "no"}
-        if not coach_enabled:
+        if not _realtime_coach_enabled():
             status["reason"] = "coach_disabled"
             app.state.pi_coach_prewarm = status
             return

@@ -9,6 +9,11 @@ const indicator = (state: "active" | "busy" | "paused" | "idle" | "error" | "off
 });
 
 describe("meetingSessionState", () => {
+  it.each(["busy", "paused"] as const)("does not label saved speech as a stalled recognizer while correction is %s", (state) => {
+    const transcript = { ...indicator(state), reason: "asr_original_saved" };
+    expect(captureHealthSummary("capturing", indicator("active"), transcript, indicator("active")).label)
+      .toBe("录音中 · 原文已保存");
+  });
   it("separates saved audio capture from blocked transcription in either recording window", () => {
     for (const state of ["capturing", "capturing_elsewhere"] as const) {
       const result = captureHealthSummary(state, indicator("active"), indicator("paused"), indicator("active"));

@@ -1593,6 +1593,23 @@ describe("meetingReducer", () => {
     });
   });
 
+  it("keeps correction results tied to their text evidence while honoring a newer retry", () => {
+    const initial = createInitialMeetingState("meeting-1");
+    const original = { meetingId: initial.meetingId, segmentId: "same", finalId: "final", transcriptSeq: 1,
+      text: "原文", normalizedText: "原文", revision: 1, evidenceHash: "a", startedAtMs: 0, endedAtMs: 1,
+      createdAtMs: 1, updatedAtMs: 12, correctionStatus: "failed_preserved_original",
+      correctionErrorClass: "provider_timeout", correctionUpdatedAtMs: 30 };
+    const oldState = { ...initial, fullTranscript: [original], segments: [original] };
+    const incoming = { ...original, correctionStatus: "pending", correctionUpdatedAtMs: 31, correctionErrorClass: null };
+    const retry = meetingReducer(oldState, { type: "snapshot.received", snapshot: snapshot({ segments: [incoming] }), receivedAtMs: 40 });
+    expect(retry.fullTranscript[0]).toMatchObject({ correctionStatus: "pending", correctionErrorClass: null });
+    const revised = { ...incoming, revision: 2, evidenceHash: "b", normalizedText: "新版原文", correctionUpdatedAtMs: 20 };
+    const newerText = meetingReducer(retry, { type: "snapshot.received", snapshot: snapshot({ segments: [revised] }), receivedAtMs: 50 });
+    const stalePage = meetingReducer(newerText, { type: "transcript.received", segments: [{ ...original, correctionStatus: "no_change", correctionUpdatedAtMs: 100 }] });
+    expect(stalePage.fullTranscript[0]).toMatchObject(revised);
+    expect(meetingReducer(stalePage, { type: "transcript.received", meetingId: "previous-meeting", segments: [original] })).toBe(stalePage);
+  });
+
   it("hydrates meeting facts and applies the three typed realtime updates", () => {
     const initial = meetingReducer(createInitialMeetingState("meeting-1"), {
       type: "snapshot.received",

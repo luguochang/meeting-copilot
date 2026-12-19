@@ -148,8 +148,14 @@ function mergeTranscriptSegments(...collections: TranscriptSegment[][]): Transcr
         ? segment
         : current;
       const speakerWinner = selectSpeakerProjection(current, segment, textWinner);
+      const correctionWinner = selectCorrectionProjection(current, segment, textWinner);
       byId.set(segment.segmentId, {
         ...textWinner,
+        correctionStatus: correctionWinner.correctionStatus,
+        correctionBeforeText: correctionWinner.correctionBeforeText,
+        correctionAfterText: correctionWinner.correctionAfterText,
+        correctionErrorClass: correctionWinner.correctionErrorClass,
+        correctionUpdatedAtMs: correctionWinner.correctionUpdatedAtMs,
         speakerId: speakerWinner.speakerId,
         speakerLabel: speakerWinner.speakerLabel,
         speakerConfidence: speakerWinner.speakerConfidence,
@@ -160,6 +166,18 @@ function mergeTranscriptSegments(...collections: TranscriptSegment[][]): Transcr
     }
   }
   return [...byId.values()].sort((a, b) => a.transcriptSeq - b.transcriptSeq);
+}
+
+function selectCorrectionProjection(current: TranscriptSegment, incoming: TranscriptSegment, textWinner: TranscriptSegment) {
+  if (current.revision !== incoming.revision || current.evidenceHash !== incoming.evidenceHash) return textWinner;
+  // No-change completions and job transitions update their own clock without revising the transcript.
+  const currentAt = current.correctionUpdatedAtMs ?? -1;
+  const incomingAt = incoming.correctionUpdatedAtMs ?? -1;
+  if (currentAt !== incomingAt) return incomingAt > currentAt ? incoming : current;
+  // A verified result for the same evidence is final even if a pending page shares its millisecond.
+  const verified = (segment: TranscriptSegment) => segment.correctionStatus === "no_change" || segment.correctionStatus === "changed";
+  if (verified(current) !== verified(incoming)) return verified(incoming) ? incoming : current;
+  return textWinner;
 }
 
 function selectSpeakerProjection(
@@ -1405,6 +1423,7 @@ export function meetingReducer(state: MeetingViewState, action: MeetingAction): 
     case "transcript.loading":
       return { ...state, fullTranscriptState: "loading", fullTranscriptError: null };
     case "transcript.received":
+      if (action.meetingId !== undefined && action.meetingId !== state.meetingId) return state;
       return {
         ...state,
         fullTranscript: mergeTranscriptSegments(

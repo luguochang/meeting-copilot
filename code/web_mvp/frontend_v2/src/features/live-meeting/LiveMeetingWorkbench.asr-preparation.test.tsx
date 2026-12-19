@@ -25,14 +25,17 @@ class ProbeAudioContext {
 }
 let runtimeReply: () => Promise<Response>;
 let componentAvailable: boolean;
+let correctionCapabilityAvailable: boolean;
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   delete window.__TAURI__; delete window.__TAURI_INTERNALS__;
   sessionStorage.clear(); localStorage.clear(); componentAvailable = true;
+  correctionCapabilityAvailable = true;
   runtimeReply = async () => response(runtime());
   fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.startsWith("/providers/asr/correction-capability?")) return Promise.resolve(response(correctionCapabilityFixture(requestedCorrectionMode(url))));
+    if (url.startsWith("/providers/asr/correction-capability?")) return Promise.resolve(correctionCapabilityAvailable
+      ? response(correctionCapabilityFixture(requestedCorrectionMode(url))) : response({}, 503));
     if (url === "/providers/asr/runtime") return runtimeReply();
     if (url === "/v2/storage/preflight") return Promise.resolve(response({ allowed: true, writable_capacity_bytes: 4 * 1024 ** 3, estimated_meeting_bytes: 110 * 1024 ** 2 }));
     if (url === "/providers/status") return Promise.resolve(response({ configured: true, runtime_synced: true, probe_status: "not_run", model: "gpt-test" }));
@@ -72,21 +75,24 @@ async function prepareDialog() {
   return dialog;
 }
 describe("fresh ASR checks at actual capture entry", () => {
-  it("saves LLM-only before capture and checks the persisted setting without loading offline refinement", async () => {
-    const { api, capture } = dependencies(); const dialog = await prepareDialog();
+  it("saves lightweight mode before capture even when the optional correction endpoint is unavailable", async () => {
+    const { api, capture } = dependencies();
+    correctionCapabilityAvailable = false;
     runtimeReply = async () => response(runtime({ offline: false }));
-    fireEvent.click(within(dialog).getByRole("radio", { name: "仅大模型校对" }));
-    await within(dialog).findByText("本场将使用：仅大模型校对");
+    const dialog = await prepareDialog();
+    expect(within(dialog).getByRole("radio", { name: "轻量转写" })).toBeChecked();
     fireEvent.click(within(dialog).getByRole("button", { name: "开始会议" }));
     await waitFor(() => expect(capture.start).toHaveBeenCalledOnce());
     expect(api.saveMeetingPreparation).toHaveBeenCalledWith("rec_asr_prepared", expect.objectContaining({ correctionMode: "llm_only" }));
     expect(vi.mocked(api.saveMeetingPreparation).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(capture.start).mock.invocationCallOrder[0]);
-    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/providers/asr/correction-capability?correction_mode=llm_only&meeting_id=rec_asr_prepared")).toBe(true);
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/providers/asr/correction-capability?correction_mode=llm_only&meeting_id=rec_asr_prepared")).toBe(false);
     expect(fetchMock.mock.calls.some(([url]) => url === "/providers/asr/prewarm")).toBe(false);
   });
 
   it("checks stale readiness before creating a meeting or material start receipt", async () => {
     const { api, capture, createId } = dependencies(true); const dialog = await prepareDialog();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "本地精修" }));
+    await within(dialog).findByText("本场将使用：本地精修");
     runtimeReply = async () => response(runtime({ offline: false }));
     fireEvent.click(within(dialog).getByRole("button", { name: "开始会议" }));
     await within(dialog).findByText(/本地识别尚未准备完成/);
@@ -97,6 +103,8 @@ describe("fresh ASR checks at actual capture entry", () => {
 
   it("checks again after asynchronous saves, preserves materials, and retries the same created meeting", async () => {
     const { api, capture, createId } = dependencies(true); const dialog = await prepareDialog();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "本地精修" }));
+    await within(dialog).findByText("本场将使用：本地精修");
     vi.mocked(api.saveMeetingPreparation).mockImplementationOnce(async () => { runtimeReply = async () => response(runtime({ offline: false })); });
     fireEvent.click(within(dialog).getByRole("button", { name: "开始会议" }));
     await within(dialog).findByText(/资料已保留，请重试同一会议/);

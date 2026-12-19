@@ -99,6 +99,7 @@ describe("ReviewWorkspace recording tracks", () => {
   });
 
   it("warns about failed setup attempts while preserving the saved continuous replay", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
     const partial = audio({
       status: "partial_failure", overallStatus: "partial_failure", assembled: true,
       playbackUrl: "/saved-continuous.wav", expectedTracks: ["microphone"],
@@ -114,6 +115,8 @@ describe("ReviewWorkspace recording tracks", () => {
     await userEvent.click(screen.getByRole("tab", { name: "录音" }));
     expect(screen.getByText("本次录音不完整")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "播放会议全程" }));
+    expect(play.mock.instances).toEqual([view.container.querySelector("audio")]);
+    play.mockRestore();
     expect(view.container.querySelector("audio")).toHaveAttribute("src", "/saved-continuous.wav");
   });
 
@@ -151,6 +154,7 @@ describe("ReviewWorkspace recording tracks", () => {
   });
   it("shows both user-facing tracks, durations, and lets the user choose a ready track", async () => {
     const user = userEvent.setup();
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
     const state = endedState(audio());
     const view = render(<ReviewWorkspace {...props(state)} />);
 
@@ -165,6 +169,8 @@ describe("ReviewWorkspace recording tracks", () => {
     await user.click(screen.getByRole("button", { name: "播放会议声音" }));
 
     expect(view.container.querySelector("audio")).toHaveAttribute("src", "/system.wav");
+    expect(play.mock.instances).toEqual([view.container.querySelector("audio")]);
+    play.mockRestore();
   });
 
   it("only offers mixed replay after both tracks are ready and keeps it explicit", async () => {
@@ -191,8 +197,11 @@ describe("ReviewWorkspace recording tracks", () => {
     expect(await screen.findByRole("button", { name: "播放混合回放" })).toBeVisible();
     expect(view.container.querySelector("audio")).toHaveAttribute("src", "/mic.wav");
 
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
     await user.click(screen.getByRole("button", { name: "播放混合回放" }));
     expect(view.container.querySelector("audio")).toHaveAttribute("src", "/mixed.wav");
+    expect(play.mock.instances).toEqual([view.container.querySelector("audio")]);
+    play.mockRestore();
   });
 
   it("explains partial failure without presenting it as a complete meeting replay", async () => {

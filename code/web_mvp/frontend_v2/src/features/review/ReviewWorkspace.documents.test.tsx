@@ -5,6 +5,7 @@ import type { KnowledgeApi, MeetingKnowledgeContext } from "../../api/knowledge"
 import type { ProjectOutcomesApi } from "../../api/projectOutcomes";
 import type { ProjectReconcileApi } from "../../api/projectReconcile";
 import { createInitialMeetingState } from "../../domain/reducer";
+import { recoveryApi } from "../../test/transcriptRecoveryFixtures";
 import type {
   MeetingViewState,
   ReviewDocument,
@@ -108,6 +109,13 @@ beforeEach(() => {
 });
 
 describe("ReviewWorkspace document editing", () => {
+  it("keeps one recovery panel as the ended meeting receives fresh snapshots", () => {
+    const state = endedState();
+    const props = workspaceProps(state, { recoveryApi: recoveryApi(), knowledgeApi: {} as KnowledgeApi });
+    const view = render(<ReviewWorkspace {...props} />);
+    for (let i = 0; i < 3; i++) view.rerender(<ReviewWorkspace {...props} state={{ ...state }} />);
+    expect(screen.getAllByRole("region", { name: "从保存录音恢复文字" })).toHaveLength(1);
+  });
   it("shows each stored decision confirmation status in read mode without treating candidates or unknown states as confirmed", async () => {
     const user = userEvent.setup();
     const state = endedState();
@@ -156,6 +164,9 @@ describe("ReviewWorkspace document editing", () => {
       return <ReviewWorkspace {...workspaceProps(state)} knowledgeApi={knowledgeApi} projectApi={projectApi} reconcileApi={reconcileApi} onOpenKnowledgeDocument={openDocument} onSaveDocument={async (kind, revision, content) => { const saved = { ...reviewDocument(kind, content, revision + 1), dirtyState: "saved" as const }; onSave(kind, revision, content); setState((value) => ({ ...value, documents: { ...value.documents, [kind]: saved } })); return saved; }} />;
     }
     render(<Host />);
+    expect(screen.queryByRole("region", { name: "终稿与项目资料" })).not.toBeInTheDocument();
+    expect(knowledgeApi.getMeetingContext).not.toHaveBeenCalled();
+    await user.click(screen.getByText("项目归档与资料复用"));
     expect(await screen.findByText(/会前无需选择项目/)).toBeVisible();
     expect(knowledgeApi.saveMeetingContext).not.toHaveBeenCalled(); expect(knowledgeApi.importFinal).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "把已保存人工终稿加入资料库" })).toBeDisabled();
@@ -487,6 +498,7 @@ describe("ReviewWorkspace independent retries", () => {
   it("labels failed transcript correction as raw ASR and retries it explicitly", async () => {
     const user = userEvent.setup();
     const state = endedState();
+    state.diagnostics.correction_availability = { state: "closed" };
     state.segments = [{
       ...transcriptSegment(),
       correctionStatus: "failed_preserved_original",

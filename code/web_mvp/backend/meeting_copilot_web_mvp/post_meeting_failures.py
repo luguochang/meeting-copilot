@@ -1,21 +1,21 @@
-"""Bounded durable reasons for permanent post-meeting request failures."""
+"""Bounded durable reasons for post-meeting request failures."""
 from __future__ import annotations
 
 from fastapi import HTTPException
+from .llm_service import LlmProviderHttpError, LlmProviderTransportError
 
 
-class PermanentPostMeetingFailure(RuntimeError):
-    retryable = False
-
-    def __init__(self, *, error_class: str, status_code: int) -> None:
+class PostMeetingFailure(RuntimeError):
+    def __init__(self, *, error_class: str, status_code: int | None, retryable: bool = False) -> None:
         self.durable_error_class = error_class
         self.status_code = status_code
+        self.retryable = retryable
         # Never retain upstream detail, credentials, transcript or an arbitrary
         # HTTP error body in durable output or executor messages.
         super().__init__(error_class)
 
 
-def permanent_post_meeting_failure(error: HTTPException) -> PermanentPostMeetingFailure | None:
+def permanent_post_meeting_failure(error: HTTPException) -> PostMeetingFailure | None:
     status = error.status_code
     if not 400 <= status < 500 or status in {408, 425, 429}:
         return None
@@ -30,4 +30,20 @@ def permanent_post_meeting_failure(error: HTTPException) -> PermanentPostMeeting
         code = "post_meeting_provider_auth_invalid"
     else:
         code = "post_meeting_request_invalid"
-    return PermanentPostMeetingFailure(error_class=code, status_code=status)
+    return PostMeetingFailure(error_class=code, status_code=status)
+
+
+def post_meeting_provider_failure(error: LlmProviderHttpError | LlmProviderTransportError) -> PostMeetingFailure:
+    if isinstance(error, LlmProviderTransportError):
+        code = "provider_timeout" if error.category == "timeout" else "provider_transport"
+    elif error.status_code in {401, 403}:
+        code = "post_meeting_provider_auth_invalid"
+    elif error.status_code == 429:
+        code = "provider_429"
+    elif error.category == "timeout":
+        code = "provider_timeout"
+    elif error.retryable:
+        code = "post_meeting_provider_unavailable"
+    else:
+        code = "post_meeting_request_invalid"
+    return PostMeetingFailure(error_class=code, status_code=error.status_code, retryable=error.retryable)

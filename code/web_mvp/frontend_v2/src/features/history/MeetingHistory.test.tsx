@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpMeetingApi, type MeetingApi } from "../../api/client";
@@ -29,7 +29,7 @@ function apiWithPages() {
       nextCursor: { beforeUpdatedAtMs: 2_000, beforeMeetingId: "meeting-2" },
     })
     .mockResolvedValueOnce({
-      meetings: [meeting("meeting-1", "数据库评审", 1_000)],
+      meetings: [{ ...meeting("meeting-1", "数据库评审", 1_000), segmentCount: 8 }],
       hasMore: false,
       nextCursor: null,
     });
@@ -126,6 +126,66 @@ describe("MeetingHistory", () => {
       }),
       undefined,
     );
+  });
+
+  it("keeps the overview on all local meetings when paging or filtering the visible rows", async () => {
+    const user = userEvent.setup();
+    const api = apiWithPages();
+    vi.mocked(api.listMeetings).mockResolvedValue({ meetings: [
+      meeting("meeting-2", "支付评审", 2_000),
+      { ...meeting("meeting-1", "数据库评审", 1_000), segmentCount: 8 },
+    ] });
+    vi.mocked(api.listMeetingsPage!).mockResolvedValue({
+      meetings: [], hasMore: false, nextCursor: null,
+    });
+    render(<MeetingHistory api={api} onOpenMeeting={vi.fn()} />);
+    const stats = within(screen.getByLabelText("会议记录统计"));
+    const checkTotals = () => {
+      expect(stats.getByText("已完成").parentElement).toHaveTextContent("已完成2可回看");
+      expect(stats.getByText("本地文字").parentElement).toHaveTextContent("本地文字11已保存片段");
+    };
+    await screen.findByText("支付评审");
+    expect(screen.queryByText("数据库评审")).not.toBeInTheDocument();
+    await waitFor(checkTotals);
+    await user.click(screen.getByRole("button", { name: "加载更多" }));
+    await screen.findByText("数据库评审");
+    checkTotals();
+    await user.selectOptions(screen.getByLabelText("按状态筛选"), "live");
+    await screen.findByText("没有符合条件的会议");
+    checkTotals();
+    expect(api.listMeetings).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the list usable without advertising partial counts when the overview cannot load", async () => {
+    const api = apiWithPages();
+    vi.mocked(api.listMeetings).mockRejectedValue(new Error("summary offline"));
+    render(<MeetingHistory api={api} onOpenMeeting={vi.fn()} />);
+    await screen.findByText("支付评审");
+    expect(await screen.findByText(/统计暂不可用/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "加载更多" })).toBeEnabled();
+    expect(screen.queryByText("summary offline")).not.toBeInTheDocument();
+  });
+
+  it("does not refetch the entire library on every processing poll", async () => {
+    const item = { ...meeting("meeting-1", "正在整理的会议", 1_000), hasMinutes: false };
+    const pending = { ...item, reviewJobs: { minutes: { status: "running" } } };
+    const api = {
+      listMeetingsPage: vi.fn().mockResolvedValue({
+        meetings: [pending], hasMore: true, nextCursor: { beforeUpdatedAtMs: 1_000, beforeMeetingId: "meeting-1" },
+      }),
+      listMeetings: vi.fn().mockResolvedValue({ meetings: [pending, meeting("older", "旧会议", 500)] }),
+    } as unknown as MeetingApi;
+    vi.useFakeTimers();
+    try {
+      render(<MeetingHistory api={api} onOpenMeeting={vi.fn()} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(screen.getByText("会后整理中")).toBeVisible();
+      expect(api.listMeetingsPage).toHaveBeenCalledTimes(2);
+      expect(api.listMeetings).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends the search text and status filter to the server", async () => {
@@ -294,6 +354,7 @@ describe("MeetingHistory", () => {
 
     await waitFor(() => expect(deleteMeeting).toHaveBeenCalledWith("meeting-2", "all"));
     await waitFor(() => expect(screen.queryByText("支付评审")).not.toBeInTheDocument());
+    expect(within(screen.getByLabelText("会议记录统计")).getByText("本地文字").parentElement).toHaveTextContent("本地文字0已保存片段");
     expect(listMeetingsPage).toHaveBeenCalledTimes(1);
   });
 

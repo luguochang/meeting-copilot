@@ -6,7 +6,7 @@ import time
 import pytest
 
 import meeting_copilot_web_mvp.app as app_module
-from meeting_copilot_web_mvp.app import create_app
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp.pi_coach_runtime import PiCoachSidecar
 
 
@@ -64,7 +64,7 @@ def test_production_handler_persists_pi_intervention_with_same_meeting_history(
         }
 
     monkeypatch.setattr(app_module, "run_realtime_intelligence", fake_semantic)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     sidecar = PiCoachSidecar(
         command=[node, str(fixture)],
         evidence_registry_factory=lambda meeting_id: app_module.PiEvidenceRegistry(

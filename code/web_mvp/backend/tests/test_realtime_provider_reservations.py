@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import meeting_copilot_web_mvp.app as app_module
-from meeting_copilot_web_mvp.app import create_app
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp.realtime_intelligence import (
     CoachIntervention,
     build_realtime_coach_provenance_decision,
@@ -412,7 +412,7 @@ def _configure_pi_app(monkeypatch, tmp_path):
         "_ensure_llm_provider_allowed_for_derivation",
         lambda *_args, **_kwargs: None,
     )
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     # The Pi-only branch never invokes the semantic Provider, but injecting a
     # client keeps the app setup equivalent to the production worker startup.
     app.state.streaming_llm_client = object()

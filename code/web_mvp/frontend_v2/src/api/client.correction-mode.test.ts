@@ -31,20 +31,20 @@ describe("per-meeting correction mode contract", () => {
     expect(parseMeetingCorrectionCapability({ ...correctionCapabilityFixture(), memory: {} })).toBeNull();
     expect(parseMeetingCorrectionCapability({ ...correctionCapabilityFixture(), llm_correction: { configured: true } })).toBeNull();
   });
-  it("uses persisted meeting preflight for LLM-only without a prewarm POST", async () => {
+  it("checks realtime recognition in lightweight mode without waiting for optional correction", async () => {
     const fetcher = vi.fn<typeof fetch>(async (input) => String(input).includes("correction-capability")
       ? response(correctionCapabilityFixture("llm_only")) : response({ schema_version: "asr_runtime_status.v1", resident_enabled: true,
         resident: { spawned: true, process_running: true, process_ready: true }, offline_refinement: { capability: { realtime_policy: { mode: "prewarm" } }, worker: { spawned: false } } }));
     vi.stubGlobal("fetch", fetcher);
     await expect(checkAsrCapturePreparation("llm_only", "existing")).resolves.toBeUndefined();
-    expect(fetcher.mock.calls.map(([url]) => String(url))).toContain("/providers/asr/correction-capability?correction_mode=llm_only&meeting_id=existing");
+    expect(fetcher.mock.calls.map(([url]) => String(url))).toEqual(["/providers/asr/runtime"]);
     expect(fetcher.mock.calls.every(([, init]) => !init || init.method === "GET")).toBe(true);
   });
   it("does not start when mode/resource preflight fails or stored mode differs", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({}, 503)));
     await expect(fetchMeetingCorrectionCapability("llm_only")).resolves.toBeNull();
-    await expect(checkAsrCapturePreparation("llm_only")).rejects.toThrow("未取得本场校对模式");
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => response(String(input).includes("correction-capability") ? correctionCapabilityFixture("local_and_llm") : {})));
-    await expect(checkAsrCapturePreparation("llm_only", "existing")).rejects.toThrow("本场校对模式已变化");
+    await expect(checkAsrCapturePreparation("local_and_llm")).rejects.toThrow("未取得本场校对模式");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => response(String(input).includes("correction-capability") ? correctionCapabilityFixture("llm_only") : {})));
+    await expect(checkAsrCapturePreparation("local_and_llm", "existing")).rejects.toThrow("本场校对模式已变化");
   });
 });

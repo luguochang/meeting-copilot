@@ -126,6 +126,7 @@ describe("HttpMeetingApi", () => {
       configured: true,
       runtime_synced: true,
       probe_status: "succeeded",
+      text_probe_status: "succeeded",
       model: "gpt-old",
       realtime_model: "gpt-realtime-old",
       realtime_model_source: "runtime_realtime_model",
@@ -140,6 +141,7 @@ describe("HttpMeetingApi", () => {
       configured: true,
       runtime_synced: true,
       probe_status: "succeeded",
+      text_probe_status: "succeeded",
       model: "gpt-old",
       realtime_model: "gpt-realtime-old",
       realtime_model_source: "runtime_realtime_model",
@@ -167,6 +169,7 @@ describe("HttpMeetingApi", () => {
       configured: true,
       runtime_synced: false,
       probe_status: "not_run",
+      text_probe_status: "not_run",
       model: "gpt-old",
       realtime_model: "gpt-realtime-new",
       realtime_model_source: "runtime_realtime_model",
@@ -191,10 +194,16 @@ describe("HttpMeetingApi", () => {
     }, runtime)).toMatchObject({
       runtime_synced: false,
       probe_status: "not_run",
+      text_probe_status: "not_run",
       model: "gpt-new",
       realtime_model: "gpt-realtime-old",
     });
     expect(fetchSpy).toHaveBeenCalledWith("/providers/status", expect.objectContaining({ method: "GET" }));
+  });
+
+  it("exposes the correction retry receipt for an existing job", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ created: false, reason: "in_flight", segment_count: 0, jobs: [] })));
+    await expect(new HttpMeetingApi().retryTranscriptCorrection("meeting-retry")).resolves.toEqual({ reason: "in_flight", segmentCount: 0 });
   });
 
   it("keeps the shared realtime circuit in the provider status contract", async () => {
@@ -461,6 +470,22 @@ describe("HttpMeetingApi", () => {
     const request = fetchSpy.mock.calls[0][1] as RequestInit;
     const form = request.body as FormData;
     expect(form.get("title")).toBe("支付服务复盘");
+    expect(form.get("file")).toBeInstanceOf(File);
+  });
+
+  it("checks file readiness without uploading and sends deferred transcription only when the user chooses it", async () => {
+    const fetchSpy = vi.fn().mockResolvedValueOnce(response({ state: "unavailable", reason: "asr_capacity_unavailable", message: "本机可用内存资源不足" }))
+      .mockResolvedValueOnce(response({ meeting_id: "retained", import_job: { status: "deferred", source_available: true, retryable: true } }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const api = new HttpMeetingApi();
+    const guard = new AbortController();
+    expect(await api.getImportReadiness("mp3", guard.signal)).toEqual({ state: "unavailable", message: "本机可用内存资源不足" });
+    expect(fetchSpy.mock.calls[0][0]).toBe("/v2/recording-import/readiness?extension=mp3");
+    expect(fetchSpy.mock.calls[0][1].body).toBeUndefined();
+    const file = new File(["source"], "budget.mp3", { type: "audio/mpeg" });
+    expect(await api.importRecording(file, "预算", undefined, true)).toMatchObject({ meetingId: "retained", job: { status: "deferred", sourceAvailable: true } });
+    const form = fetchSpy.mock.calls[1][1].body as FormData;
+    expect(form.get("defer_transcription")).toBe("true");
     expect(form.get("file")).toBeInstanceOf(File);
   });
 

@@ -1,5 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from threading import Event, Thread
 import time
 
 import pytest
@@ -10,6 +12,60 @@ from meeting_copilot_web_mvp.app import create_app
 
 
 PROBE_HEADERS = {"X-Meeting-Copilot-Verification": "1"}
+
+
+@pytest.mark.parametrize("style", ["chat_completions", "responses"])
+def test_text_connection_uses_general_model_without_pi_tools_or_realtime_gate(monkeypatch, tmp_path, style):
+    requests = []
+    class TextOnlyGateway(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            requests.append((self.path, body))
+            if "tools" in body or "tool_choice" in body:
+                status, result = 400, {"error": {"message": "tools unavailable"}}
+            elif style == "responses":
+                status, result = 200, {"output_text": "OK", "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3}}
+            else:
+                status, result = 200, {"choices": [{"message": {"content": "OK"}}],
+                                       "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}}
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(json.dumps(result).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TextOnlyGateway)
+    thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    config = llm_service.LlmConfig(base_url=f"http://127.0.0.1:{server.server_port}", api_key="fixture", model="general",
+                                   realtime_model="pi", api_style=style,
+                                   provider_label="deepseek" if style == "chat_completions" else "gateway")
+    monkeypatch.setattr(llm_service.LlmConfig, "from_env", classmethod(lambda _cls: config))
+    monkeypatch.delenv("LLM_GATEWAY_PROXY_URL", raising=False)
+    app = create_app(data_dir=tmp_path)
+    client = TestClient(app)
+    try:
+        basic = client.post("/providers/llm/probe?scope=text", headers=PROBE_HEADERS)
+        assert basic.status_code == 200 and basic.json()["probe_kind"] == "text"
+        assert basic.json()["model"] == "general" and basic.json().get("realtime_ready") is None
+        again = client.post("/providers/llm/probe?scope=text", headers=PROBE_HEADERS)
+        assert again.json()["cached"] is True
+        assert client.post("/providers/llm/probe", headers=PROBE_HEADERS).status_code == 502
+        state = client.get("/providers/status").json()
+        assert state["text_probe_status"] == "succeeded" and state["probe_status"] == "failed"
+        assert client.get("/providers/health").json()["llm"]["text_probe_status"] == "succeeded"
+        assert [body["model"] for _, body in requests] == ["general", "pi"]
+        assert all(url.endswith("/responses" if style == "responses" else "/chat/completions") for url, _ in requests)
+        if style == "chat_completions":
+            assert requests[0][1]["thinking"] == {"type": "disabled"}
+            assert requests[0][1]["max_tokens"] == 64
+        assert basic.json()["usage"]["total_tokens"] == 3
+    finally:
+        app.state.v2_persistence.close()
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 def _tool_probe_response(usage=None):

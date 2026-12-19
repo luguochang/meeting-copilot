@@ -1,0 +1,372 @@
+/* ==========================================================================
+   V4 Apple Desktop Tool — Review Workstation
+   Full-bleed scroll container + wide 1420px inner layout + borderless silver rail
+   ========================================================================== */
+
+/* Keep .review-workspace FULL WIDTH so scrollbar stays flush on the far right! */
+.review-workspace {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 20px clamp(22px, 3vw, 44px) 48px;
+  background: var(--tt-bg);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Center the content while preserving the screen reader announcement's 1px width. */
+.review-workspace > :where(:not(.sr-live)) {
+  width: min(1420px, 100%);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Compact, non-overflowing Apple pill status bar */
+.review-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: 16px;
+  box-shadow: none;
+  overflow-x: visible;
+}
+
+.review-progress-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 10px;
+  margin-right: 2px;
+  border-right: 1px solid var(--tt-line);
+  min-width: 0;
+}
+
+.review-progress-summary small {
+  display: none;
+}
+
+.review-progress-summary strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--tt-ink);
+}
+
+.review-progress-ring {
+  width: auto;
+  height: 26px;
+  min-width: 44px;
+  padding: 0 10px;
+  border-radius: var(--tt-radius-pill);
+  font-size: 12px;
+  font-weight: 700;
+  background: #ffffff;
+  color: var(--tt-ink);
+  border: 0;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+}
+
+.review-progress-ring.is-complete {
+  background: var(--tt-dark);
+  color: #ffffff;
+}
+
+.review-progress-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  min-height: 28px;
+  border-radius: var(--tt-radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  border: 0;
+  background: #ffffff;
+  color: var(--tt-ink-secondary);
+  white-space: nowrap;
+}
+
+.review-progress-item--success {
+  background: var(--tt-success-soft);
+  color: var(--tt-success);
+}
+
+.review-progress-item--warning {
+  background: var(--tt-warning-soft);
+  color: var(--tt-warning);
+}
+
+.review-progress-item--error {
+  background: var(--tt-danger-soft);
+  color: var(--tt-danger);
+}
+
+.review-progress-item--working {
+  background: var(--tt-accent-soft);
+  color: var(--tt-accent);
+}
+
+.review-progress-item--muted {
+  background: rgb(0 0 0 / 5%);
+  color: var(--tt-ink-muted);
+}
+
+/* Honest Next-Action Callout */
+.review-action-callout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  border: 0;
+  background: var(--tt-warning-soft);
+  color: var(--tt-warning);
+  font-size: 13px;
+}
+
+.review-action-callout__copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.review-workspace > .inline-warning,
+.review-workspace > .inline-error,
+.review-workspace > .review-empty {
+  padding: 10px 14px;
+  margin-top: 0;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  border: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* Tame the bulky RecoveryPanel into a sleek, low-profile silver utility bar */
+.review-workspace .recovery-panel {
+  margin: 0 auto 12px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--tt-surface-subtle);
+  box-shadow: none;
+}
+
+.review-workspace .recovery-panel > header {
+  align-items: center;
+  gap: 12px;
+}
+
+.review-workspace .recovery-panel > header > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.review-workspace .recovery-panel h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--tt-ink);
+}
+
+.review-workspace .recovery-panel > header p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--tt-ink-muted);
+  line-height: 1.4;
+}
+
+.review-workspace .recovery-panel > header button {
+  padding: 6px 13px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: #ffffff;
+  color: var(--tt-ink);
+  font-size: 12px;
+  font-weight: 550;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 7%);
+  white-space: nowrap;
+}
+
+.review-workspace .recovery-panel > header button:hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+}
+
+/* Apple Segmented Tab Row + Primary Blue Export Pill */
+.review-tab-row {
+  position: sticky;
+  top: -20px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0 14px;
+  margin-bottom: 12px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: saturate(180%) blur(16px);
+  border-bottom: 1px solid var(--tt-line);
+}
+
+.review-tabs {
+  display: inline-flex;
+  flex: 0 1 auto;
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  border-bottom: none;
+}
+
+.review-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: transparent;
+  color: var(--tt-ink-muted);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+  transition: all 140ms ease;
+}
+
+.review-tabs button:hover {
+  color: var(--tt-ink);
+}
+
+.review-tabs button.is-active {
+  background: #ffffff;
+  color: var(--tt-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 8%);
+}
+
+.review-export-wrap {
+  margin-inline-start: auto;
+}
+
+.review-export-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 550;
+  box-shadow: 0 1px 4px rgb(0 113 227 / 24%);
+}
+
+.review-export-button:hover:not(:disabled) {
+  background: var(--tt-accent-hover);
+}
+
+.review-export-menu {
+  border-radius: 14px;
+  border: 1px solid var(--tt-line);
+  box-shadow: var(--tt-shadow-md);
+  padding: 6px;
+}
+
+/* Slim Project Archive Disclosure */
+.review-project-disclosure {
+  margin-bottom: 16px;
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: 14px;
+  padding: 0;
+}
+
+.review-project-disclosure > summary {
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tt-ink-secondary);
+  cursor: pointer;
+}
+
+/* Editorial Minutes Document + Borderless Silver Right Rail */
+.review-tab-panel {
+  margin-top: 8px;
+}
+
+.review-summary-layout {
+  grid-template-columns: minmax(0, 1.9fr) minmax(320px, 0.95fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.review-document {
+  background: #ffffff;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 6px 8px 24px 0;
+}
+
+.review-considerations {
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: 20px;
+  box-shadow: none;
+  padding: 20px 22px;
+}
+
+.review-considerations .consideration-item {
+  background: #ffffff;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
+}
+
+.review-tab-panel--transcript,
+.audio-review,
+.actions-layout > section {
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: 20px;
+  box-shadow: none;
+}
+
+.review-transcript {
+  background: #ffffff;
+  border: 1px solid var(--tt-line);
+  border-radius: 18px;
+  box-shadow: none;
+}
+
+@media (max-width: 1120px) {
+  .review-workspace {
+    padding: 14px 16px 32px;
+  }
+
+  .review-progress-summary {
+    border-right: none;
+    padding-right: 0;
+  }
+
+  .review-summary-layout {
+    grid-template-columns: 1fr;
+  }
+}

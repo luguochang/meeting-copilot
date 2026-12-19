@@ -145,6 +145,7 @@ function meetingStatus(
   activeMeetingId: string | null,
 ): { text: string; filter: Exclude<HistoryFilter, "all"> } {
   const importJob = meeting.importJob;
+  if (importJob?.status === "deferred") return { text: "原件已保存 · 等待转写", filter: "processing" };
   if (importJob?.status === "failed" || importJob?.status === "cancelled") {
     return { text: `导入失败 · ${importStageLabels[importJob.stage]}`, filter: "failed" };
   }
@@ -165,12 +166,33 @@ function meetingStatus(
   );
   if (reviewWorking) return { text: "会后整理中", filter: "processing" };
   if (meeting.hasMinutes) return { text: "复盘已就绪", filter: "ready" };
+  if (meeting.segmentCount === 0 && (meeting.audioStatus === "saved" || (meeting.audioStatus !== "failed" && meeting.audioDurationMs > 0))) {
+    return { text: "仅有录音 · 暂无文字", filter: "ready" };
+  }
   return { text: meeting.audioStatus === "saved" ? "文字和录音已保存" : "会议记录已保存", filter: "ready" };
+}
+
+function summarizeMeetings(items: MeetingHistoryItem[]) {
+  const totals = { live: 0, processing: 0, ready: 0, failed: 0, segments: 0 };
+  for (const item of items) {
+    totals[meetingStatus(item, null).filter] += 1;
+    totals.segments += item.segmentCount;
+  }
+  return totals;
+}
+
+type HistoryStats = ReturnType<typeof summarizeMeetings>;
+
+function hasActiveWork(items: MeetingHistoryItem[]) {
+  return items.some((item) => meetingStatus(item, null).filter === "processing" || item.capture?.state === "active");
 }
 
 export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: MeetingHistoryProps) {
   const [initialViewState] = useState(readHistoryViewState);
   const [meetings, setMeetings] = useState<MeetingHistoryItem[]>([]);
+  const [overview, setOverview] = useState<HistoryStats | "failed" | null>(null);
+  const overviewRequest = useRef<AbortController | null>(null);
+  const hasOverview = useRef(false);
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [retryingImportId, setRetryingImportId] = useState<string | null>(null);
@@ -259,17 +281,57 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
     };
   }, [closeRowMenu, openRowMenuId]);
 
+  // The overview covers the library, even when a filter or cursor narrows the list.
+  // Reuse a complete first page. Otherwise load metadata once, independently of the rows.
+  const updateOverview = useCallback((complete?: MeetingHistoryItem[], refresh = false) => {
+    if (!complete && !refresh && (hasOverview.current || overviewRequest.current)) return;
+    overviewRequest.current?.abort();
+    if (complete) {
+      overviewRequest.current = null;
+      hasOverview.current = true;
+      setOverview(summarizeMeetings(complete));
+      return;
+    }
+    const controller = new AbortController();
+    overviewRequest.current = controller;
+    void api.listMeetings(controller.signal).then(({ meetings: all }) => {
+      if (controller.signal.aborted) return;
+      hasOverview.current = true;
+      setOverview(summarizeMeetings(all));
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      hasOverview.current = false;
+      setOverview("failed");
+    }).finally(() => {
+      if (overviewRequest.current === controller) overviewRequest.current = null;
+    });
+  }, [api]);
+
+  useEffect(() => () => {
+    overviewRequest.current?.abort();
+    overviewRequest.current = null;
+    hasOverview.current = false;
+  }, [api]);
+
   const load = useCallback(async (
     signal?: AbortSignal,
-    mode: "replace" | "append" | "quiet" = "replace",
+    mode: "replace" | "refresh" | "append" | "quiet" | "poll" = "replace",
     cursor: MeetingHistoryCursor | null = null,
   ) => {
-    if (mode === "replace") setLoading(true);
+    const replacing = mode === "replace" || mode === "refresh";
+    if (replacing) setLoading(true);
     if (mode === "append") setLoadingMore(true);
     setError(null);
     try {
       if (api.listMeetingsPage) {
         const page = await api.listMeetingsPage({ query, status: filter, limit: 12, cursor }, signal);
+        if (signal?.aborted) return;
+        if (mode !== "append") {
+          const complete = !page.hasMore && !query.trim() && filter === "all";
+          const refreshStats = mode === "refresh" || mode === "quiet"
+            || (mode === "poll" && !hasActiveWork(page.meetings));
+          updateOverview(complete ? page.meetings : undefined, refreshStats);
+        }
         setMeetings((current) => {
           const byId = new Map((mode === "append" ? current : []).map((meeting) => [meeting.meetingId, meeting]));
           for (const meeting of page.meetings) byId.set(meeting.meetingId, meeting);
@@ -279,6 +341,8 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
         setNextCursor(page.nextCursor);
       } else {
         const history = await api.listMeetings(signal);
+        if (signal?.aborted) return;
+        updateOverview(history.meetings);
         const normalizedQuery = query.trim().toLocaleLowerCase();
         const filtered = history.meetings.filter((meeting) => {
           const status = meetingStatus(meeting, activeMeetingId);
@@ -298,11 +362,11 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
       setError(loadError instanceof Error ? loadError.message : "会议记录加载失败");
     } finally {
       if (!signal?.aborted) {
-        if (mode === "replace") setLoading(false);
+        if (replacing) setLoading(false);
         if (mode === "append") setLoadingMore(false);
       }
     }
-  }, [activeMeetingId, api, filter, query]);
+  }, [activeMeetingId, api, filter, query, updateOverview]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -311,13 +375,14 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
   }, [load]);
 
   useEffect(() => {
-    const hasActiveWork = meetings.some((meeting) =>
-      meetingStatus(meeting, activeMeetingId).filter === "processing" || meeting.capture?.state === "active",
-    );
-    if (!hasActiveWork) return;
-    const timer = window.setInterval(() => void load(undefined, "quiet"), 3_000);
-    return () => window.clearInterval(timer);
-  }, [activeMeetingId, load, meetings]);
+    if (!hasActiveWork(meetings)) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => void load(controller.signal, "poll"), 3_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [load, meetings]);
 
   const openDeleteDialog = (meeting: MeetingHistoryItem) => {
     if (deletingId) return;
@@ -335,6 +400,16 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
       await api.deleteMeeting(meetingId, deleteScope);
       if (deleteScope === "all") {
         setMeetings((current) => current.filter((item) => item.meetingId !== meetingId));
+        if (overviewRequest.current) {
+          updateOverview(undefined, true);
+        } else {
+          const group = meetingStatus(deleteTarget, null).filter;
+          setOverview((current) => !current || current === "failed" ? current : {
+            ...current,
+            [group]: Math.max(0, current[group] - 1),
+            segments: Math.max(0, current.segments - deleteTarget.segmentCount),
+          });
+        }
       } else {
         await load(undefined, "quiet");
       }
@@ -400,14 +475,7 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
     }
   };
 
-  const historyStats = meetings.reduce(
-    (summary, meeting) => {
-      summary[meetingStatus(meeting, activeMeetingId).filter] += 1;
-      summary.segments += meeting.segmentCount;
-      return summary;
-    },
-    { live: 0, processing: 0, ready: 0, failed: 0, segments: 0 },
-  );
+  const historyStats = overview === "failed" ? null : overview;
   const displayedMeetings = [...meetings].sort((left, right) => (
     sortOrder === "newest" ? right.updatedAtMs - left.updatedAtMs : left.updatedAtMs - right.updatedAtMs
   ));
@@ -431,7 +499,7 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
           <button
             type="button"
             className="icon-button"
-            onClick={() => void load(undefined, "replace")}
+            onClick={() => void load(undefined, "refresh")}
             disabled={loading}
             title="刷新会议记录"
             aria-label="刷新会议记录"
@@ -441,23 +509,25 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
         </div>
       </div>
 
-      <div className="history-overview" aria-label="会议记录统计">
+      <div className="history-overview" aria-label="会议记录统计" aria-busy={overview === null && !error}>
+        {overview === "failed" ? <span role="status">统计暂不可用，请刷新会议记录。</span> : <>
         <article>
           <span className="history-overview-icon history-overview-icon--live"><Radio size={20} /></span>
-          <div><span>进行中</span><strong>{historyStats.live}</strong><small>实时转写</small></div>
+          <div><span>进行中</span><strong>{historyStats?.live ?? "—"}</strong><small>实时转写</small></div>
         </article>
         <article>
           <span className="history-overview-icon history-overview-icon--processing"><RefreshCw size={20} /></span>
-          <div><span>处理中</span><strong>{historyStats.processing}</strong><small>转写 / AI 整理</small></div>
+          <div><span>处理中</span><strong>{historyStats?.processing ?? "—"}</strong><small>转写 / AI 整理</small></div>
         </article>
         <article>
           <span className="history-overview-icon history-overview-icon--ready"><CircleCheck size={20} /></span>
-          <div><span>已完成</span><strong>{historyStats.ready}</strong><small>可回看</small></div>
+          <div><span>已完成</span><strong>{historyStats?.ready ?? "—"}</strong><small>可回看</small></div>
         </article>
         <article>
           <span className="history-overview-icon history-overview-icon--segments"><FileText size={20} /></span>
-          <div><span>本地文字</span><strong>{historyStats.segments}</strong><small>已保存片段</small></div>
+          <div><span>本地文字</span><strong>{historyStats?.segments ?? "—"}</strong><small>已保存片段</small></div>
         </article>
+        </>}
       </div>
 
       <div className="history-controls">
@@ -490,7 +560,7 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
       {!loading && !error && meetings.length === 0 ? (
         <div className="history-empty-state">
           <CalendarClock size={32} strokeWidth={1.5} />
-          <p>{meetings.length ? "没有符合条件的会议" : "完成的会议会出现在这里"}</p>
+          <p>{query.trim() || filter !== "all" ? "没有符合条件的会议" : "完成的会议会出现在这里"}</p>
         </div>
       ) : null}
       <div className="history-table-header" aria-hidden="true">
@@ -552,7 +622,7 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
                 </button>
                 {openRowMenuId === meeting.meetingId ? (
                   <div className="history-row-menu__popover" role="menu" aria-label={`会议操作：${title}`}>
-                    {meeting.importJob?.retryable && ["failed", "cancelled"].includes(meeting.importJob.status) ? (
+                    {meeting.importJob?.retryable && ["deferred", "failed", "cancelled"].includes(meeting.importJob.status) ? (
                       <button
                         type="button"
                         role="menuitem"
@@ -561,10 +631,10 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
                           void retryImport(meeting);
                         }}
                         disabled={Boolean(retryingImportId)}
-                        aria-label={`重试录音导入：${title}`}
+                        aria-label={`${meeting.importJob.status === "deferred" ? "开始转写原件" : "重试录音导入"}：${title}`}
                       >
                         {retryingImportId === meeting.meetingId ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}
-                        重试录音导入
+                        {meeting.importJob.status === "deferred" ? "开始转写原件" : "重试录音导入"}
                       </button>
                     ) : null}
                     <button

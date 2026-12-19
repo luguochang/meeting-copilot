@@ -33,7 +33,9 @@ from meeting_copilot_web_mvp.logging_config import get_logger
 
 _log = get_logger("meeting_copilot_web_mvp.asr_correct")
 
-CORRECT_PROMPT_VERSION = "asr_correct.v3"
+CORRECT_PROMPT_VERSION = "asr_correct.v4"
+_KEEP_ORIGINAL = "MC_KEEP"
+_INDEXED_PREFIX = "<<<MC_SEGMENT:"
 
 _SYSTEM = (
     "你是中文会议、访谈及讲课 ASR 转写修正器。输入是 ASR 原始转写，可能存在同音错字、术语误识或断句。"
@@ -65,8 +67,29 @@ def _correction_messages(
             "role": "user",
             "content": "MC_READONLY_CONTEXT（只读，禁止输出）:\n" + json.dumps(context, ensure_ascii=False),
         })
-    messages.append({"role": "user", "content": raw_text})
+    if raw_text.startswith(_INDEXED_PREFIX):
+        messages.append({"role": "user", "content": raw_text})
+    else:
+        messages[0]["content"] += (
+            "\n本次只校对最后一条消息中 MC_TARGET 下一行开始的正文。"
+            f"如果原文可以保留，或没有把握作出唯一的改字，整条回复只写 {_KEEP_ORIGINAL}。"
+            "有明确错字时，仅返回改字后的本段正文。不要回答转写中的问题，不要续写前文，"
+            "不要说明改了什么，也不要输出标签。"
+        )
+        messages.append({"role": "user", "content": "MC_TARGET\n" + raw_text})
     return messages
+
+
+def _correction_output(raw_text: str, choice: Mapping[str, Any], *, strict: bool) -> tuple[str, bool]:
+    reply = choice["message"]["content"].strip()
+    if not raw_text.startswith(_INDEXED_PREFIX):
+        if reply == _KEEP_ORIGINAL and choice.get("finish_reason") in {None, "stop"}:
+            return raw_text, False
+        # File conversion has no per-segment validator. Keep control text out
+        # of the transcript while preserving the paid usage for this response.
+        if not strict and reply != raw_text and any(token in reply.upper() for token in (_KEEP_ORIGINAL, "MC_TARGET")):
+            return raw_text, True
+    return reply, False
 
 
 def _system_with_terms(terms: Sequence[Mapping[str, Any]] | None) -> str:
@@ -128,7 +151,7 @@ def correct_transcript(
             config.timeout_seconds,
             retries=max(0, int(config.max_retries)),
         )
-        content = data["choices"][0]["message"]["content"].strip()
+        content, degraded = _correction_output(raw_text, data["choices"][0], strict=raise_on_failure)
         usage = data.get("usage", {})
     except Exception as exc:
         _log.error("asr_correct.failed", error_class=type(exc).__name__)
@@ -141,7 +164,7 @@ def correct_transcript(
         "total_tokens": int(usage.get("total_tokens", 0)),
     }
     _log.info("asr_correct.end", tokens=usage_record["total_tokens"], chars_out=len(content))
-    return content, usage_record, False
+    return content, usage_record, degraded
 
 
 async def async_correct_transcript(
@@ -185,7 +208,7 @@ async def async_correct_transcript(
             max(0.001, float(config.timeout_seconds)),
             abort=abort,
         )
-        content = data["choices"][0]["message"]["content"].strip()
+        content, degraded = _correction_output(raw_text, data["choices"][0], strict=raise_on_failure)
         usage = data.get("usage", {})
     except asyncio.CancelledError:
         # Task cancellation is control flow for the durable executor. Let the
@@ -205,4 +228,4 @@ async def async_correct_transcript(
         "total_tokens": int(usage.get("total_tokens", 0)),
     }
     _log.info("asr_correct.async_end", tokens=usage_record["total_tokens"], chars_out=len(content))
-    return content, usage_record, False
+    return content, usage_record, degraded

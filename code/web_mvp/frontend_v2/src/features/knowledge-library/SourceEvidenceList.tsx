@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { KnowledgeApi } from "../../api/knowledge";
 import { isTranscriptEvidence } from "../../api/sourceEvidence";
+import { formatTranscriptOffset } from "../../domain/formatTranscriptOffset";
 import type { AskAiEvidence, DocumentSourceEvidence } from "../../domain/events";
 
 function locatorLabel(value: Record<string, unknown>): string { return typeof value.page === "number" ? `第 ${value.page} 页` : typeof value.paragraph === "number" ? `第 ${value.paragraph} 段` : "转换文本"; }
@@ -36,6 +37,6 @@ export function SourceEvidenceList({ evidence, api, meetingId, onTranscript, onD
   };
   if (!evidence.length) return null;
   return <section className="typed-source-list" aria-label="回答来源"><details><summary>查看全部依据 · {evidence.length} 条</summary>{evidence.map((item, index) => isTranscriptEvidence(item)
-    ? <button type="button" key={`transcript:${item.segmentId}:${index}`} title={item.quote} onClick={() => onTranscript(item.segmentId)}>会议原话 {index + 1}{item.revision ? ` · 第 ${item.revision} 版` : ""}<small>{item.quote}</small></button>
+    ? <button type="button" key={`transcript:${item.segmentId}:${index}`} title={item.quote} onClick={() => onTranscript(item.segmentId)}>会议原话 {index + 1}{item.startMs !== null ? ` · ${formatTranscriptOffset(item.startMs)}` : ""}{item.revision ? ` · 第 ${item.revision} 版` : ""}<small>{item.quote}</small></button>
     : <button type="button" key={`${item.sourceType}:${item.sourceId}:${index}`} title={item.quote} disabled={checking !== null} onClick={() => void open(item)}>{checking === item.sourceId ? "正在核对来源…" : `${item.sourceType === "meeting_attachment" ? "本场附件" : "资料"} · ${item.title} · 第 ${item.version} 版 · ${locatorLabel(item.locator)}`}<small>{item.quote}</small></button>)}</details>{error ? <p role="alert" className="inline-error">{error}</p> : null}</section>;
 }

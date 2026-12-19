@@ -168,13 +168,13 @@ it("keeps a failed adjustment on its question when the user is reading another q
 it("allows keyboard resizing and keeps the last chosen column ratio", async () => {
   const user = userEvent.setup();
   const view = render(<MeetingSplitPane><section>文字稿</section><section>教练</section></MeetingSplitPane>);
-  const divider = screen.getByRole("separator", { name: "调整文字稿与教练宽度" });
+  const divider = screen.getByRole("separator", { name: "调整文字稿与助手宽度" });
   divider.focus();
   await user.keyboard("{ArrowRight}{ArrowRight}");
-  expect(divider).toHaveAttribute("aria-valuenow", "46");
+  expect(divider).toHaveAttribute("aria-valuenow", "72");
   view.unmount();
   render(<MeetingSplitPane>正文</MeetingSplitPane>);
-  expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", "46");
+  expect(screen.getByRole("separator")).toHaveAttribute("aria-valuenow", "72");
 });
 
 it("offers a direct path to a result that completes while another question is being read", async () => {

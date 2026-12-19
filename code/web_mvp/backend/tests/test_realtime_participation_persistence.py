@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp.app import _coach_due_work_items, _public_coach_agent_metrics, _valid_host_coach_source_retraction, create_app
 from meeting_copilot_web_mvp.v2_persistence import IntelligenceEvidenceSuperseded, V2Persistence
 from meeting_copilot_web_mvp.v2_pipeline import DurableJobExecutor
@@ -536,7 +537,7 @@ def test_intent_endpoint_without_fast_and_versioned_feedback(tmp_path, monkeypat
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://synthetic.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "synthetic-test-key")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "synthetic-model")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     try:
         store = app.state.v2_persistence
         store.create_meeting(meeting_id="review", title=None, now_ms=1_000)
@@ -596,7 +597,7 @@ def test_participation_events_replace_snapshot_card_and_restore_typed_fields(tmp
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://synthetic.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "synthetic-test-key")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "synthetic-model")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     p = app.state.v2_persistence
     now = time.time_ns() // 1_000_000
     try:
@@ -697,7 +698,7 @@ def test_manual_first_topic_add_on_new_evidence_retracts_card_and_isolates_worki
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://synthetic.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "synthetic-test-key")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "synthetic-model")
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     p = app.state.v2_persistence
     now = time.time_ns() // 1_000_000
     try:
@@ -793,7 +794,7 @@ def test_material_coverage_is_frozen_per_decision_and_survives_reload(tmp_path, 
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "synthetic-test-key")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "synthetic-model")
     now = time.time_ns() // 1_000_000
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     p = app.state.v2_persistence
     try:
         p.create_meeting(meeting_id="review", title=None, now_ms=now)
@@ -814,7 +815,7 @@ def test_material_coverage_is_frozen_per_decision_and_survives_reload(tmp_path, 
         assert snapshot["coach_history"][-1]["material_context"] == frozen
         assert "untrusted_model_claim" not in json.dumps(frozen)
         p.close()
-        reloaded = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+        reloaded = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
         try:
             snapshot = TestClient(reloaded).get("/v2/meetings/review/snapshot").json()
             assert snapshot["coach_intervention"]["job_id"] == job["id"]

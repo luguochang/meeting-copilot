@@ -6,8 +6,8 @@ import time
 from fastapi.testclient import TestClient
 import pytest
 
+from pi_coach_fixture import create_app_with_pi_enabled
 from meeting_copilot_web_mvp import app as app_module
-from meeting_copilot_web_mvp.app import create_app
 from meeting_copilot_web_mvp.v2_persistence import transcript_evidence_hash
 from discussion_attention_fixtures import state_response
 
@@ -15,7 +15,7 @@ from discussion_attention_fixtures import state_response
 @pytest.fixture
 def profile_app(tmp_path, monkeypatch):
     monkeypatch.delenv("LLM_GATEWAY_API_KEY", raising=False)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    app = create_app_with_pi_enabled(data_dir=tmp_path, semantic_projection_mode="llm_first")
     app.state.v2_persistence.create_meeting(meeting_id="review", title=None, now_ms=time.time_ns() // 1_000_000 - 100_000)
     client = TestClient(app)
     yield app, client

@@ -1,0 +1,603 @@
+/* ==========================================================================
+   V4 Apple Desktop Tool — Left macOS Sidebar & Studio Home / History
+   Guaranteed 100% full-bleed scroll container (scrollbar ALWAYS on far right)
+   ========================================================================== */
+
+/* Synchronize .product-app grid tracks cleanly with sidebar width */
+.product-app {
+  grid-template-columns: 236px minmax(0, 1fr);
+  background: var(--tt-bg);
+}
+
+.product-app:has(> .product-navigation.is-collapsed) {
+  grid-template-columns: 68px minmax(0, 1fr);
+}
+
+/* macOS Cool Silver Left Sidebar */
+.product-navigation {
+  width: 100%;
+  padding: 16px 12px 14px;
+  gap: 6px;
+  border-right: 1px solid var(--tt-line);
+}
+
+.product-navigation.product-navigation--light {
+  background: var(--tt-sidebar);
+  color: var(--tt-ink);
+}
+
+.product-navigation.product-navigation--dark {
+  background: #1d1d1f;
+  color: #f5f5f7;
+  border-right-color: rgb(255 255 255 / 9%);
+}
+
+.product-navigation.is-collapsed {
+  width: 100%;
+  padding: 14px 10px;
+}
+
+.product-nav-brand {
+  padding: 2px 6px 14px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--tt-line);
+}
+
+.product-navigation--dark .product-nav-brand {
+  border-bottom-color: rgb(255 255 255 / 10%);
+}
+
+.product-nav-brand-copy strong {
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.product-nav-brand-copy small {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.55;
+  margin-left: 4px;
+}
+
+.product-nav-brand-copy span {
+  font-size: 11px;
+  color: var(--tt-ink-subtle);
+}
+
+.product-nav-primary {
+  gap: 3px;
+}
+
+.product-nav-item {
+  min-height: 38px;
+  padding: 0 11px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  gap: 10px;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.product-navigation--light .product-nav-item {
+  color: var(--tt-ink-secondary);
+}
+
+.product-navigation--light .product-nav-item:hover {
+  background: var(--tt-surface-hover);
+  color: var(--tt-ink);
+}
+
+.product-navigation--light .product-nav-item.is-active {
+  background: #ffffff;
+  color: var(--tt-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 7%);
+}
+
+.product-navigation--dark .product-nav-item.is-active {
+  background: rgb(255 255 255 / 14%);
+  color: #ffffff;
+}
+
+.product-nav-controls {
+  gap: 6px;
+}
+
+.product-nav-control {
+  border-radius: 10px;
+  border: 0;
+  background: rgb(0 0 0 / 4%);
+  font-size: 12px;
+}
+
+.product-navigation--dark .product-nav-control {
+  background: rgb(255 255 255 / 8%);
+}
+
+.product-nav-security {
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 0;
+  background: rgb(255 255 255 / 68%);
+  gap: 8px;
+}
+
+.product-navigation--dark .product-nav-security {
+  background: rgb(255 255 255 / 6%);
+}
+
+.product-nav-security strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.product-nav-security p {
+  font-size: 11px;
+  line-height: 1.45;
+  margin: 2px 0 0;
+  color: var(--tt-ink-muted);
+}
+
+.product-nav-user {
+  display: none;
+}
+
+/* ==========================================================================
+   Home Viewport — Full-Width Scroll + Obsidian Studio Hero + Airy List
+   ========================================================================== */
+
+.start-home {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  height: 100dvh;
+  padding: 24px clamp(24px, 3.2vw, 48px) 48px;
+  overflow-y: auto;
+  background: var(--tt-bg);
+}
+
+/* Focal Apple Obsidian Studio Launch Card */
+.start-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px 24px;
+  width: min(1420px, 100%);
+  min-height: 126px;
+  margin: 0 auto 24px;
+  padding: 26px 32px;
+  border: 0;
+  border-radius: 22px;
+  background: radial-gradient(120% 160% at 90% 10%, #2b3547 0%, #1d1d1f 55%, #121214 100%);
+  color: #f5f5f7;
+  box-shadow: 0 14px 34px rgb(0 0 0 / 12%);
+}
+
+.start-command-copy .section-kicker {
+  display: inline-block;
+  color: #30d158;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-bottom: 4px;
+}
+
+.start-command-copy h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.025em;
+}
+
+.start-command-copy p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: rgb(245 245 247 / 72%);
+  max-width: 640px;
+}
+
+.start-command-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* Frosted glass secondary controls ONLY for direct hero action bar buttons (NOT inside modals!) */
+.start-command-actions > .secondary-button,
+.start-command-actions > .provider-settings-trigger {
+  background: rgb(255 255 255 / 14%);
+  color: #ffffff;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  min-height: 38px;
+  padding: 0 16px;
+  backdrop-filter: blur(10px);
+}
+
+.start-command-actions > .secondary-button:hover:not(:disabled),
+.start-command-actions > .provider-settings-trigger:hover:not(:disabled) {
+  background: rgb(255 255 255 / 22%);
+  color: #ffffff;
+}
+
+.start-command .start-meeting-button {
+  min-height: 40px;
+  padding: 0 22px;
+  font-size: 14px;
+  min-width: 132px;
+}
+
+.start-command .start-command-message,
+.start-command .unbound-error {
+  color: #ffd1ce;
+  background: rgb(255 59 48 / 16%);
+  padding: 10px 14px;
+  border-radius: 12px;
+}
+
+/* Meeting History Section — Borderless Airy Wide List */
+.history-section {
+  width: min(1420px, 100%);
+  margin: 0 auto;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.history-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.history-heading-row .section-kicker {
+  display: none;
+}
+
+.history-heading-row h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--tt-ink);
+}
+
+/* Sleek single-line Apple stat pill strip */
+.history-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.history-overview article {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 13px;
+  min-height: 0;
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  box-shadow: none;
+}
+
+.history-overview article > div {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.history-overview-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.history-overview-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.history-overview article span:not(.history-overview-icon) {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--tt-ink-secondary);
+}
+
+.history-overview article strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--tt-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.history-overview article small {
+  font-size: 11.5px;
+  color: var(--tt-ink-subtle);
+}
+
+/* Toolbar */
+.history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.history-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 280px;
+  max-width: 440px;
+  min-height: 36px;
+  background: var(--tt-surface-subtle);
+  border: 1px solid transparent;
+  border-radius: var(--tt-radius-pill);
+  padding: 0 14px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.history-search:focus-within {
+  background: #ffffff;
+  border-color: var(--tt-accent);
+  box-shadow: 0 0 0 3px rgb(0 113 227 / 14%);
+}
+
+.history-search input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-size: 13.5px;
+}
+
+.history-search input:focus-visible {
+  box-shadow: none;
+  border: 0;
+}
+
+.history-filter,
+.history-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 4px 0 12px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  color: var(--tt-ink);
+}
+
+.history-filter {
+  padding-left: 4px;
+}
+
+.history-filter select,
+.history-sort select {
+  height: 34px;
+  min-height: 34px;
+  font-size: 13px;
+  background-color: transparent;
+  background-image: var(--tt-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px 14px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  padding: 0 30px 0 10px;
+  color: var(--tt-ink);
+}
+
+.history-filter select:focus-visible,
+.history-sort select:focus-visible {
+  box-shadow: none;
+}
+
+/* Aligned Table Grid — Generous Status Column (Zero Overlap with Chevron!) */
+.history-table-header {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) 88px minmax(190px, 240px) 74px;
+  gap: 14px;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px 0 16px;
+  color: var(--tt-ink-subtle);
+  font-size: 12px;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--tt-line);
+  border-radius: 0;
+}
+
+.history-table-header > :nth-child(3) {
+  text-align: right;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.history-row {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 10px;
+  min-height: 66px;
+  padding: 2px 10px 2px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--tt-line-soft);
+  border-radius: 14px;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+
+.history-row:hover {
+  background: var(--tt-surface-subtle);
+  border-bottom-color: transparent;
+}
+
+.history-row-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px minmax(190px, 240px) 22px;
+  align-items: center;
+  gap: 14px;
+  min-height: 62px;
+  padding: 8px 0;
+  min-width: 0;
+}
+
+.history-row-main strong {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--tt-ink);
+}
+
+.history-row-main > span {
+  font-size: 12.5px;
+  color: var(--tt-ink-subtle);
+}
+
+.history-row-count {
+  font-size: 13px;
+  color: var(--tt-ink-muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.history-row-meta {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.4;
+  padding: 4px 10px;
+  border-radius: var(--tt-radius-pill);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.history-row-meta--ready {
+  background: var(--tt-success-soft);
+  color: var(--tt-success);
+}
+
+.history-row-meta--live {
+  background: var(--tt-danger-soft);
+  color: var(--tt-danger);
+}
+
+.history-row-meta--processing {
+  background: var(--tt-accent-soft);
+  color: var(--tt-accent);
+}
+
+.history-row-meta--failed {
+  background: var(--tt-warning-soft);
+  color: var(--tt-warning);
+}
+
+@media (max-width: 1080px) {
+  .start-command {
+    grid-template-columns: 1fr;
+    padding: 22px 22px;
+  }
+
+  .start-command-actions {
+    justify-content: flex-start;
+  }
+
+  .history-table-header {
+    grid-template-columns: 10px minmax(0, 1fr) 72px minmax(150px, 190px) 68px;
+  }
+
+  .history-row-open {
+    grid-template-columns: minmax(0, 1fr) 72px minmax(150px, 190px) 20px;
+  }
+}
+
+@media (max-width: 900px) {
+  .history-table-header,
+  .history-row-open > svg {
+    display: none;
+  }
+
+  .history-row-open {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    gap: 6px 12px;
+    padding-block: 10px;
+  }
+
+  .history-row-main {
+    grid-column: 1 / -1;
+  }
+
+  .history-row-main strong {
+    white-space: normal;
+  }
+
+  .history-row-main > span {
+    flex-wrap: wrap;
+  }
+
+  .history-row-count {
+    grid-column: 1;
+    text-align: start;
+  }
+
+  .history-row-meta {
+    grid-column: 2;
+  }
+}
+
+@media (max-width: 820px) {
+  .start-home {
+    padding: 16px 14px 36px;
+  }
+}
+
+@media (max-width: 760px) {
+  .start-home {
+    height: auto;
+    overflow: visible;
+  }
+
+  .history-heading-actions .history-data-settings {
+    width: auto;
+    flex: none;
+    padding-inline: 12px;
+    gap: 6px;
+    overflow: visible;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+}

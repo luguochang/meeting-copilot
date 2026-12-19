@@ -131,6 +131,19 @@ def test_latest_preview_wins_and_global_or_other_meeting_failure_is_not_used(tmp
         assert capability(body)["label"] == "识别草稿待确认"
 
 
+def test_recording_reports_saved_speech_even_if_ai_correction_is_unavailable(tmp_path, monkeypatch):
+    with snapshot_app(tmp_path, monkeypatch) as (app, client):
+        app.state.v2_persistence.commit_final_and_enqueue(
+            meeting_id=MID, final_id="final:sample", segment_id="microphone:sample",
+            text="正式文字", normalized_text="正式文字", started_at_ms=100, ended_at_ms=1200,
+            source_track="microphone", evidence_hash="hash:sample", now_ms=1300,
+        )
+        live_record(app)
+        body = snapshot(app, client)
+        assert body["segments"][0]["text"] == "正式文字"
+        assert capability(body).get("reason") == "asr_original_saved"
+
+
 def test_formal_coverage_hides_preview_even_outside_requested_page(tmp_path, monkeypatch):
     with snapshot_app(tmp_path, monkeypatch) as (app, client):
         final(app)

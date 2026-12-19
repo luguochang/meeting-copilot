@@ -78,6 +78,25 @@ it("restores the selected AI workspace tab after leaving and returning to a meet
   expect(await screen.findByRole("tab", { name: "询问 AI" })).toHaveAttribute("aria-selected", "true");
 });
 
+it("keeps manual questions available while Pi is switched off and restores the coach on opt-in", async () => {
+  const props = {
+    meetingId: "pi-opt-in", api: {} as MeetingApi, selection: null, askSelectionNonce: 0,
+    currentTopic: null, followUp: null, openQuestions: [], suggestions: [], decisionCandidates: [],
+    actionItems: [], risks: [], onEvidence: vi.fn(), onFeedback: vi.fn(), onFactStatus: vi.fn(), onMessage: vi.fn(),
+  };
+  const view = render(<AiWorkspace {...props} coachRuntime={{
+    state: "paused", reason: "disabled_by_setting", label: "实时教练已关闭", level: null, detail: null,
+  }} />);
+  const ask = await screen.findByRole("tab", { name: "询问 AI" });
+  expect(screen.queryByRole("tab", { name: "实时教练" })).not.toBeInTheDocument();
+  expect(ask).toHaveAttribute("aria-selected", "true");
+  fireEvent.keyDown(ask, { key: "ArrowRight" });
+  expect(screen.getByRole("tab", { name: "会议目标" })).toHaveAttribute("aria-selected", "true");
+  view.rerender(<AiWorkspace {...props} coachRuntime={{ state: "idle", label: "监听中", level: null, detail: null }} />);
+  fireEvent.click(screen.getByRole("tab", { name: "实时教练" }));
+  expect(screen.getByRole("button", { name: "自己提问" })).toBeVisible();
+});
+
 it("keeps deliberate participation and history available when no intervention is needed", async () => {
   const api = {
     getAskThreads: vi.fn(async () => []),
