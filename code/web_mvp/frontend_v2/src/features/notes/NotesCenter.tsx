@@ -1,5 +1,6 @@
 import type { KnowledgeApi } from "../../api/knowledge";
 import type { DocumentSourceEvidence } from "../../domain/events";
+import { DraftConflictDialog } from "../knowledge-library/DraftConflictDialog";
 import { SourceEvidenceList } from "../knowledge-library/SourceEvidenceList";
 import { SourceLibraryImport } from "../knowledge-library/SourceLibraryImport";
 import { Archive, ArchiveRestore, ArrowUpRight, FileText, Info, Link2, LoaderCircle, Search, Trash2 } from "lucide-react";
@@ -64,7 +65,8 @@ export function NotesCenter({
   const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
   const [loading, setLoading] = useState(true);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [saveTick, setSaveTick] = useState(0); const saveInFlight = useRef(false); const [latestCompared, setLatestCompared] = useState<string | null>(null);
+  const [saveTick, setSaveTick] = useState(0); const saveInFlight = useRef(false);
+  const [latestCompared, setLatestCompared] = useState<MeetingNote | null>(null);
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef(title);
   const bodyRef = useRef(body);
@@ -86,7 +88,7 @@ export function NotesCenter({
       limit: api.listNotesPage ? 50 : 300,
     };
     const page = api.listNotesPage ? await api.listNotesPage({ ...queryInput, cursor }, signal) : { items: await api.listNotes!(queryInput, signal), nextCursor: null, hasMore: false };
-    if (signal?.aborted) return;
+    if (signal?.aborted || dirtyRef.current) return;
     const nextNotes = page.items; setNextCursor(page.hasMore ? page.nextCursor : null);
     setNotes(nextNotes);
     setSelectedNoteId((current) => nextNotes.some((note) => note.noteId === current)
@@ -132,12 +134,36 @@ export function NotesCenter({
   }, [selectedNote?.body, selectedNote?.noteId, selectedNote?.title]);
   useEffect(() => { if (!dirty) return; const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; }; window.addEventListener("beforeunload", beforeUnload); return () => window.removeEventListener("beforeunload", beforeUnload); }, [dirty]);
   const resetPage = () => { setCursor(null); setPrevious([]); };
-  const readLatest = async () => {
+  const readLatest = useCallback(async () => {
     if (!selectedNote || !api.getNote) return;
-    try { const latest = await api.getNote(selectedNote.noteId); setNotes((rows) => rows.map((row) => row.noteId === latest.noteId ? latest : row)); setLatestCompared(`${latest.title}\n${latest.body}`); setError("已读取最新原文，保留你的编辑。比较后再明确继续保存。"); }
-    catch (e) { setError(e instanceof Error ? e.message : "最新笔记读取失败。"); }
+    try {
+      const latest = await api.getNote(selectedNote.noteId);
+      if (hydratedNoteIdRef.current === latest.noteId && dirtyRef.current) setLatestCompared(latest);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "最新笔记读取失败。");
+    }
+  }, [api, selectedNote]);
+
+  const resolveConflict = (keepLocal: boolean) => {
+    if (!latestCompared || latestCompared.noteId !== selectedNote?.noteId) return;
+    setNotes((rows) => rows.map((row) => row.noteId === latestCompared.noteId ? latestCompared : row));
+    if (!keepLocal) {
+      setTitle(latestCompared.title);
+      setBody(latestCompared.body);
+      setDirty(false);
+    }
+    setError(null);
+    setLatestCompared(null);
+    setSaveState(keepLocal ? "idle" : "saved");
   };
-  const guard = (action: (() => void) | undefined) => { if (dirty || saveState === "saving") { setError("请等待当前笔记保存成功后再切换。保存失败时，内容仍保留，可继续编辑后重试。"); return; } action?.(); };
+
+  const guard = (action: (() => void) | undefined) => {
+    if (dirtyRef.current || saveInFlight.current || saveState === "saving") {
+      if (saveState !== "error") setError("请补全标题和正文，等待当前笔记保存成功后再切换。");
+      return;
+    }
+    action?.();
+  };
 
   useEffect(() => {
     if (!dirty || !selectedNote || !api.updateNote || saveInFlight.current || saveState === "error") return;
@@ -154,16 +180,17 @@ export function NotesCenter({
         .then((updated) => {
           setNotes((current) => current.map((note) => note.noteId === updated.noteId ? updated : note));
           const matches = titleRef.current.trim() === nextTitle && bodyRef.current.trim() === nextBody;
-          if (matches) setDirty(false);
+          if (matches) { setDirty(false); setError(null); }
           setSaveState(matches ? "saved" : "idle");
         })
         .catch((saveError) => {
           setSaveState("error");
           setError(saveError instanceof Error ? saveError.message : "自动保存失败");
+          if (saveError?.status === 409) void readLatest();
         }).finally(() => { saveInFlight.current = false; setSaveTick((x) => x + 1); });
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [api, body, dirty, saveState, saveTick, selectedNote, title]);
+  }, [api, body, dirty, readLatest, saveState, saveTick, selectedNote, title]);
 
   const updateStatus = async (nextStatus: MeetingNoteStatus) => {
     if (!selectedNote || !api.updateNote) return;
@@ -297,13 +324,13 @@ export function NotesCenter({
                 <section className="note-evidence-list" aria-label="笔记依据">
                   <h2>原文依据</h2>
                   {selectedNote.evidenceStatus === "stale" ? <p className="inline-error">原回答依据已变化。这份笔记保留供核对，不能把旧引用当作当前结论。</p> : null}
-                  {selectedNote.sourceEvidence?.length ? <SourceEvidenceList evidence={selectedNote.sourceEvidence} api={knowledgeApi} meetingId={selectedNote.meetingId ?? ""} onTranscript={(id) => selectedNote.meetingId && onOpenEvidence(selectedNote.meetingId, id)} onDocument={onKnowledgeSource} stale={selectedNote.evidenceStatus === "stale"} /> : null}
+                  {selectedNote.sourceEvidence?.length ? <SourceEvidenceList evidence={selectedNote.sourceEvidence} api={knowledgeApi} meetingId={selectedNote.meetingId ?? ""} onTranscript={(id) => guard(() => selectedNote.meetingId && onOpenEvidence(selectedNote.meetingId, id))} onDocument={onKnowledgeSource && ((source) => guard(() => onKnowledgeSource(source)))} stale={selectedNote.evidenceStatus === "stale"} /> : null}
                   {!selectedNote.evidence.length && !selectedNote.sourceEvidence?.length ? <p>这条笔记没有关联原文。</p> : null}
                   {selectedNote.evidence.map((evidence) => (
                     <button
                       type="button"
                       key={`${selectedNote.noteId}:${evidence.ordinal}`}
-                      onClick={() => evidence.meetingId && onOpenEvidence(evidence.meetingId, evidence.segmentId)}
+                      onClick={() => guard(() => evidence.meetingId && onOpenEvidence(evidence.meetingId, evidence.segmentId))}
                       disabled={!evidence.meetingId}
                     >
                       <span>{evidence.startMs === null ? "原文" : `${Math.floor(evidence.startMs / 60_000)}:${String(Math.floor(evidence.startMs / 1_000) % 60).padStart(2, "0")}`}</span>
@@ -314,7 +341,12 @@ export function NotesCenter({
                 </section>
               </>
             )}
-            {error ? <div className="inline-error note-editor-error" role="alert">{error}{dirty && saveState === "error" && api.getNote ? <><button type="button" onClick={() => void readLatest()}>读取最新版本，保留我的编辑</button>{latestCompared ? <><p>最新已保存内容：{latestCompared}</p><button type="button" onClick={() => { setError(null); setLatestCompared(null); setSaveState("idle"); }}>确认按我的编辑继续保存</button></> : null}</> : null}</div> : null}
+            {error && !latestCompared ? <div className="inline-error note-editor-error" role="alert">
+              {error}
+              {dirty && saveState === "error" && api.getNote
+                ? <button type="button" onClick={() => void readLatest()}>读取最新版本，保留我的编辑</button>
+                : null}
+            </div> : null}
           </section>
 
           <aside className="note-context-rail" aria-label="笔记信息">
@@ -342,7 +374,7 @@ export function NotesCenter({
                       type="button"
                       key={`rail:${selectedNote.noteId}:${evidence.ordinal}`}
                       aria-label={`从笔记信息打开第 ${evidence.ordinal + 1} 条原文证据`}
-                      onClick={() => evidence.meetingId && onOpenEvidence(evidence.meetingId, evidence.segmentId)}
+                      onClick={() => guard(() => evidence.meetingId && onOpenEvidence(evidence.meetingId, evidence.segmentId))}
                       disabled={!evidence.meetingId}
                     >
                       <span>{evidence.startMs === null ? "原文" : `${Math.floor(evidence.startMs / 60_000)}:${String(Math.floor(evidence.startMs / 1_000) % 60).padStart(2, "0")}`}</span>
@@ -356,7 +388,16 @@ export function NotesCenter({
           </aside>
         </main>
       </div>
-      {importing && selectedNote && knowledgeApi ? <SourceLibraryImport api={knowledgeApi} source={{ kind: "note", id: selectedNote.noteId, version: selectedNote.version }} onClose={() => setImporting(false)} onOpenDocument={onOpenKnowledgeDocument} /> : null}
+      {latestCompared ? <DraftConflictDialog
+        title="笔记版本冲突"
+        local={title + "\n" + body}
+        latest={"最新已保存内容：" + latestCompared.title + "\n" + latestCompared.body}
+        saveLabel="确认按我的编辑继续保存"
+        onKeepLocal={() => resolveConflict(true)}
+        onUseLatest={() => resolveConflict(false)}
+        onCancel={() => setLatestCompared(null)}
+      /> : null}
+      {importing && selectedNote && knowledgeApi ? <SourceLibraryImport api={knowledgeApi} source={{ kind: "note", id: selectedNote.noteId, version: selectedNote.version }} onClose={() => setImporting(false)} onOpenDocument={onOpenKnowledgeDocument && ((target) => guard(() => onOpenKnowledgeDocument(target)))} /> : null}
     </div>
   );
 }

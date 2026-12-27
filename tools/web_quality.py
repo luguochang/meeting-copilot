@@ -7,7 +7,6 @@ FunASR Python environment. No credentials or existing meeting settings are copie
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,14 +16,23 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MODELS = ROOT / "data/local_runtime/web-models"
-DEFAULT_DATA = ROOT / "data/local_runtime/web-quality"
-ASR_ROOT = ROOT / "code/asr_runtime"
+# This script also runs directly, outside an installed backend package.
+sys.path.insert(0, str(ROOT / "code" / "web_mvp" / "backend"))
+try:
+    from meeting_copilot_web_mvp import runtime_paths
+    from meeting_copilot_web_mvp.asr import launch_checks, model_verification
+finally:
+    sys.path.pop(0)
+
+
+DEFAULT_MODELS = runtime_paths.DEFAULT_WEB_MODEL_ROOT
+DEFAULT_DATA = runtime_paths.DEFAULT_WEB_QUALITY_DATA_DIR
+ASR_ROOT = runtime_paths.ASR_RUNTIME_DIR
 BRIDGE = ROOT / "code/agent_runtime/pi_coach_bridge"
 
 
 def python_in(directory: Path) -> Path:
-    return directory / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return runtime_paths.venv_python_path(directory)
 
 
 def model_specs() -> dict:
@@ -34,14 +42,7 @@ def model_specs() -> dict:
     models = {
         "online": {
             "model_id": "iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-online",
-            "files": {
-                "model.pt": "4fdfb48ed4471777c9a511e96a2acae17f77cac9d709cc756634622769192a64",
-                "config.yaml": "35e6bf41f8c7eaf9a0f787af7fdc8fc5ed75fa8009ade7d3c2f3ef5bce20c648",
-                "configuration.json": "1aae0f45e3e503f52512eee4798d241611a44cc732a7a91d2e2d2f65dd9755be",
-                "am.mvn": "29b3c740a2c0cfc6b308126d31d7f265fa2be74f3bb095cd2f143ea970896ae5",
-                "tokens.json": "2b20c2b12572d682afff84ce1c8d560f67b8b32a4c1f21567411d141ed352127",
-                "seg_dict": "59a2ef803a3f1648ad03a2e1480db1c1ee0c0d7dc4ef4dbd16cea33944329022",
-            },
+            "files": dict(model_verification.FUNASR_ONLINE_FILES),
         },
         **{name: file_pack["models"][name] for name in ("offline", "vad", "punc")},
         "camplus": {**speaker_pack["models"]["camplus"], "files": speaker_pack["models"]["camplus"]["required_files"]},
@@ -53,9 +54,7 @@ def model_specs() -> dict:
     return models
 
 
-def sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+sha256 = model_verification.sha256
 
 
 def model_errors(directory: Path, spec: dict) -> list[str]:
@@ -119,6 +118,7 @@ def download_models(model_root: Path, cache_root: Path, profile: str = "full", l
 
 def quality_environment(model_root: Path, data_dir: Path, profile: str = "full") -> dict[str, str]:
     env = dict(os.environ)
+    models = runtime_paths.model_directories(model_root)
     runtime = str(python_in(ASR_ROOT / ".venv-funasr"))
     scripts = ASR_ROOT / "scripts"
     env.update({
@@ -127,23 +127,24 @@ def quality_environment(model_root: Path, data_dir: Path, profile: str = "full")
         "MEETING_COPILOT_FUNASR_PYTHON": runtime,
         "MEETING_COPILOT_FUNASR_WORKER": str(scripts / "funasr_stream_worker.py"),
         "MEETING_COPILOT_FUNASR_ENGINE": "pytorch",
-        "MEETING_COPILOT_FUNASR_MODEL_DIR": str(model_root / "online"),
+        "MEETING_COPILOT_FUNASR_MODEL_DIR": str(models.online),
+        "MEETING_COPILOT_SHERPA_MODEL_DIR": str(model_root / "sherpa-xasr-960"),
         "MEETING_COPILOT_BATCH_FUNASR_PYTHON": runtime,
         "MEETING_COPILOT_BATCH_TRANSCRIBE_WORKER": str(scripts / "transcribe_funasr.py"),
-        "MEETING_COPILOT_FILE_ASR_MODEL_DIR": str(model_root / "offline"),
-        "MEETING_COPILOT_FILE_ASR_VAD_MODEL_DIR": str(model_root / "vad"),
-        "MEETING_COPILOT_FILE_ASR_PUNC_MODEL_DIR": str(model_root / "punc"),
+        "MEETING_COPILOT_FILE_ASR_MODEL_DIR": str(models.offline),
+        "MEETING_COPILOT_FILE_ASR_VAD_MODEL_DIR": str(models.vad),
+        "MEETING_COPILOT_FILE_ASR_PUNC_MODEL_DIR": str(models.punc),
         "MEETING_COPILOT_REALTIME_REFINER_PYTHON": runtime,
         "MEETING_COPILOT_REALTIME_REFINER_WORKER": str(scripts / "funasr_offline_refiner_worker.py"),
-        "MEETING_COPILOT_REALTIME_REFINER_MODEL": str(model_root / "offline"),
-        "MEETING_COPILOT_REALTIME_REFINER_VAD_MODEL": str(model_root / "vad"),
-        "MEETING_COPILOT_REALTIME_REFINER_PUNC_MODEL": str(model_root / "punc"),
+        "MEETING_COPILOT_REALTIME_REFINER_MODEL": str(models.offline),
+        "MEETING_COPILOT_REALTIME_REFINER_VAD_MODEL": str(models.vad),
+        "MEETING_COPILOT_REALTIME_REFINER_PUNC_MODEL": str(models.punc),
         "MEETING_COPILOT_REALTIME_REFINER_HOTWORDS": str(ROOT / "configs/asr_hotwords.json"),
         "MEETING_COPILOT_REALTIME_REFINER_POLICY": "online_only" if profile == "live" else "prewarm",
         "MEETING_COPILOT_REALTIME_REFINER_PREWARM_TIMEOUT_SECONDS": "120",
         "MEETING_COPILOT_DIARIZATION_WORKER": str(scripts / "funasr_diarization_worker.py"),
-        "MEETING_COPILOT_DIARIZATION_VAD_DIR": str(model_root / "vad"),
-        "MEETING_COPILOT_DIARIZATION_CAMPLUS_DIR": str(model_root / "camplus"),
+        "MEETING_COPILOT_DIARIZATION_VAD_DIR": str(models.vad),
+        "MEETING_COPILOT_DIARIZATION_CAMPLUS_DIR": str(models.camplus),
         "MEETING_COPILOT_REALTIME_COACH_RUNTIME": "direct" if profile == "live" else "pi",
         "MEETING_COPILOT_REALTIME_COACH_ENABLED": "0" if profile == "live" else "1",
         "MEETING_COPILOT_PI_LOCAL_REFLEX_FIRST": "0",
@@ -161,7 +162,10 @@ def quality_environment(model_root: Path, data_dir: Path, profile: str = "full")
     return env
 
 
-def doctor(model_root: Path, data_dir: Path, profile: str = "full") -> dict:
+def doctor(model_root: Path, data_dir: Path, profile: str = "full", startup_only: bool = False) -> dict:
+    specs = selected_models(profile)
+    if startup_only:
+        return launch_checks.startup_report(ROOT, model_root, data_dir, specs)
     checks: list[dict] = []
 
     def check(name: str, ok: bool, detail: str = "") -> None:
@@ -169,15 +173,22 @@ def doctor(model_root: Path, data_dir: Path, profile: str = "full") -> dict:
 
     env = quality_environment(model_root, data_dir, profile)
     check("frontend", (ROOT / "code/web_mvp/frontend_v2/dist/index.html").is_file(), "npm ci && npm run build")
-    for name, spec in selected_models(profile).items():
-        errors = model_errors(model_root / name, spec)
-        check(f"model.{name}", not errors, ", ".join(errors))
+    results = launch_checks.verify_profile(model_root, data_dir, specs, full=True)
+    sherpa = model_root / "sherpa-xasr-960"
+    for name, errors in results.items():
+        if name != sherpa.name or sherpa.is_dir():
+            check(f"model.{name}", not errors, ", ".join(errors))
     commands = [
         ("backend", [str(python_in(ROOT / "code/web_mvp/backend/.venv")), "-c",
                      "import fastapi,uvicorn,httpx,sounddevice; import imageio_ffmpeg as f; "
                      "import subprocess; subprocess.run([f.get_ffmpeg_exe(), '-version'],check=True,capture_output=True)"]),
         ("asr.dependencies", [str(python_in(ASR_ROOT / ".venv-funasr")), "-c", "import funasr,torch,torchaudio,soundfile"]),
     ]
+    if sherpa.is_dir():
+        commands.append(("sherpa.dependencies", [
+            str(python_in(ASR_ROOT / ".venv-sherpa")), "-I", "-c",
+            "import sys, numpy, sherpa_onnx; sys.exit(int(bool({'torch','funasr'} & sys.modules.keys())))",
+        ]))
     if profile == "full":
         commands.extend([
             ("pi.node_version", [env["MEETING_COPILOT_NODE_EXECUTABLE"] or "node", "-e",
@@ -194,7 +205,7 @@ def doctor(model_root: Path, data_dir: Path, profile: str = "full") -> dict:
             check(name, result.returncode == 0, "ok" if result.returncode == 0 else f"exit={result.returncode}; check installation")
         except (OSError, subprocess.TimeoutExpired) as exc:
             check(name, False, type(exc).__name__)
-    return {"ready": all(item["ok"] for item in checks), "checks": checks,
+    return {"ready": all(item["ok"] for item in checks), "checks": checks, "models": results,
             "profile": "web-live-v1" if profile == "live" else "web-quality-v1",
             "model_root": str(model_root), "data_dir": str(data_dir),
             "refiner_policy": env["MEETING_COPILOT_REALTIME_REFINER_POLICY"],
@@ -215,8 +226,11 @@ def main() -> int:
                         help="live: streaming ASR only, no Pi dependency; full: all five models and Pi")
     parser.add_argument("--prepare-models", action="store_true", help="install or reuse selected models before start")
     parser.add_argument("--local-only", action="store_true", help="require verified local files, never download models")
+    parser.add_argument("--verify-models", action="store_true", help="启动前执行完整模型和运行时检查")
     args = parser.parse_args()
-    model_root, data_dir = args.model_root.expanduser().resolve(), args.data_dir.expanduser().resolve()
+    model_root, data_dir = runtime_paths.resolve_model_root(args.model_root), args.data_dir.expanduser().resolve()
+    if args.verify_models and args.command not in {"start", "doctor", "models"}:
+        parser.error("--verify-models applies to start, doctor or models")
     if args.prepare_models and args.command != "start":
         parser.error("--prepare-models applies to start")
     if args.local_only and args.command != "models" and not args.prepare_models:
@@ -224,9 +238,14 @@ def main() -> int:
     if args.command == "models" or args.prepare_models:
         download_models(model_root, args.cache_root.expanduser().resolve(), args.profile, args.local_only)
     if args.command == "models":
-        return 0
+        results = launch_checks.verify_profile(model_root, data_dir, selected_models(args.profile), full=True)
+        print(json.dumps({"models": results}, ensure_ascii=False))
+        return int(any(errors for name, errors in results.items() if (model_root / name).is_dir()))
     if args.command in {"doctor", "start"}:
-        report = doctor(model_root, data_dir, args.profile)
+        if args.command == "start" and not (args.prepare_models or args.verify_models):
+            report = doctor(model_root, data_dir, args.profile, True)
+        else:
+            report = doctor(model_root, data_dir, args.profile)
         print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
         if not report["ready"]:
             return 1
@@ -238,6 +257,7 @@ def main() -> int:
                "--pid-file", str(data_dir / "server.pid"), "--log-file", str(data_dir / "server.log")]
     env = quality_environment(model_root, data_dir, args.profile)
     if args.command == "start":
+        launch_checks.apply_daily_defaults(env, args.profile)
         command += ["--provider-mode", "inherit", "--realtime-refiner-policy", env["MEETING_COPILOT_REALTIME_REFINER_POLICY"],
                     "--realtime-coach-cutoff-ms", "8000"]
     return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode

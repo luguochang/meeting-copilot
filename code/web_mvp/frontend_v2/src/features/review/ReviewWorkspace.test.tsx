@@ -512,3 +512,54 @@ describe("ReviewWorkspace", () => {
     expect(screen.queryByText("会议纪要正在生成，完成后会自动出现在这里。")).not.toBeInTheDocument();
   });
 });
+
+describe("delivery P0 review", () => {
+  it("shows only saved audio when zero words coexist with obsolete jobs", () => {
+    const state = endedState();
+    state.audio = { ...state.audio, status: "saved", durationMs: 1200 };
+    state.reviewJobs.index = { id: "old", meetingId: state.meetingId, kind: "index", status: "succeeded",
+      attempts: 1, maxAttempts: 3, errorClass: null, output: null, updatedAtMs: 1, completedAtMs: 1 };
+    render(<ReviewWorkspace state={state} onReloadTranscript={vi.fn()} onReloadAudio={vi.fn()} onExport={vi.fn()} />);
+    expect(screen.getByText("已保存录音，未识别到有效发言")).toBeVisible();
+    expect(screen.queryByText(/等待开始|^20%$|^处理中$/)).toBeNull();
+    expect(screen.getByRole("button", { name: "回放录音" })).toBeEnabled();
+  });
+
+  it("blocks source-ineligible retry and offers transcript verification", () => {
+    const state = endedState();
+    state.fullTranscript = [segment(1)];
+    state.reviewJobs.minutes = { id: "old", meetingId: state.meetingId, kind: "minutes", status: "failed",
+      attempts: 1, maxAttempts: 3, errorClass: "post_meeting_source_ineligible", retryable: false,
+      output: null, updatedAtMs: 1, completedAtMs: 1 };
+    render(<ReviewWorkspace state={state} onRetryReviewJob={vi.fn()} onReloadTranscript={vi.fn()}
+      onReloadAudio={vi.fn()} onExport={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /重试会议纪要|手动重新生成会议纪要/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "核对会议文字" }));
+    expect(screen.getByRole("tab", { name: /会议文字/ })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+it("delivery P0 retains a server recording gap when opening review in a new tab", () => {
+  const state = endedState();
+  state.audio = { ...state.audio, status: "partial_failure", durationMs: 6600 };
+  state.diagnostics = { recording_integrity: { confirmed_duration_ms: 6600, gaps: [{ start_ms: 6600, end_ms: 12520 }] } };
+  render(<ReviewWorkspace state={state} onReloadTranscript={vi.fn()} onReloadAudio={vi.fn()} onExport={vi.fn()} />);
+  expect(screen.getByText(/已确认保存时长：00:06.600.*00:06.600–00:12.520/)).toBeVisible();
+  expect(screen.queryByText(/录音已保存|^20%$/)).toBeNull();
+});
+
+it.each(["周五发布", "  "])("delivery P0 uses saved human text instead of a stale ASR blocker (%s)", (text) => {
+  const state = endedState();
+  state.fullTranscript = [segment(1)];
+  state.audio = { ...state.audio, status: "saved", durationMs: 1100 };
+  state.diagnostics = { formal_derivation_status: "suppressed_by_asr_semantic_quality" };
+  state.documents = { transcript: {
+    documentId: "draft", meetingId: state.meetingId, kind: "transcript", revision: 4, sourceRevision: 3,
+    contentJson: { segments: [{ text }] }, aiVersion: 1, userVersion: 1, source: "user_final",
+    dirtyState: "saved", updatedAtMs: 2,
+  } };
+  render(<ReviewWorkspace state={state} onRetryReviewJob={vi.fn()} onReloadTranscript={vi.fn()}
+    onReloadAudio={vi.fn()} onExport={vi.fn()} />);
+  if (text.trim()) expect(screen.getByRole("button", { name: "重新生成会议纪要" })).toBeEnabled();
+  else expect(screen.getByText("已保存录音，未识别到有效发言")).toBeVisible();
+});

@@ -1,3 +1,4 @@
+import { formatRecordingWarning } from "../live-meeting/recordingReceipt";
 import {
   AlertCircle,
   Check,
@@ -272,8 +273,23 @@ function MeetingAudioPlayer({ audioRef, sourceUrl, onLoadedMetadata }: MeetingAu
   );
 }
 
+function integrityWarning(value: unknown) {
+  if (!value || typeof value !== "object") return null;
+  const { confirmed_duration_ms: duration, gaps } = value as Record<string, unknown>;
+  const ranges = Array.isArray(gaps) ? gaps.flatMap((gap) =>
+    typeof gap?.start_ms === "number"
+      ? [{ startMs: gap.start_ms, endMs: typeof gap.end_ms === "number" ? gap.end_ms : null }]
+      : []) : [];
+  return formatRecordingWarning(typeof duration === "number" ? duration : null, ranges);
+}
+
+function needsSource(job?: ReviewJob) {
+  return job?.errorClass === "post_meeting_source_ineligible" && job.retryable !== true;
+}
+
 function jobState(job: ReviewJob | undefined, qualityPaused: boolean): { text: string; tone: string } {
-  if (!job) return { text: "等待开始", tone: "muted" };
+  if (!job) return { text: "未安排", tone: "muted" };
+  if (needsSource(job)) return { text: "原文不足，需核对", tone: "warning" };
   if (job.status === "succeeded") {
     return job.output?.degraded === true
       ? { text: "部分完成", tone: "warning" }
@@ -297,6 +313,7 @@ function jobState(job: ReviewJob | undefined, qualityPaused: boolean): { text: s
 }
 
 function emptyReviewProductText(kind: "minutes" | "approach", job: ReviewJob | undefined): string {
+  if (needsSource(job)) return "原文不足，请先核对会议文字或从保存录音补识别。";
   const name = jobNames[kind];
   if (!job) return `${name}尚未开始生成，可按需手动生成。`;
   if (job.status === "retry_wait" && providerNotConfigured(job)) return `${name}尚未生成。`;
@@ -316,10 +333,12 @@ function emptyReviewProductText(kind: "minutes" | "approach", job: ReviewJob | u
 }
 
 function canRequestReviewProduct(job: ReviewJob | undefined) {
+  if (needsSource(job)) return false;
   return !job || ["failed", "cancelled", "succeeded"].includes(job.status);
 }
 
 function reviewJobError(job: ReviewJob): string {
+  if (needsSource(job)) return "原文不足，请先核对会议文字。";
   if (job.errorMessage) return job.errorMessage;
   if (job.status === "cancelled") return "任务已取消，不会自动继续。会议文字仍保留，可按需手动重新生成。";
   const error = (job.errorClass ?? "").toLocaleLowerCase();
@@ -886,9 +905,11 @@ export function ReviewWorkspace({
     ["open", "carried_over", "unknown"].includes(question.status),
   );
   const minutesActionData = minutesActions(state.minutes?.markdown ?? "", state.minutes?.structured ?? null);
-  const qualityPaused = state.diagnostics.formal_derivation_status === "suppressed_by_asr_semantic_quality"
+  const authored = state.documents?.transcript?.source === "user_final";
+  const authoredSpeech = authored && editableTranscript(state.documents?.transcript?.contentJson, []).some((s) => s.text.trim());
+  const qualityPaused = !authored && (state.diagnostics.formal_derivation_status === "suppressed_by_asr_semantic_quality"
     || (Array.isArray(state.diagnostics.degradation_reasons)
-      && state.diagnostics.degradation_reasons.includes("asr_semantic_quality_blocked"));
+      && state.diagnostics.degradation_reasons.includes("asr_semantic_quality_blocked")));
   const reviewQuestions = mergeOpenQuestions(minutesActionData.openQuestions, pendingQuestions);
   const minutesJob = state.reviewJobs.minutes;
   const minutesOutput = matchingArtifactOutput(minutesJob, state.minutes?.jobId);
@@ -1059,6 +1080,7 @@ export function ReviewWorkspace({
   const actionUnavailable = !hasDecisionContent && !state.minutes && !state.documents?.minutes
       ? qualityPaused
       ? { className: "inline-warning", text: "识别语义质量不足，决策与行动项提取已暂停。" }
+      : needsSource(minutesJob) ? { className: "review-empty", text: "原文不足，请先核对会议文字。" }
       : minutesJobFailed
         ? { className: "review-empty", text: "决策与行动项暂未生成，请从页面顶部重试会议纪要。" }
         : { className: "review-empty", text: minutesRunning ? "会议纪要正在生成，完成后显示决策与行动项。" : "会议纪要尚未就绪，决策与行动项暂未提取；可在复盘中查看任务状态。" }
@@ -1066,6 +1088,7 @@ export function ReviewWorkspace({
   const riskUnavailable = !hasRiskContent && !state.minutes && !state.documents?.minutes
       ? qualityPaused
       ? { className: "inline-warning", text: "识别语义质量不足，风险与待确认问题提取已暂停。" }
+      : needsSource(minutesJob) ? { className: "review-empty", text: "原文不足，请先核对会议文字。" }
       : minutesJobFailed
         ? { className: "review-empty", text: "风险与待确认问题暂未生成，请从页面顶部重试会议纪要。" }
         : { className: "review-empty", text: minutesRunning ? "会议纪要正在生成，完成后显示风险与待确认问题。" : "会议纪要尚未就绪，风险与待确认问题暂未提取；可在复盘中查看任务状态。" }
@@ -1183,7 +1206,7 @@ export function ReviewWorkspace({
       kind,
       job: state.reviewJobs[kind],
       state: jobState(state.reviewJobs[kind], qualityPaused),
-      blockedByQuality: qualityPaused && (kind === "minutes" || kind === "approach"),
+      blockedByQuality: needsSource(state.reviewJobs[kind]) || (qualityPaused && (kind === "minutes" || kind === "approach")),
     })),
     [qualityPaused, state.reviewJobs],
   );
@@ -1196,16 +1219,18 @@ export function ReviewWorkspace({
         : kind === "approach" ? state.approach.cards.length > 0 : false;
       return hasContent ? `${jobNames[kind]}本轮未完成，已保留内容请核对。` : `${jobNames[kind]}未能生成。`;
     });
-  const savedHumanTranscript = Boolean(state.documents?.transcript?.documentId
+  const savedHumanTranscript = authoredSpeech && Boolean(state.documents?.transcript?.documentId
     && state.documents.transcript.source === "user_final" && state.documents.transcript.userVersion > 0
     && state.documents.transcript.dirtyState === "saved" && transcriptEditor.saveState === "saved");
   const textProgressLabel = transcriptEditor.saveState !== "saved" ? "文字修改尚未保存"
+    : authored && !authoredSpeech ? "人工文字为空"
     : savedHumanTranscript ? "人工文字已保存"
       : transcript.length ? "已有文字，待人工核对" : "暂无可核对文字";
+  const recordingGap = integrityWarning(state.diagnostics.recording_integrity);
   const audioStatuses = [state.audio.status, audioDetail?.overallStatus, audioDetail?.status];
   const audioProgress = state.runtime.recording.state === "active" || audioStatuses.includes("recording")
     ? { tone: "working", label: "正在录音" }
-    : audioStatuses.includes("partial_failure")
+    : recordingGap || audioStatuses.includes("partial_failure")
       ? { tone: "warning", label: "部分录音未成功，已保存部分可回放" }
       : audioStatuses.includes("failed")
         ? { tone: "error", label: "录音整理失败" }
@@ -1214,9 +1239,9 @@ export function ReviewWorkspace({
           : state.audioDetail?.assembled || audioStatuses.includes("saved")
             ? { tone: "success", label: "录音已保存" }
             : { tone: "working", label: "录音状态待读取" };
-  const hasAnyTranscript = transcript.length > 0 || savedHumanTranscript;
-  const hasAnyReviewJob = reviewJobEntries.some(({ job }) => Boolean(job));
-  const audioSavedOnly = !hasAnyTranscript && audioProgress.tone === "success" && !hasAnyReviewJob;
+  const hasAnyTranscript = authored ? authoredSpeech : transcript.some((item) => item.normalizedText?.trim() || item.text?.trim());
+  const sourceBlocked = reviewJobEntries.some(({ job }) => needsSource(job));
+  const audioSavedOnly = !hasAnyTranscript && audioProgress.tone === "success";
   const completedReviewSteps = (hasAnyTranscript ? 1 : 0)
     + (state.audioDetail?.assembled ? 1 : 0)
     + reviewJobEntries.filter(({ state: status }) => status.tone === "success").length;
@@ -1235,7 +1260,8 @@ export function ReviewWorkspace({
 
   const retryReviewJob = async (kind: ReviewJobKind) => {
     if (retryingJobs[kind]) return;
-    if (kind !== "index" && (qualityPaused || transcript.length === 0)) {
+    if (needsSource(state.reviewJobs[kind])) return;
+    if (kind !== "index" && (qualityPaused || !hasAnyTranscript)) {
       setJobErrors((current) => ({
         ...current,
         [kind]: qualityPaused ? "识别语义质量不足，正式会后产物已暂停；请先核对会议文字。" : "尚无可确认的会议文字，暂不能生成会后产物。",
@@ -1407,7 +1433,7 @@ export function ReviewWorkspace({
       <section className="review-progress" aria-label="会议整理进度">
         <div className="review-progress-summary">
           <span className={`review-progress-ring${reviewCompletionPercent === 100 ? " is-complete" : ""}`}>
-            {audioSavedOnly ? "仅有录音" : `${reviewCompletionPercent}%`}
+            {audioSavedOnly ? "仅有录音" : recordingGap && !hasAnyTranscript ? "待核对" : `${reviewCompletionPercent}%`}
           </span>
           <span>
             <strong>{audioSavedOnly ? "已保存录音，未识别到有效发言" : "整理进度"}</strong>
@@ -1424,7 +1450,7 @@ export function ReviewWorkspace({
               : <CircleEllipsis size={16} />}
           <span>{audioProgress.label}</span>
         </div>
-        {!audioSavedOnly ? reviewJobEntries.map(({ kind, job, state: status, blockedByQuality }) => (
+        {!audioSavedOnly && !(recordingGap && !hasAnyTranscript) ? reviewJobEntries.map(({ kind, job, state: status, blockedByQuality }) => (
           <div
             key={kind}
             className={`review-progress-item review-progress-item--${status.tone}`}
@@ -1450,6 +1476,7 @@ export function ReviewWorkspace({
           </div>
         )) : null}
       </section>
+      {recordingGap ? <p className="inline-warning" role="alert">{recordingGap}</p> : null}
       {audioSavedOnly ? (
         <div className="review-action-callout" role="status">
           <div className="review-action-callout__copy">
@@ -1461,12 +1488,21 @@ export function ReviewWorkspace({
           </button>
         </div>
       ) : null}
-      {reviewJobEntries.some(({ job }) => providerNotConfigured(job) && job?.status === "retry_wait") ? (
+      {sourceBlocked && !audioSavedOnly ? (
+        <div className="review-action-callout" role="status">
+          <div className="review-action-callout__copy">
+            <AlertCircle size={16} aria-hidden="true" />
+            <span>原文残缺或不足。请先核对会议文字，或从保存录音补识别。</span>
+          </div>
+          <button type="button" className="secondary-button compact-button" onClick={() => setActiveTab("transcript")}>核对会议文字</button>
+        </div>
+      ) : null}
+      {!audioSavedOnly && reviewJobEntries.some(({ job }) => providerNotConfigured(job) && job?.status === "retry_wait") ? (
         <p className="inline-warning" role="status">
           AI 尚未配置。配置 AI 后会继续生成会后产物。
         </p>
       ) : null}
-      {failedReviewJobNames.length ? (
+      {!audioSavedOnly && failedReviewJobNames.length ? (
         <p className="inline-error review-failure-summary" role="status">
           <strong>部分 AI 内容未完成</strong>
           <span>
@@ -1660,12 +1696,12 @@ export function ReviewWorkspace({
                 onSave={(revision, content) => saveDocument("minutes", revision, content)}
                 onLoadRevisions={() => loadDocumentRevisions("minutes")}
                 onRegenerate={() => regenerateDocument("minutes")}
-                generationBlockedReason={!state.minutes && !state.documents?.minutes
+                generationBlockedReason={needsSource(minutesJob) ? "请先核对会议文字" : !state.minutes && !state.documents?.minutes
                   ? qualityPaused ? "识别语义质量不足，正式会议纪要已暂停。"
-                    : transcript.length === 0 ? "尚无可确认的会议文字，暂不能生成会议纪要。" : undefined
+                    : !hasAnyTranscript ? "尚无可确认的会议文字，暂不能生成会议纪要。" : undefined
                   : undefined}
               />
-              {reviewBasedOnOldTranscript ? (
+              {reviewBasedOnOldTranscript && !needsSource(minutesJob) ? (
                 <div className="inline-warning stale-review-warning">
                   <span>{transcriptEditor.isUserFinal ? "完整文字已由用户修改，当前复盘基于旧版本。" : "会议文字已更新，当前复盘可能基于旧版本，请重新生成后核对。"}</span>
                   <button className="secondary-button compact-button" type="button" onClick={() => void regenerateDocument("minutes")}>
@@ -1675,14 +1711,14 @@ export function ReviewWorkspace({
               ) : null}
               {!state.minutes && !state.documents?.minutes && qualityPaused ? (
                 <p className="inline-warning">识别语义质量不足，正式会议纪要已暂停。可在会议文字中核对原文。</p>
-              ) : !state.minutes && !state.documents?.minutes && transcript.length === 0 ? (
+              ) : !state.minutes && !state.documents?.minutes && !hasAnyTranscript ? (
                 <p className="inline-warning">{audioProgress.tone === "success"
                   ? "本次没有形成可确认的会议文字，录音已保存；补充有效音频后可重新整理。"
                   : "本次没有形成可确认的会议文字，补充有效音频后可重新整理。"}</p>
               ) : !state.minutes && !state.documents?.minutes ? (
                 <div className="review-empty">
                   <p>{emptyReviewProductText("minutes", minutesJob)}</p>
-                  {onRetryReviewJob && canRequestReviewProduct(minutesJob) ? <button type="button" className="secondary-button compact-button" disabled={retryingJobs.minutes} onClick={() => void retryReviewJob("minutes")}>
+                  {hasAnyTranscript && onRetryReviewJob && canRequestReviewProduct(minutesJob) ? <button type="button" className="secondary-button compact-button" disabled={retryingJobs.minutes} onClick={() => void retryReviewJob("minutes")}>
                     {retryingJobs.minutes ? "正在提交纪要任务…" : minutesJob ? "手动重新生成会议纪要" : "生成会议纪要"}
                   </button> : null}
                 </div>
@@ -1719,12 +1755,12 @@ export function ReviewWorkspace({
                 </div>
               ) : qualityPaused ? (
                 <p className="inline-warning">识别语义质量不足，分析建议生成已暂停。</p>
-              ) : transcript.length === 0 ? (
+              ) : !hasAnyTranscript ? (
                 <p className="inline-warning">本次没有形成可确认的会议文字，暂时没有可生成的分析建议。</p>
               ) : (
                 <div className="review-empty">
                   <p>{state.reviewJobs.approach?.status === "succeeded" && state.approach.updatedAtMs !== null ? "本次没有生成补充分析建议。" : emptyReviewProductText("approach", state.reviewJobs.approach)}</p>
-                  {onRetryReviewJob && canRequestReviewProduct(state.reviewJobs.approach) ? <button type="button" className="secondary-button compact-button" disabled={retryingJobs.approach} onClick={() => void retryReviewJob("approach")}>
+                  {hasAnyTranscript && onRetryReviewJob && canRequestReviewProduct(state.reviewJobs.approach) ? <button type="button" className="secondary-button compact-button" disabled={retryingJobs.approach} onClick={() => void retryReviewJob("approach")}>
                     {retryingJobs.approach ? "正在提交分析任务…" : state.reviewJobs.approach ? "重新生成分析建议" : "生成分析建议"}
                   </button> : null}
                 </div>

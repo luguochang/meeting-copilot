@@ -169,31 +169,32 @@ def test_on_demand_capacity_refusal_commits_only_acknowledged_online_utterance(
     assert canonical["active_tail"] is None
 
 
-@pytest.mark.parametrize("refinement_kind", ["capacity", "capacity_prewarm", "warming_after_empty"])
-def test_unavailable_refinement_retains_two_vad_finals_in_public_history_without_ai_blocker(
-    monkeypatch, tmp_path, on_demand_stream, refinement_kind,
-):
-    warming = refinement_kind == "warming_after_empty"
-    if refinement_kind == "capacity_prewarm":
-        monkeypatch.setenv(REALTIME_REFINER_POLICY_ENV, "prewarm")
-    recognizer = _AcknowledgedOnlineRecognizer(texts=("", FIRST_TEXT, SECOND_TEXT) if warming else (FIRST_TEXT, SECOND_TEXT))
-    refinement_payloads = []
+def _verify_fallback_projection(app, client, meeting_id, warming, first_public_segment):
+    second_snapshot = client.get(f"/v2/meetings/{meeting_id}/snapshot").json()
+    assert [segment["text"] for segment in second_snapshot["segments"]] == [
+        FIRST_TEXT, SECOND_TEXT,
+    ]
+    assert second_snapshot["segments"][0] == first_public_segment
+    assert second_snapshot["segments"][0]["segment_id"] != second_snapshot["segments"][1]["segment_id"]
+    capabilities = second_snapshot["runtime"]["ai"]["capabilities"]
+    assert capabilities["transcript"]["state"] == "active"
+    assert capabilities["transcript"]["label"] == "在线正文已保存，精修未完成"
+    expected_reason = asr_stream.WARMING_REFINEMENT_REASON if warming else "asr_capacity_unavailable"
+    assert capabilities["transcript"]["error_class"] == expected_reason
+    assert second_snapshot["runtime"]["ai"].get("error_class") != "asr_capacity_unavailable"
+    assert capabilities["proactive_suggestions"].get("error_class") != "asr_capacity_unavailable"
+    queued = app.state.v2_persistence.enqueue_realtime_participation(
+        meeting_id=meeting_id, now_ms=time.time_ns() // 1_000_000 + 11_000,
+    )
+    assert queued is not None
+    assert queued["request_context"]["automatic_direct"] is True
+    assert queued["request_context"]["current_need_basis"]["focus_segment_ids"] == [
+        segment["segment_id"] for segment in second_snapshot["segments"]
+    ]
+    return expected_reason
 
-    def capacity_refusal(pcm):
-        refinement_payloads.append(pcm)
-        return _warming_refinement() if warming else _failed_refinement()
 
-    monkeypatch.setattr(asr_stream, "get_recognizer", lambda _sid: recognizer)
-    monkeypatch.setattr(asr_stream, "refine_pcm_f32", capacity_refusal)
-    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
-    # No lifespan/executor: public projection is exercised without provider calls.
-    client = TestClient(app)
-    meeting_id = "constructed-capacity-two-closed-utterances"
-    preparation = client.put(f"/v2/meetings/{meeting_id}/preparation", json={
-        "hotwords": [], "input_source": "microphone", "notice_acknowledged": True,
-        "live_analysis_profile": "participation", "proactive_suggestion_policy": "standard",
-    })
-    assert preparation.status_code == 200
+def _stream_two_finals(app, client, meeting_id, warming):
     with client.websocket_connect(
         f"/live/asr/stream/ws/{meeting_id}?audio_source=browser_live_mic&capture_epoch=1",
     ) as websocket:
@@ -227,31 +228,41 @@ def test_unavailable_refinement_retains_two_vad_finals_in_public_history_without
                 second_final = event
                 break
         assert second_final is not None
-        second_snapshot = client.get(f"/v2/meetings/{meeting_id}/snapshot").json()
-        assert [segment["text"] for segment in second_snapshot["segments"]] == [
-            FIRST_TEXT, SECOND_TEXT,
-        ]
-        assert second_snapshot["segments"][0] == first_public_segment
-        assert second_snapshot["segments"][0]["segment_id"] != second_snapshot["segments"][1]["segment_id"]
-        capabilities = second_snapshot["runtime"]["ai"]["capabilities"]
-        assert capabilities["transcript"]["state"] == "active"
-        assert capabilities["transcript"]["label"] == "在线正文已保存，精修未完成"
-        expected_reason = asr_stream.WARMING_REFINEMENT_REASON if warming else "asr_capacity_unavailable"
-        assert capabilities["transcript"]["error_class"] == expected_reason
-        assert second_snapshot["runtime"]["ai"].get("error_class") != "asr_capacity_unavailable"
-        assert capabilities["proactive_suggestions"].get("error_class") != "asr_capacity_unavailable"
-        queued = app.state.v2_persistence.enqueue_realtime_participation(
-            meeting_id=meeting_id, now_ms=time.time_ns() // 1_000_000 + 11_000,
-        )
-        assert queued is not None
-        assert queued["request_context"]["automatic_direct"] is True
-        assert queued["request_context"]["current_need_basis"]["focus_segment_ids"] == [
-            segment["segment_id"] for segment in second_snapshot["segments"]
-        ]
+        expected_reason = _verify_fallback_projection(app, client, meeting_id, warming, first_public_segment)
         websocket.send_text("END")
         with pytest.raises(WebSocketDisconnect):
             while True:
                 websocket.receive_text()
+    return expected_reason
+
+
+@pytest.mark.parametrize("refinement_kind", ["capacity", "capacity_prewarm", "warming_after_empty"])
+def test_unavailable_refinement_retains_two_vad_finals_in_public_history_without_ai_blocker(
+    monkeypatch, tmp_path, on_demand_stream, refinement_kind,
+):
+    warming = refinement_kind == "warming_after_empty"
+    if refinement_kind == "capacity_prewarm":
+        monkeypatch.setenv(REALTIME_REFINER_POLICY_ENV, "prewarm")
+    recognizer = _AcknowledgedOnlineRecognizer(texts=("", FIRST_TEXT, SECOND_TEXT) if warming else (FIRST_TEXT, SECOND_TEXT))
+    refinement_payloads = []
+
+    def capacity_refusal(pcm):
+        refinement_payloads.append(pcm)
+        return _warming_refinement() if warming else _failed_refinement()
+
+    monkeypatch.setattr(asr_stream, "get_recognizer", lambda _sid: recognizer)
+    monkeypatch.setattr(asr_stream, "refine_pcm_f32", capacity_refusal)
+    app = create_app(data_dir=tmp_path, semantic_projection_mode="llm_first")
+    # No lifespan/executor: public projection is exercised without provider calls.
+    client = TestClient(app)
+    meeting_id = "constructed-capacity-two-closed-utterances"
+    preparation = client.put(f"/v2/meetings/{meeting_id}/preparation", json={
+        "hotwords": [], "input_source": "microphone", "notice_acknowledged": True,
+        "live_analysis_profile": "participation", "proactive_suggestion_policy": "standard",
+        "correction_mode": "local_and_llm",
+    })
+    assert preparation.status_code == 200
+    expected_reason = _stream_two_finals(app, client, meeting_id, warming)
     assert len(recognizer.flush_calls) == len(refinement_payloads) == (3 if warming else 2)
     assert recognizer.flush_calls[0][0] != recognizer.flush_calls[1][0]
     record = client.get(f"/live/asr/sessions/{meeting_id}/events").json()

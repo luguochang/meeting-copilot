@@ -5,6 +5,8 @@
 
 /* Keep .review-workspace FULL WIDTH so scrollbar stays flush on the far right! */
 .review-workspace {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: none;
   margin: 0;
@@ -12,10 +14,13 @@
   background: var(--tt-bg);
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-block-start: 76px;
 }
 
 /* Center the content while preserving the screen reader announcement's 1px width. */
 .review-workspace > :where(:not(.sr-live)) {
+  flex: none;
   width: min(1420px, 100%);
   margin-left: auto;
   margin-right: auto;
@@ -158,6 +163,8 @@
   border-radius: 14px;
   background: var(--tt-surface-subtle);
   box-shadow: none;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .review-workspace .recovery-panel > header {
@@ -200,6 +207,53 @@
 
 .review-workspace .recovery-panel > header button:hover:not(:disabled) {
   background: var(--tt-surface-hover);
+}
+
+/* The source and time range share a row when both selectors fit. */
+.review-workspace .recovery-panel fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--tt-radius-md);
+  background: var(--tt-surface);
+}
+
+.review-workspace .recovery-panel legend {
+  float: left;
+  grid-column: 1 / -1;
+  font-weight: 600;
+}
+
+.review-workspace .recovery-panel fieldset > :is(p, button) {
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin: 0;
+}
+
+.review-workspace .recovery-panel fieldset label {
+  min-width: 0;
+  margin: 0;
+}
+
+.review-workspace :is(.recovery-panel, .fact-edit-meta) select {
+  padding: 0 34px 0 12px;
+  background: var(--tt-surface) var(--tt-select-chevron) right 11px center / 14px no-repeat;
+  border-radius: var(--tt-radius-sm);
+  font-size: 13px;
+}
+
+.review-workspace .recovery-panel :is(fieldset, .recovery-panel__candidate) > button {
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-accent);
+  color: #fff;
+}
+
+.review-workspace .recovery-panel__candidate summary {
+  cursor: pointer;
+  font-weight: 600;
 }
 
 /* Apple Segmented Tab Row + Primary Blue Export Pill */
@@ -261,6 +315,7 @@
 
 .review-export-wrap {
   margin-inline-start: auto;
+  padding: 0;
 }
 
 .review-export-button {
@@ -283,6 +338,8 @@
 }
 
 .review-export-menu {
+  top: calc(100% + 5px);
+  right: 0;
   border-radius: 14px;
   border: 1px solid var(--tt-line);
   box-shadow: var(--tt-shadow-md);
@@ -306,9 +363,48 @@
   cursor: pointer;
 }
 
+.review-project-disclosure[open] {
+  padding-bottom: 16px;
+}
+
+.review-project-disclosure .review-project-actions {
+  margin: 0 16px;
+  border: 0;
+  background: var(--tt-surface);
+}
+
+.review-project-disclosure .review-project-binding {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+
+.review-project-disclosure .knowledge-actions button {
+  min-height: 36px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  color: var(--tt-ink);
+}
+
+.review-project-disclosure .meeting-knowledge-scope > .primary-button {
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  padding-inline: 16px;
+  background: var(--tt-accent);
+  color: #fff;
+}
+
+.review-project-disclosure .meeting-knowledge-scope > .primary-button:hover:not(:disabled) {
+  background: var(--tt-accent-hover);
+}
+
+.review-project-disclosure .knowledge-actions button:hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+}
+
 /* Editorial Minutes Document + Borderless Silver Right Rail */
 .review-tab-panel {
-  margin-top: 8px;
+  margin-top: 0;
 }
 
 .review-summary-layout {
@@ -323,6 +419,28 @@
   border-radius: 0;
   box-shadow: none;
   padding: 6px 8px 24px 0;
+}
+
+.review-document > h2 {
+  margin: 0 0 14px;
+  font-size: 18px;
+}
+
+.review-document > details > summary {
+  padding-block: 10px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.review-document .minutes-markdown pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.review-document .ask-ai-message > p {
+  color: var(--tt-warning);
+  line-height: 1.6;
 }
 
 .review-considerations {
@@ -340,7 +458,6 @@
   box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
 }
 
-.review-tab-panel--transcript,
 .audio-review,
 .actions-layout > section {
   background: var(--tt-surface-subtle);
@@ -349,14 +466,80 @@
   box-shadow: none;
 }
 
+/* Let optional errors and history take real rows instead of occupying the text viewport. */
+.review-tab-panel--transcript {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 0;
+  overflow: visible;
+}
+
 .review-transcript {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  height: auto;
+  padding-top: 0;
   background: #ffffff;
   border: 1px solid var(--tt-line);
   border-radius: 18px;
   box-shadow: none;
 }
 
+.review-transcript > .inline-error {
+  margin: 12px 20px;
+  overflow-wrap: anywhere;
+}
+
+.review-transcript > .review-revision-history {
+  margin: 0;
+  padding: 12px 20px;
+}
+
+@media (min-width: 761px) {
+  .review-transcript > :is(.transcript-pane, .transcript-document-editor) {
+    flex: 1 0 280px;
+    height: 0;
+  }
+
+  .review-transcript > .transcript-pane {
+    padding-block: 8px;
+    border-top: 0;
+  }
+
+  .review-transcript:has(> .review-revision-history) > :is(.transcript-pane, .transcript-document-editor) {
+    flex-basis: 24dvh;
+  }
+}
+
+/* Actions have two inputs, risks have one. Keep the full icon hit area. */
+.review-workspace .fact-edit-fields {
+  display: flex;
+}
+
+.review-workspace .fact-edit-fields > input {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.review-workspace .action-item--editing .icon-button {
+  flex: none;
+  margin-top: 0;
+}
+
+.audio-review :is(.audio-review-notice, .audio-track-list, .audio-mixed-row,
+  .audio-current-replay, .audio-facts, audio) {
+  width: 100%;
+}
+
 @media (max-width: 1120px) {
+  .review-tab-row {
+    top: -14px;
+  }
+
   .review-workspace {
     padding: 14px 16px 32px;
   }
@@ -368,5 +551,19 @@
 
   .review-summary-layout {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 700px) {
+  .review-workspace .recovery-panel fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .review-workspace .fact-edit-fields {
+    flex-wrap: wrap;
+  }
+
+  .review-workspace .fact-edit-fields > input:has(+ input) {
+    flex-basis: 100%;
   }
 }

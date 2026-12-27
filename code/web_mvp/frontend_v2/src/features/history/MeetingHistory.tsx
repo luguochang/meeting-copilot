@@ -159,6 +159,10 @@ function meetingStatus(
     if (meeting.capture?.state === "inactive") return { text: "会议未结束 · 可开始", filter: "live" };
     return { text: "会议未结束 · 可恢复", filter: "live" };
   }
+  if (meeting.audioStatus === "partial_failure") return { text: "录音不完整 · 请核对", filter: "failed" };
+  if (!meeting.hasMinutes && meeting.segmentCount === 0 && meeting.audioDurationMs > 0 && !["failed", "recording", "assembling"].includes(meeting.audioStatus ?? "")) {
+    return { text: "仅有录音 · 暂无文字", filter: "ready" };
+  }
   const failed = failedReviewNames(meeting);
   if (failed.length) return { text: `会议记录已保留 · ${failed.join("、")}失败`, filter: "failed" };
   const reviewWorking = Object.values(meeting.reviewJobs ?? {}).some((job) =>
@@ -166,9 +170,6 @@ function meetingStatus(
   );
   if (reviewWorking) return { text: "会后整理中", filter: "processing" };
   if (meeting.hasMinutes) return { text: "复盘已就绪", filter: "ready" };
-  if (meeting.segmentCount === 0 && (meeting.audioStatus === "saved" || (meeting.audioStatus !== "failed" && meeting.audioDurationMs > 0))) {
-    return { text: "仅有录音 · 暂无文字", filter: "ready" };
-  }
   return { text: meeting.audioStatus === "saved" ? "文字和录音已保存" : "会议记录已保存", filter: "ready" };
 }
 

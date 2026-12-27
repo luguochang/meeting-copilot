@@ -187,3 +187,47 @@ describe("KnowledgeLibrary", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(6_000); }); expect(api.getJob).toHaveBeenCalledOnce(); expect(api.confirmVersion).not.toHaveBeenCalled();
   });
 });
+
+it("protects a dirty document before starting a new project and keeps the target after confirmed navigation", async () => {
+  const user = userEvent.setup();
+  const api = apiFixture();
+  vi.mocked(api.listProjects).mockResolvedValue({ ...empty, items: [project, { ...project, id: "p2", name: "第二项目" }] });
+  show(api);
+  await selectDocument(user);
+  fireEvent.change(screen.getByLabelText("转换文本"), { target: { value: "我的未保存文本" } });
+  await user.click(screen.getByRole("button", { name: "新建项目" }));
+  let confirm = screen.getByRole("dialog", { name: "确认操作" });
+  expect(confirm).toHaveTextContent("未保存");
+  await user.click(within(confirm).getByRole("button", { name: "取消" }));
+  expect(screen.getByLabelText("转换文本")).toHaveValue("我的未保存文本");
+  await user.selectOptions(screen.getByLabelText("选择项目"), "p2");
+  confirm = screen.getByRole("dialog", { name: "确认操作" });
+  await user.click(within(confirm).getByRole("button", { name: "继续" }));
+  expect(screen.getByLabelText("选择项目")).toHaveValue("p2");
+  expect(api.createProject).not.toHaveBeenCalled();
+});
+
+it.each(["theirs", "mine"])("handles 409 without advancing the document revision until the user chooses %s", async (choice) => {
+  const user = userEvent.setup();
+  const api = apiFixture();
+  const other = { ...version, id: "v3", number: 3, content: "其他标签内容" };
+  vi.mocked(api.saveVersion).mockRejectedValueOnce(Object.assign(new Error("资料已更新"), { status: 409 }));
+  show(api);
+  await selectDocument(user);
+  vi.mocked(api.getDocument).mockResolvedValue({ document: { ...document, revision: 4 }, version, latestDraftVersionId: other.id });
+  vi.mocked(api.getVersion).mockResolvedValue(other);
+  fireEvent.change(screen.getByLabelText("转换文本"), { target: { value: "本地修改" } });
+  await user.click(screen.getByRole("button", { name: "保存修改为草稿" }));
+  const compare = within(await screen.findByRole("dialog", { name: "资料版本冲突" }));
+  expect(compare.getByDisplayValue("本地修改")).toBeVisible();
+  expect(compare.getByDisplayValue("其他标签内容")).toBeVisible();
+  expect(api.saveVersion).toHaveBeenCalledTimes(1);
+  await user.click(compare.getByRole("button", { name: choice === "theirs" ? "采用最新版本" : "另存我的修改为草稿" }));
+  if (choice === "mine") {
+    await waitFor(() => expect(api.saveVersion).toHaveBeenLastCalledWith(document.id, "本地修改", 4, "v3"));
+  } else {
+    expect(screen.getByLabelText("转换文本")).toHaveValue(other.content);
+    expect(api.saveVersion).toHaveBeenCalledTimes(1);
+  }
+  expect(api.confirmVersion).not.toHaveBeenCalled();
+});

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActivePartial, MeetingInputSource } from "../../domain/events";
 import type { NativeCaptureHealth } from "../../desktop/nativeCaptureHealth";
 import { resolveLocalWebSocketUrl } from "../../api/localApiBase";
+import { RecordingReceipt } from "./recordingReceipt";
 import { pcmLevel, StreamingPcmFramer } from "./audioPcm";
 
 export type MicrophonePhase =
@@ -19,6 +20,11 @@ export type MicrophonePhase =
 export interface BrowserMicrophoneState {
   phase: MicrophonePhase;
   asrReady: boolean;
+  recordingOnly?: boolean;
+  captureMeetingId?: string;
+  recordingWarning?: string | null;
+  confirmedDurationMs?: number | null;
+  bufferingAudio?: boolean;
   inputLevel: number;
   inputLevelAvailable?: boolean;
   elapsedMs: number | null;
@@ -63,7 +69,7 @@ interface MicrophoneRuntime {
   monitor: GainNode | null;
   socket: WebSocket | null;
   framer: StreamingPcmFramer | null;
-  queue: Float32Array[];
+  receipt: RecordingReceipt;
   paused: boolean;
   stopping: boolean;
   disposed: boolean;
@@ -88,8 +94,6 @@ interface MicrophoneRuntime {
 }
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-const MAX_QUEUED_FRAMES = 450;
-const MAX_SOCKET_BUFFER_BYTES = 2 * 1024 * 1024;
 const DEFAULT_PERMISSION_TIMEOUT_MS = 15_000;
 const DEFAULT_AUDIO_CONTEXT_TIMEOUT_MS = 1_500;
 const DEFAULT_AUDIO_WORKLET_LOAD_TIMEOUT_MS = 1_500;
@@ -106,6 +110,10 @@ const STREAM_FLUSH_COMMAND = "FLUSH";
 const initialState: BrowserMicrophoneState = {
   phase: "idle",
   asrReady: false,
+  recordingOnly: false,
+  recordingWarning: null,
+  confirmedDurationMs: null,
+  bufferingAudio: false,
   inputLevel: 0,
   inputLevelAvailable: true,
   elapsedMs: null,
@@ -311,31 +319,35 @@ export function useBrowserMicrophone(
 
   const flushQueue = useCallback((runtime: MicrophoneRuntime, force = false) => {
     const socket = runtime.socket;
-    if (!socket || socket.readyState !== WebSocket.OPEN) return;
-    while (runtime.queue.length && (force || socket.bufferedAmount < MAX_SOCKET_BUFFER_BYTES)) {
-      const frame = runtime.queue.shift();
-      if (!frame) break;
-      socket.send(frame.slice().buffer);
+    if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    try {
+      runtime.receipt.flush(socket, force);
+      if (runtime.flushPending) {
+        socket.send(STREAM_FLUSH_COMMAND);
+        runtime.flushPending = false;
+      }
+      return true;
+    } catch {
+      runtime.receipt.disconnected("录音发送失败");
+      updateState({ recordingWarning: runtime.receipt.warning });
+      try { socket.close(4003, "send_failed"); } catch { /* preserve queued audio */ }
+      return false;
     }
-  }, []);
+  }, [updateState]);
 
   const queueOrSend = useCallback((runtime: MicrophoneRuntime, frame: Float32Array) => {
-    const socket = runtime.socket;
-    if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < MAX_SOCKET_BUFFER_BYTES) {
-      flushQueue(runtime);
-      socket.send(frame.slice().buffer);
-      return;
-    }
-    if (runtime.queue.length >= MAX_QUEUED_FRAMES) {
-      runtime.queue.shift();
-      setState((current) => ({
-        ...current,
-        droppedFrames: current.droppedFrames + 1,
+    const receipt = runtime.receipt;
+    const dropped = receipt.droppedFrames;
+    receipt.enqueue(frame);
+    if (dropped !== receipt.droppedFrames) {
+      updateState({
+        droppedFrames: receipt.droppedFrames,
+        recordingWarning: receipt.warning,
         statusMessage: "连接中断时间过长，部分最早音频未能发送",
-      }));
+      });
     }
-    runtime.queue.push(new Float32Array(frame));
-  }, [flushQueue]);
+    flushQueue(runtime);
+  }, [flushQueue, updateState]);
 
   const consumeAudio = useCallback((runtime: MicrophoneRuntime, samples: Float32Array) => {
     if (runtime.disposed || runtime.paused || runtime.stopping || !runtime.framer) return;
@@ -360,6 +372,7 @@ export function useBrowserMicrophone(
     updateState({
       ...initialState,
       phase: "requesting",
+      captureMeetingId: normalizedMeetingId,
       statusMessage: "正在请求麦克风权限",
     });
 
@@ -374,7 +387,7 @@ export function useBrowserMicrophone(
       monitor: null,
       socket: null,
       framer: null,
-      queue: [],
+      receipt: new RecordingReceipt(),
       paused: false,
       stopping: false,
       disposed: false,
@@ -476,8 +489,9 @@ export function useBrowserMicrophone(
           asrBaseUrl,
         ));
         runtime.socket = socket;
+        runtime.receipt.beginConnection();
         socket.binaryType = "arraybuffer";
-        let asrReady = false;
+        let preparationResolved = false;
         socket.onopen = () => {
           if (runtime.disposed || runtime.socket !== socket) return;
           if (runtime.socketOpenTimer !== null) {
@@ -486,11 +500,7 @@ export function useBrowserMicrophone(
           }
           initialHandshake?.onOpen();
           runtime.resolveOpen();
-          flushQueue(runtime, runtime.flushPending);
-          if (runtime.flushPending) {
-            socket.send(STREAM_FLUSH_COMMAND);
-            runtime.flushPending = false;
-          }
+          if (!flushQueue(runtime, runtime.flushPending)) return;
           if (runtime.stableConnectionTimer !== null) window.clearTimeout(runtime.stableConnectionTimer);
           runtime.stableConnectionTimer = window.setTimeout(() => {
             runtime.reconnectAttempts = 0;
@@ -498,7 +508,7 @@ export function useBrowserMicrophone(
           }, STABLE_CONNECTION_RESET_MS);
           if (runtime.asrReadyTimer !== null) window.clearTimeout(runtime.asrReadyTimer);
           runtime.asrReadyTimer = window.setTimeout(() => {
-            if (runtime.disposed || runtime.stopping || runtime.socket !== socket || asrReady) return;
+            if (runtime.disposed || runtime.stopping || runtime.socket !== socket || preparationResolved) return;
             runtime.asrReadyTimer = null;
             updateState({
               phase: "reconnecting",
@@ -516,18 +526,34 @@ export function useBrowserMicrophone(
           updateState({
             phase: runtime.paused ? "paused" : "starting",
             error: null,
+            recordingOnly: false,
+            bufferingAudio: false,
             statusMessage: runtime.reconnectAttempts ? "录音已恢复，正在续接实时识别" : "麦克风已连接，正在准备实时识别",
           });
         };
         socket.onmessage = (message) => {
-        if (runtime.disposed || typeof message.data !== "string") return;
+        if (runtime.disposed || runtime.socket !== socket || typeof message.data !== "string") return;
         let event: Record<string, unknown>;
         try {
           event = JSON.parse(message.data) as Record<string, unknown>;
         } catch {
           return;
         }
+        if (!event || typeof event !== "object") return;
         const eventType = String(event.event_type ?? "");
+        runtime.receipt.observe(event);
+        if (eventType === "recording_progress" || eventType === "end_of_stream") {
+          updateState({
+            recordingWarning: runtime.receipt.warning,
+            confirmedDurationMs: runtime.receipt.confirmedDurationMs,
+          });
+          if (eventType === "end_of_stream") {
+            if (runtime.stopping) runtime.resolveTerminal();
+            else socket.close(4004, "early_stream_end");
+          }
+          return;
+        }
+        if (runtime.stopping) return;
         if (eventType === "asr_transport_ready") {
           // A server can accept the socket before the browser dispatches its
           // `open` callback. Treat the explicit application handshake as an
@@ -543,13 +569,19 @@ export function useBrowserMicrophone(
         }
         if (eventType === "asr_starting") {
           initialHandshake?.onOpen();
-          updateState({ asrReady: false, phase: "starting", statusMessage: "正在准备实时识别" });
+          // The server has accepted the recording stream while the recognizer loads.
+          updateState({
+            asrReady: false, bufferingAudio: true,
+            phase: runtime.paused ? "paused" : "recording",
+            statusMessage: "录音中，正在加载语音引擎",
+          });
           return;
         }
-        if (eventType === "asr_ready") {
-          const ready = event.ready === true;
-          if (ready) {
-            asrReady = true;
+        if (eventType === "asr_ready" || eventType === "asr_recording_only") {
+          const recordingOnly = eventType === "asr_recording_only";
+          const ready = !recordingOnly && event.ready === true;
+          if (ready || recordingOnly) {
+            preparationResolved = true;
             if (runtime.asrReadyTimer !== null) {
               window.clearTimeout(runtime.asrReadyTimer);
               runtime.asrReadyTimer = null;
@@ -557,8 +589,10 @@ export function useBrowserMicrophone(
           }
           updateState({
             asrReady: ready,
-            phase: runtime.paused ? "paused" : ready ? "recording" : "starting",
-            statusMessage: ready ? "实时识别已就绪" : "实时识别仍在准备",
+            recordingOnly,
+            bufferingAudio: false,
+            phase: runtime.paused ? "paused" : ready || recordingOnly ? "recording" : "starting",
+            statusMessage: recordingOnly ? "录音中，转写待补" : ready ? "实时识别已就绪" : "实时识别仍在准备",
           });
           return;
         }
@@ -576,10 +610,6 @@ export function useBrowserMicrophone(
               statusMessage: eventType === "final" ? "文字已确认，正在整理" : "正在实时识别",
             });
           }
-          return;
-        }
-        if (eventType === "end_of_stream") {
-          runtime.resolveTerminal();
           return;
         }
         if (eventType === "error" || eventType === "provider_error") {
@@ -604,7 +634,13 @@ export function useBrowserMicrophone(
           }
           initialHandshake?.onClose();
           runtime.resolveOpen();
-          if (runtime.stopping || runtime.disposed || runtime.socket !== socket) return;
+          if (runtime.disposed || runtime.socket !== socket) return;
+          if (runtime.stopping) {
+            runtime.resolveTerminal();
+            return;
+          }
+          runtime.receipt.disconnected("录音连接中断");
+          updateState({ recordingWarning: runtime.receipt.warning });
           if (runtime.stableConnectionTimer !== null) {
             window.clearTimeout(runtime.stableConnectionTimer);
             runtime.stableConnectionTimer = null;
@@ -631,7 +667,7 @@ export function useBrowserMicrophone(
             phase: "error",
             asrReady: false,
             inputLevel: 0,
-            error: "自动恢复未成功，录音已保留，可继续本场会议",
+            error: "自动恢复未成功，请检查连接后继续本场会议",
             statusMessage: "录音连接等待手动继续",
           });
         };
@@ -705,11 +741,7 @@ export function useBrowserMicrophone(
       for (const frame of runtime.framer.flush()) queueOrSend(runtime, frame);
     }
     runtime.flushPending = true;
-    if (runtime.socket?.readyState === WebSocket.OPEN) {
-      flushQueue(runtime, true);
-      runtime.socket.send(STREAM_FLUSH_COMMAND);
-      runtime.flushPending = false;
-    }
+    if (runtime.socket?.readyState === WebSocket.OPEN && !flushQueue(runtime, true)) return;
     updateState({ phase: "paused", inputLevel: 0, elapsedMs: elapsed(runtime, nowMs), statusMessage: "录音已暂停" });
   }, [flushQueue, queueOrSend, updateState]);
 
@@ -737,32 +769,34 @@ export function useBrowserMicrophone(
         new Promise<void>((resolve) => window.setTimeout(resolve, 2_000)),
       ]);
     }
-    if (runtime.socket?.readyState === WebSocket.OPEN) {
-      flushQueue(runtime, true);
-      runtime.socket.send("END");
-      await Promise.race([
-        runtime.terminalPromise,
-        new Promise<void>((resolve) => window.setTimeout(
-          resolve,
-          optionsRef.current.endTimeoutMs ?? DEFAULT_END_TIMEOUT_MS,
-        )),
-      ]);
+    let sendError: string | undefined;
+    if (runtime.socket?.readyState === WebSocket.OPEN && flushQueue(runtime, true)) {
+      const deadline = window.setTimeout(runtime.resolveTerminal, optionsRef.current.endTimeoutMs ?? DEFAULT_END_TIMEOUT_MS);
+      try {
+        runtime.receipt.requestEnd(runtime.socket);
+        await runtime.terminalPromise;
+      } catch {
+        sendError = "录音结束请求发送失败";
+      } finally {
+        window.clearTimeout(deadline);
+      }
+    } else {
+      sendError = "录音连接中断";
     }
-
-    if (runtime.socket && runtime.socket.readyState < WebSocket.CLOSING) {
-      try { runtime.socket.close(1000, "meeting_ended"); } catch { /* already closed */ }
-    }
-    runtime.disposed = true;
-    runtime.resolveTerminal();
-    if (runtimeRef.current === runtime) runtimeRef.current = null;
+    const warning = runtime.receipt.finish(sendError);
+    dispose(runtime);
+    if (runtimeRef.current !== runtime) return;
+    runtimeRef.current = null;
     updateState({
       phase: "ended",
       asrReady: false,
       inputLevel: 0,
-      error: null,
-      statusMessage: "录音已安全封存，正在整理",
+      error: warning,
+      recordingWarning: warning,
+      confirmedDurationMs: runtime.receipt.confirmedDurationMs,
+      statusMessage: warning ?? "录音已安全封存，正在整理",
     });
-  }, [closeAudio, flushQueue, queueOrSend, updateState]);
+  }, [closeAudio, dispose, flushQueue, queueOrSend, updateState]);
 
   const acknowledgeCommitted = useCallback((segmentIds: Iterable<string>) => {
     const committed = new Set(segmentIds);

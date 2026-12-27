@@ -707,3 +707,21 @@ describe("ProviderSettingsControl", () => {
     expect(within(dialog).getByLabelText("服务地址（Base URL）")).toHaveValue("https://api.deepseek.com");
   });
 });
+
+it("delivery P0 shows an effective environment configuration after clearing web settings", async () => {
+  const user = userEvent.setup();
+  const effective = { ...configured, config_source: "environment", model: "local-env-model" };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/providers/config") return jsonResponse(init?.method === "DELETE" ? effective : configured);
+    if (String(input) === "/providers/status") return jsonResponse(connectedProviderStatus);
+    return jsonResponse({});
+  }));
+  render(<ProviderSettingsControl />);
+  await user.click(await screen.findByRole("button", { name: "打开 AI 设置" }));
+  const dialog = screen.getByRole("dialog", { name: "AI 设置" });
+  await user.click(within(dialog).getByText("诊断与用量"));
+  await user.click(within(dialog).getByRole("button", { name: "移除配置" }));
+  await user.click(within(dialog).getByRole("button", { name: "确认移除" }));
+  expect(await within(dialog).findByText(/环境变量.*local-env-model/)).toBeVisible();
+  expect(within(dialog).queryByRole("button", { name: "移除配置" })).toBeNull();
+});

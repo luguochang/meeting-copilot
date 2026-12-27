@@ -19,6 +19,8 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { engineNames, engineStatusLabel } from "../../api/asrEngine";
+import { useAsrEngine } from "../local-capabilities/useAsrEngine";
 import { fetchProviderStatus, fetchAsrRuntimeStatus, fetchMeetingCorrectionCapability, prepareLocalAsrRefiner } from "../../api/client";
 import { motionAwareScrollBehavior } from "../../app/motion";
 import {
@@ -605,10 +607,17 @@ export function MeetingPreflightDialog({
     onCancel();
   }, [cancelInputCheck, onCancel]);
   const dialogRef = useModalDialog(open, closeDialog, busy);
-  const localAsrAvailable = providers?.asr?.realtime_asr_available ?? (asrRuntime?.onlineReady === true);
-  const realtimeProcessReady = asrRuntime?.residentEnabled !== true || asrRuntime.onlineReady !== false;
+  const lazy = asrRuntime?.lazyLoading === true;
+  const { engine, busy: engineBusy, actionError, unavailable, run } = useAsrEngine(open && lazy && !loading, "prepare");
+  const engineLabel = engine ? engineNames[engine.actual ?? engine.requested] : "实时转写";
+  const failed = engine?.status === "failed";
+  const engineError = lazy ? actionError || (unavailable ? "暂时无法确认语音引擎状态。" : "")
+    || (failed ? engine?.message || "本地语音引擎加载失败，请在离线能力页检查或切换引擎。" : "") : "";
+  const engineStatus = engineError ? "准备异常" : engineBusy || !engine ? "准备中" : engineStatusLabel(engine);
+  const localAsrAvailable = lazy ? !engineError : providers?.asr?.realtime_asr_available ?? (asrRuntime?.onlineReady === true);
+  const realtimeProcessReady = lazy || asrRuntime?.residentEnabled !== true || asrRuntime.onlineReady !== false;
   const needsLocalPreparation = correctionMode === "local_and_llm";
-  const inputIssue = localAsrAvailable && !realtimeProcessReady;
+  const inputIssue = Boolean(engineError) || (localAsrAvailable && !realtimeProcessReady);
   const transcriptionDetails = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
@@ -1100,14 +1109,14 @@ export function MeetingPreflightDialog({
   const sourceReady = microphoneReady
     && (inputSource !== "system_audio" || systemAudioCheck === "available")
     && (inputSource !== "dual_track" || dualTrackAvailable);
-  const runtimeIssue = !loading && (storage?.allowed === false || Boolean(providers && !localAsrAvailable));
+  const runtimeIssue = !loading && (storage?.allowed === false || Boolean(!lazy && providers && !localAsrAvailable));
   const startBlockers = [
     ...(liveAnalysisProfileLoading ? [{ id: "preflight-live-analysis-profile", label: "等待本场帮助方式读取" }] : []),
     ...(liveAnalysisProfileError ? [{ id: "preflight-live-analysis-profile", label: "重新读取本场帮助方式" }] : []),
     ...(materialRecoveryPending ? [{ id: "preflight-runtime-status", label: "等待会前资料恢复" }] : []),
     ...(loading ? [{ id: "preflight-runtime-status", label: "等待本地服务检查" }] : []),
     ...(storage?.allowed !== true && !loading ? [{ id: "preflight-runtime-status", label: "确认本地存储可写" }] : []),
-    ...(!localAsrAvailable && !loading ? [{ id: "preflight-runtime-status", label: "恢复本地实时识别" }] : []),
+    ...(!lazy && !localAsrAvailable && !loading ? [{ id: "preflight-runtime-status", label: "恢复本地实时识别" }] : []),
     ...(localAsrAvailable && !realtimeProcessReady ? [{ id: "preflight-asr-preparation", label: "重新检查本地实时识别" }] : []),
     ...(needsLocalPreparation && (asrPreparing || asrChecking) ? [{ id: "preflight-asr-preparation", label: "等待识别准备检查" }] : []),
     ...(needsLocalPreparation && correctionChecking ? [{ id: "preflight-asr-preparation", label: "等待校对模式和资源检查" }] : []),
@@ -1327,11 +1336,15 @@ export function MeetingPreflightDialog({
           </div>
 
           <details ref={transcriptionDetails} className="preflight-optional-settings preflight-disclosure">
-            <summary><span>转写设置</span><small>{CORRECTION_MODE_LABELS[correctionMode]}</small></summary>
+            <summary><span>转写设置</span><small>{lazy && `${engineLabel} ${engineStatus} · `}{CORRECTION_MODE_LABELS[correctionMode]}</small></summary>
             <div className="preflight-disclosure-body">
               {!loading && <div id="preflight-asr-preparation" tabIndex={-1} className="preflight-system-audio-summary" aria-label="识别准备">
                 <Mic size={18} />
                 <div className="preflight-field-group">
+                {engineError && <>
+                  <p role="alert">{engineError} 仍可先录音，结束后再补转写。</p>
+                  <button className="secondary-button" type="button" disabled={busy || engineBusy} onClick={() => void run("prepare")}>重新加载语音引擎</button>
+                </>}
                 <strong>本场转写方式</strong>
                 <div className="preflight-source-segmented preflight-correction-modes" role="radiogroup" aria-label="本场文字校对模式">
                   {(["llm_only", "local_and_llm"] as const).map((mode) => <button key={mode} type="button" role="radio" aria-checked={correctionMode === mode} className={correctionMode === mode ? "is-selected" : ""} disabled={busy || liveAnalysisProfileLoading || liveAnalysisProfileLocked || (mode === "local_and_llm" && (asrPreparing || asrChecking))} onClick={() => {
@@ -1368,7 +1381,8 @@ export function MeetingPreflightDialog({
                   : !asrRuntime || asrRuntime.residentEnabled === null ? <p>识别准备状态未知；将沿用当前识别方式。</p>
                   : asrRuntime.residentEnabled === false ? <p>当前识别方式无需提前准备</p>
                   : <>
-                    <p>{asrRuntime.onlineReady === true ? "实时识别进程已就绪" : asrRuntime.onlineReady === false ? "实时识别进程尚未就绪" : "实时识别进程准备状态未知"}</p>
+                    {lazy ? !engineError && engine?.status !== "ready" && <p>可先开始录音，语音引擎就绪后会补转开头的内容。</p>
+                      : <p>{asrRuntime.onlineReady === true ? "实时识别进程已就绪" : asrRuntime.onlineReady === false ? "实时识别进程尚未就绪" : "实时识别进程准备状态未知"}</p>}
                     {needsLocalPreparation && correctionCapability?.effectiveMode !== "llm_only" && <p>{asrRuntime.offlinePolicy === "online_only" ? "离线精修未启用"
                       : asrRuntime.offlinePolicy === "on_demand" ? "离线精修将在首个正式段按需加载"
                       : asrRuntime.offlinePolicy === "prewarm" ? asrRuntime.offlineReady === true ? "离线精修进程已就绪" : asrRuntime.offlineReady === false ? "离线精修进程尚未就绪" : "离线精修进程准备状态未知"
@@ -1404,7 +1418,7 @@ export function MeetingPreflightDialog({
                   </div>
                   <div className={localAsrAvailable ? "preflight-status preflight-status--ready" : "preflight-status preflight-status--error"}>
                     {localAsrAvailable ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
-                    <span>{localAsrAvailable ? "本地中文实时识别可用" : "本地实时识别不可用"}</span>
+                    <span>{lazy ? `${engineLabel} · ${engineStatus}` : localAsrAvailable ? "本地中文实时识别可用" : "本地实时识别不可用"}</span>
                   </div>
                   <div className={connectionReady ? "preflight-status preflight-status--ready" : "preflight-status preflight-status--warning"}>
                     {connectionReady ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}

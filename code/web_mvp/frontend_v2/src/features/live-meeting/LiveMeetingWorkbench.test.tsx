@@ -2531,3 +2531,76 @@ describe("truthful automatic policy and unprocessed discussion through HttpMeeti
     } finally { view.unmount(); vi.useRealTimers(); }
   });
 });
+
+it("keeps the recording warning visible when the workbench advances to review", async () => {
+  const { api, transport } = dependencies();
+  vi.mocked(api.getSnapshot).mockResolvedValue({
+    ...realSnapshot(), activePartial: null, runtime: { ...realSnapshot().runtime, phase: "ended" },
+  });
+  const warning = "已确认保存时长：00:04。可能缺失区间：00:04–00:06。请回放。";
+  render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport}
+    microphoneController={microphoneController({ phase: "ended", captureMeetingId: "meeting-1", recordingWarning: warning })} />);
+  expect(await screen.findByRole("button", { name: /采集健康：会议已结束；录音待核对/ })).toBeVisible();
+  expect(screen.getByText(warning)).toBeVisible();
+});
+
+
+it("delivery P0 reuses the original meeting ID on an unknown create outcome", async () => {
+  const { api, transport } = dependencies();
+  const user = userEvent.setup();
+  const create = vi.fn().mockReturnValueOnce("new-attempt-1").mockReturnValue("new-attempt-2");
+  const back = vi.fn();
+  vi.mocked(api.createMeeting).mockRejectedValue(new TypeError("Failed to fetch"));
+  const props = { meetingId: null, api, transport, onCreateMeeting: create, onBackToMeetings: back };
+  const initial = render(<LiveMeetingWorkbench {...props} />);
+  await confirmMeetingPreflight(user);
+  await waitFor(() => expect(back).toHaveBeenCalledOnce());
+  initial.unmount();
+  render(<LiveMeetingWorkbench {...props} />);
+  await confirmMeetingPreflight(user);
+  await waitFor(() => expect(api.createMeeting).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.createMeeting).mock.calls.map(([id]) => id)).toEqual(["new-attempt-1", "new-attempt-1"]);
+  sessionStorage.clear();
+});
+
+it("delivery P0 replays a lost upload response with one idempotency key", async () => {
+  const { HttpMeetingApi } = await import("../../api/client");
+  const { api, transport } = dependencies();
+  const real = Object.assign(new HttpMeetingApi(), api);
+  real.importRecording = HttpMeetingApi.prototype.importRecording;
+  const previous = globalThis.fetch;
+  const keys: (string | null)[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(url).endsWith("/import-audio")) return previous(url, init);
+    keys.push(new Headers(init?.headers).get("Idempotency-Key"));
+    throw new TypeError("Failed to fetch");
+  }));
+  const user = userEvent.setup();
+  render(<LiveMeetingWorkbench meetingId={null} api={real} transport={transport} />);
+  await user.click(screen.getByRole("button", { name: "导入录音" }));
+  await user.upload(screen.getByLabelText("选择要导入的录音文件"), new File(["test"], "lost.wav"));
+  for (const count of [1, 2]) {
+    await user.click(screen.getByRole("button", { name: "开始导入" }));
+    await waitFor(() => expect(keys).toHaveLength(count));
+  }
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  sessionStorage.clear();
+});
+
+it("prefers a whole-meeting recording receipt over a reconnecting socket estimate", async () => {
+  const { api, transport } = dependencies();
+  const snapshot = realSnapshot();
+  vi.mocked(api.getSnapshot).mockResolvedValue({
+    ...snapshot, activePartial: null, runtime: { ...snapshot.runtime, phase: "ended" },
+    audio: { ...snapshot.audio, status: "partial_failure", durationMs: 6000 },
+    diagnostics: { ...snapshot.diagnostics,
+      recording_integrity: { confirmed_duration_ms: 6000, gaps: [{ start_ms: 3000, end_ms: null }] },
+    },
+  });
+  render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport}
+    microphoneController={microphoneController({ phase: "ended", captureMeetingId: "meeting-1",
+      recordingWarning: "已确认保存时长：00:02，待核对" })} />);
+  expect(await screen.findByText(/已确认保存时长：00:06.*00:03–结束时间待核对/)).toBeVisible();
+  expect(screen.queryByText(/已确认保存时长：00:02/)).toBeNull();
+});

@@ -184,7 +184,8 @@ def test_async_correction_provider_receives_confirmed_spelling_data():
                                                        client=Client(), confirmed_terms=[{"canonical": "Talktrace", "aliases": ["托克吹斯"]}]))
     assert text == "Talktrace 尚未验收。" and not degraded
     assert "Talktrace" in bodies[0]["messages"][0]["content"]
-    assert bodies[0]["messages"][1]["content"] == "托克吹斯尚未验收。"
+    assert "MC_TARGET" in bodies[0]["messages"][0]["content"]
+    assert bodies[0]["messages"][1]["content"] == "MC_TARGET\n托克吹斯尚未验收。"
 
 
 def test_term_alias_collision_has_actionable_api_error_and_preserves_active_memory(memory_fixture):

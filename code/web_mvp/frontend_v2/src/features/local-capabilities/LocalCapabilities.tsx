@@ -14,6 +14,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { LocalCapabilityStatus, LocalRuntimeCapability, MeetingApi } from "../../api/client";
 import { ProductNavigation, type ActiveMeetingNavigation } from "../../components/ProductNavigation";
+import { RealtimeEngineRow } from "./RealtimeEngineRow";
+import { useAsrEngine } from "./useAsrEngine";
 
 interface LocalCapabilitiesProps {
   api: MeetingApi;
@@ -151,12 +153,19 @@ export function LocalCapabilities({
   const downloadUrl = safeDownloadUrl(status?.downloadPageUrl);
   const installed = status?.installed === true;
   const importReady = status?.importAvailable === true && Boolean(api.importLocalCapabilityPackage);
+  const engineState = useAsrEngine(Boolean(status), "status");
+  const { engine } = engineState;
   const runtime = status?.runtimeCapabilities;
   const isUsable = (item: LocalRuntimeCapability) => item.available === true && ["ready", "available"].includes(item.state);
   const usable = runtime && [runtime.realtimeAsr, runtime.fileAsr].every(isUsable);
   const someUsable = runtime && [runtime.realtimeAsr, runtime.fileAsr].some(isUsable);
   const runtimeHasProblem = runtime && [runtime.realtimeAsr, runtime.fileAsr, runtime.offlineRefinement].some((item) => ["failed", "unknown"].includes(item.state));
   const stateLabel = loading ? "正在检查" : !status ? "状态检查失败"
+    : engineState.unavailable && engine ? "语音引擎状态未知"
+    : engine?.status === "failed" ? "语音引擎加载失败"
+    : engine?.status === "preparing" ? "正在加载语音引擎"
+    : engine?.status === "idle_unloaded" ? "实时转写按需启动"
+    : engine?.status === "ready" ? "实时转写已就绪"
     : runtime ? [runtime.realtimeAsr, runtime.fileAsr].every((item) => item.state === "unknown") ? "状态未知"
       : usable && !runtimeHasProblem ? "本地能力可用" : someUsable ? "部分本地能力可用" : "本地能力未就绪"
     : installed ? "完整能力已安装" : status.baseAppReady ? "基础版可用" : "基础运行时未就绪";
@@ -226,7 +235,9 @@ export function LocalCapabilities({
             <span className="capabilities-local-badge"><ShieldCheck size={15} />仅保存在本机</span>
           </div>
           <div className="capability-rows">
+            {engine && <RealtimeEngineRow state={engineState} />}
             {rows.map((row) => {
+              if (engine && row.name === "实时转写") return null;
               const ready = row.capability ? ["ready", "available"].includes(row.capability.state) : row.legacyReady === true && !status?.restartRequired;
               const formats = row.capability?.formats && Object.entries(row.capability.formats).filter(([, available]) => available).map(([format]) => format.toUpperCase());
               const reason = runtimeReasonMessage(row.capability);
@@ -245,8 +256,8 @@ export function LocalCapabilities({
           <section className="capabilities-import" aria-labelledby="source-models-title">
             <div className="capabilities-section-heading">
               <div>
-                <h2 id="source-models-title">安装源码版语音模型</h2>
-                <p>在含有 tools/web_quality.py 的仓库根目录打开 PowerShell，先按 docs/web-deployment.md 安装运行环境。</p>
+                <h2 id="source-models-title">源码版 · 安装 FunASR 模型</h2>
+                <p>以下命令只安装 FunASR 相关模型。X-ASR 需要单独部署，不随此命令下载。</p>
               </div>
             </div>
             <div className="capabilities-profile-cards" aria-label="模型档位说明">
@@ -254,14 +265,14 @@ export function LocalCapabilities({
                 className={`capabilities-profile-card${modelProfile === "live" ? " is-active" : ""}`}
                 onClick={() => { setModelProfile("live"); setCopyMessage(""); }}
               >
-                <strong>推荐 · 实时转写轻量包（约 0.83 GiB）</strong>
-                <span>满足日常实时开会与转文字，占用低、启动快。</span>
+                <strong>FunASR 实时转写（约 0.83 GiB）</strong>
+                <span>适用于选择 FunASR 兼容模式的会议。</span>
               </div>
               <div
                 className={`capabilities-profile-card${modelProfile === "full" ? " is-active" : ""}`}
                 onClick={() => { setModelProfile("full"); setCopyMessage(""); }}
               >
-                <strong>完整能力包（约 2.9 GiB）</strong>
+                <strong>FunASR 完整能力包（约 2.9 GiB）</strong>
                 <span>包含实时转写、音频导入、本地精修与说话人配套模型。</span>
               </div>
             </div>
@@ -271,8 +282,8 @@ export function LocalCapabilities({
                 <option value="full">完整功能 · 约 2.9 GiB</option>
               </select>
             </label>
-            <p>{modelProfile === "live" ? "安装实时识别模型。已有 AI 配置可用于文字校对。"
-              : "安装实时识别、文件转写、精修和说话人模型；请先安装文档中的 Pi bridge 依赖。"}</p>
+            <p>{modelProfile === "live" ? "在仓库根目录打开 PowerShell，先按 docs/web-deployment.md 安装运行环境。"
+              : "安装实时识别、文件转写、精修和说话人模型。"}</p>
             <div className="capabilities-command-box">
               <code style={{ overflowWrap: "anywhere" }}>{startCommand}</code>
             </div>

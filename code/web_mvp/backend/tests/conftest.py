@@ -9,6 +9,22 @@ from meeting_copilot_web_mvp import llm_service
 
 
 @pytest.fixture(autouse=True)
+def isolate_provider_defaults(monkeypatch, request):
+    """Only use provider settings supplied by the test, never a developer's .env."""
+    for name in tuple(os.environ):
+        if name.startswith("LLM_GATEWAY_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setattr(llm_service, "REPO_ENV_FILE", request.config.rootpath / ".no-provider-env-for-tests")
+    # These two pre-existing startup contracts exercise the legacy opt-in.
+    # All other clients, including the lazy-start tests, keep production defaults.
+    if request.node.name in {
+        "test_runtime_app_prewarms_resident_funasr_during_startup",
+        "test_packaged_runtime_fails_startup_when_resident_funasr_is_not_ready",
+    }:
+        monkeypatch.setenv("MEETING_COPILOT_PREWARM_FUNASR", "1")
+
+
+@pytest.fixture(autouse=True)
 def reset_process_wide_runtime_environment():
     """Restore test-only configuration even when a helper writes os.environ."""
     prefixes = ("LLM_", "ASR_", "PI_", "MEETING_COPILOT_")

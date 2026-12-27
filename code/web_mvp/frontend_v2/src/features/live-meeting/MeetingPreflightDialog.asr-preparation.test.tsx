@@ -57,6 +57,22 @@ function panel() {
 function postCalls() { return fetchMock.mock.calls.filter(([url, init]) => url === "/providers/asr/prewarm" && init?.method === "POST"); }
 
 describe("explicit local ASR preparation", () => {
+  it.each(["preparing", "failed"])("prepares on demand without blocking recording while %s", async (status) => {
+    const previous = fetchMock.getMockImplementation() as typeof fetch;
+    runtimeReply = async () => response({ ...runtime({ online: false }), lazy_loading: true });
+    componentAvailable = false;
+    fetchMock.mockImplementation((input, init) => String(input) === "/providers/asr/engine/prepare"
+      ? Promise.resolve(response({ status, requested_engine: "sherpa_xasr_960", message: "缺少模型" }))
+      : previous(input, init));
+    render(<MeetingPreflightDialog open busy={false} onCancel={onCancel} onStart={onStart} />);
+    await screen.findByText(status === "failed" ? /缺少模型/ : /X-ASR 960 ms 加载中 · 轻量转写/);
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    expect(screen.getByRole("button", { name: "开始会议" })).toBeEnabled();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url))
+      .toEqual(["/providers/asr/engine/prepare"]);
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  });
+
   it("puts recording and consent before closed optional settings", async () => {
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
     const check = screen.getByRole("button", { name: "检查麦克风" });

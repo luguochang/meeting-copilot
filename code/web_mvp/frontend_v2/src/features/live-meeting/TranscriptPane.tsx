@@ -20,6 +20,7 @@ interface TranscriptPaneProps {
   archivedSegmentCount: number;
   activePartial: ActivePartial | null;
   connection: string;
+  recordingOnly?: boolean;
   aiIndicator?: RuntimeIndicator;
   mergeSegments?: boolean;
   liveMode?: boolean;
@@ -404,6 +405,7 @@ export function TranscriptPane({
   archivedSegmentCount,
   activePartial,
   connection,
+  recordingOnly,
   mergeSegments = true,
   liveMode = true,
   speakers = [],
@@ -695,8 +697,8 @@ export function TranscriptPane({
         {!hasTranscript ? (
           <div className="transcript-empty">
             {connection === "connecting" || connection === "reconnecting" ? <LoaderCircle className="spin" size={22} /> : <Sparkles size={22} />}
-            <p>{connection === "offline" ? "会议连接暂时中断" : "等待会议文字"}</p>
-            <span>{connection === "offline" ? "恢复连接后会继续追加已保存内容" : "识别后的内容会按发言顺序连续出现"}</span>
+            <p>{recordingOnly ? "实时转写暂不可用" : connection === "offline" ? "会议连接暂时中断" : "等待会议文字"}</p>
+            <span>{recordingOnly ? "结束后可从保存的录音恢复文字" : connection === "offline" ? "恢复连接后会继续追加已保存内容" : "识别后的内容会按发言顺序连续出现"}</span>
           </div>
         ) : null}
 

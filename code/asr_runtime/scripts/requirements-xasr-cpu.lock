@@ -1,0 +1,4 @@
+# X-ASR streaming worker, Windows x86-64, CPython 3.13, CPU wheels only.
+numpy==2.5.5 --hash=sha256:e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68
+sherpa-onnx==2.0.4 --hash=sha256:b2ebde323122c5fc999fc12c86c928366345821b919055b6b46e5d172fea17c8
+sherpa-onnx-core==2.0.4 --hash=sha256:c4ae7a06bedc35b52f1278c2dbddd5d33758ae0573a11357bcf87577c8502574

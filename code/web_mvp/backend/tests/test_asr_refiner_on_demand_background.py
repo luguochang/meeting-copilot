@@ -196,7 +196,10 @@ def test_reported_generation_failure_is_latched_before_it_can_be_mislabelled_war
     pool = demand_runtime.pool
     assert asr_refiner.retain_refiner_for_meeting("generation-failure")
     assert asr_refiner.refine_pcm_f32(PCM).reason == asr_refiner.WARMING_REFINEMENT_REASON
-    assert _wait_until(lambda: pool.process_start_count == 1)
+    # The counter is incremented before the reader/monitor threads start.
+    # status() observes it under the startup lock. Inject failure only after
+    # the generation is published; earlier calls correctly report warming.
+    assert _wait_until(lambda: pool.status()["process_start_count"] == 1)
     pool._generation.record_failure("worker_dependency_unavailable")
     for _ in range(2):
         result = asr_refiner.refine_pcm_f32(PCM)

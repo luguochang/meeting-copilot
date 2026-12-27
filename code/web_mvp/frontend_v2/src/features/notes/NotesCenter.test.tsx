@@ -157,3 +157,35 @@ it("preserves a conflicted note and explicitly compares the latest revision befo
   const api = { listMeetings: vi.fn().mockResolvedValue({ meetings: [] }), listNotes: vi.fn().mockResolvedValue([note()]), getNote: vi.fn().mockResolvedValue({ ...note(), version: 2, body: "别人最新保存" }), updateNote: vi.fn().mockRejectedValueOnce(new Error("笔记已更新" )).mockResolvedValue({ ...note(), version: 3, body: "我的内容" }) } as unknown as MeetingApi;
   render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={vi.fn()} onOpenEvidence={vi.fn()} />); const field = await screen.findByRole("textbox", { name: "笔记正文" }); fireEvent.change(field, { target: { value: "我的内容" } }); fireEvent.click(await screen.findByRole("button", { name: "读取最新版本，保留我的编辑" }, { timeout: 1500 })); await screen.findByText(/最新已保存内容：发布风险.*别人最新保存/); expect(field).toHaveValue("我的内容"); expect(api.updateNote).toHaveBeenCalledTimes(1); fireEvent.click(screen.getByRole("button", { name: "确认按我的编辑继续保存" })); await waitFor(() => expect(api.updateNote).toHaveBeenLastCalledWith("note-1", 2, expect.objectContaining({ body: "我的内容" })), { timeout: 1500 });
 });
+
+it("guards both evidence links while a note is dirty or saving", async () => {
+  const api = { listMeetings: vi.fn().mockResolvedValue({ meetings: [] }),
+    listNotes: vi.fn().mockResolvedValue([note()]), updateNote: vi.fn(() => new Promise(() => {})) } as unknown as MeetingApi;
+  const onOpenEvidence = vi.fn();
+  render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={vi.fn()} onOpenEvidence={onOpenEvidence} />);
+  const body = await screen.findByRole("textbox", { name: "笔记正文" });
+  fireEvent.change(body, { target: { value: "保留这句话" } });
+  fireEvent.click(screen.getByRole("button", { name: /风险项需要在周五前关闭/ }));
+  expect(onOpenEvidence).not.toHaveBeenCalled();
+  await screen.findByText("正在保存", {}, { timeout: 1800 });
+  fireEvent.click(screen.getByRole("button", { name: "从笔记信息打开第 1 条原文证据" }));
+  expect(onOpenEvidence).not.toHaveBeenCalled();
+  expect(body).toHaveValue("保留这句话");
+});
+
+it("pauses autosaves after 409 and lets the writer explicitly keep the newer note", async () => {
+  const conflict = Object.assign(new Error("笔记已更新"), { status: 409 });
+  const api = { listMeetings: vi.fn().mockResolvedValue({ meetings: [] }), listNotes: vi.fn().mockResolvedValue([note()]),
+    getNote: vi.fn().mockResolvedValue({ ...note(), version: 2, body: "标签二保存的内容" }),
+    updateNote: vi.fn().mockRejectedValue(conflict) } as unknown as MeetingApi;
+  render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={vi.fn()} onOpenEvidence={vi.fn()} />);
+  const body = await screen.findByRole("textbox", { name: "笔记正文" });
+  fireEvent.change(body, { target: { value: "标签一" } });
+  const latest = await screen.findByRole("button", { name: "采用最新版本" }, { timeout: 2000 });
+  expect(screen.getByText(/标签二保存的内容/)).toBeVisible();
+  fireEvent.change(body, { target: { value: "标签一继续写" } });
+  expect(body).toHaveValue("标签一继续写");
+  fireEvent.click(latest);
+  expect(body).toHaveValue("标签二保存的内容");
+  expect(api.updateNote).toHaveBeenCalledTimes(1);
+});

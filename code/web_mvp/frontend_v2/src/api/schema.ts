@@ -150,6 +150,7 @@ export interface ProviderStatus {
 }
 
 export interface AsrRuntimeStatus {
+  lazyLoading?: boolean;
   residentEnabled: boolean | null;
   onlineReady: boolean | null;
   offlinePolicy: "prewarm" | "on_demand" | "online_only" | null;
@@ -172,6 +173,7 @@ export function parseAsrRuntimeStatus(value: unknown): AsrRuntimeStatus | null {
   const capability = record(offline.capability);
   const policy = record(capability.realtime_policy).mode;
   return {
+    lazyLoading: row.lazy_loading === true,
     residentEnabled: row.resident_enabled,
     onlineReady: ready(row.resident),
     offlinePolicy: policy === "prewarm" || policy === "on_demand" || policy === "online_only" ? policy : null,
@@ -244,7 +246,7 @@ export function asrPreparationBlocker(
       : "本地精修暂不可用，请重新检查识别状态，或选择轻量转写。";
   }
   if (status?.residentEnabled !== true) return null;
-  if (status.onlineReady === false) return "本地识别尚未准备完成：实时识别进程尚未就绪，请稍后重新检查识别状态。";
+  if (!status.lazyLoading && status.onlineReady === false) return "本地识别尚未准备完成：实时识别进程尚未就绪，请稍后重新检查识别状态。";
   if (mode === "llm_only") return null;
   if (capability?.localRefinement.workerReady === true) return null;
   if (status.offlinePolicy === "prewarm" && status.offlineReady === false) return "本地识别尚未准备完成，请先准备离线识别，再开始会议。";

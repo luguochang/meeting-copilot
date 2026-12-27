@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, FileText, Folder, FolderPlus, Library, LoaderCircle, Plus, RefreshCw, Upload } from "lucide-react";
 import type { KnowledgeApi, KnowledgeDetail, KnowledgeDocument, KnowledgeFolder, KnowledgeJob, KnowledgeLocator, KnowledgeProject, KnowledgeSource, KnowledgeVersion, KnowledgeVersionMetadata } from "../../api/knowledge";
+import { DraftConflictDialog } from "./DraftConflictDialog";
 import { ProductNavigation, type ActiveMeetingNavigation } from "../../components/ProductNavigation";
 import "./knowledgeLibrary.css";
 import type { ProjectOutcomesApi, ProjectSourceRef } from "../../api/projectOutcomes";
@@ -9,6 +10,16 @@ import type { MemoryApi } from "../../api/memory";
 import type { MemoryReconcileApi } from "../../api/memoryReconcile";
 import { MemoryPanel } from "../memory/MemoryPanel";
 import type { ProjectReconcileApi } from "../../api/projectReconcile";
+
+interface DocumentSnapshot {
+  detail: KnowledgeDetail;
+  version: KnowledgeVersion;
+}
+
+async function readCurrentVersion(api: KnowledgeApi, detail: KnowledgeDetail, signal?: AbortSignal, linkedId?: string) {
+  const id = linkedId ?? detail.latestDraftVersionId;
+  return id && id !== detail.version?.id ? api.getVersion(detail.document.id, id, signal) : detail.version;
+}
 
 interface Props {
   reconcileApi?: ProjectReconcileApi; initialProjectTab?: "state" | "proposals" | "wiki" | "jobs";
@@ -74,6 +85,7 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
   const [form, setForm] = useState<FormKind | null>(null); const [name, setName] = useState(""); const [description, setDescription] = useState("");
   const [targetFolder, setTargetFolder] = useState(""); const [file, setFile] = useState<File | null>(null); const [text, setText] = useState("");
   const [manualKind, setManualKind] = useState<"note" | "meeting_document">("note"); const [sourceMeetingId, setSourceMeetingId] = useState("");
+  const [conflict, setConflict] = useState<DocumentSnapshot | null>(null);
   const [confirmation, setConfirmation] = useState<{ text: string; action: () => void } | null>(null);
   const [source, setSource] = useState<KnowledgeSource | null>(null);
   const pendingSourceRef = useRef<KnowledgeSource | null>(null);
@@ -111,11 +123,11 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
     return () => window.removeEventListener("keydown", keydown);
   }, [busy, confirmation, form]);
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !projectEditing && !(form && (name || description || text || file))) return;
     const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [dirty]);
+  }, [dirty, projectEditing, form, name, description, text, file]);
   useEffect(() => { const timer = window.setTimeout(() => setSearch(query.trim()), 200); return () => window.clearTimeout(timer); }, [query]);
   useEffect(() => {
     if (!projectId) { setFolders([]); return; }
@@ -135,9 +147,9 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
     void (async () => {
       const value = await api.getDocument(selectedId, controller.signal);
       const linkedSource = pendingSourceRef.current?.documentId === selectedId ? pendingSourceRef.current : null;
-      const targetVersionId = linkedSource?.versionId ?? value.latestDraftVersionId;
-      const currentVersion = targetVersionId && targetVersionId !== value.version?.id ? await api.getVersion(selectedId, targetVersionId, controller.signal) : value.version;
-      if (controller.signal.aborted) return; installDetail(value, currentVersion); if (linkedSource) { setSource(linkedSource); pendingSourceRef.current = null; }
+      const currentVersion = await readCurrentVersion(api, value, controller.signal, linkedSource?.versionId);
+      if (controller.signal.aborted || dirtyRef.current) return;
+      installDetail(value, currentVersion); if (linkedSource) { setSource(linkedSource); pendingSourceRef.current = null; }
       const history = await api.listVersions(selectedId); if (controller.signal.aborted) return; setVersions(history.items); setMoreVersions(history.hasMore);
       if (value.document.importStatus === "pending" || ["failed", "unavailable", "needs_ocr"].includes(value.document.importStatus)) {
         const jobs = await api.listJobs(value.document.projectId, selectedId, controller.signal); if (!controller.signal.aborted) setJob(jobs.items.find((x) => x.documentId === selectedId && x.type === "import") ?? null);
@@ -154,7 +166,7 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
         if (controller.signal.aborted) return; setJob(next);
         if (inactiveJob(next)) {
           refreshList();
-          if (selectedRef.current === next.documentId && !dirtyRef.current) { const value = await api.getDocument(next.documentId, controller.signal); const nextVersion = value.latestDraftVersionId && value.latestDraftVersionId !== value.version?.id ? await api.getVersion(next.documentId, value.latestDraftVersionId, controller.signal) : value.version; if (!controller.signal.aborted && selectedRef.current === next.documentId && !dirtyRef.current) installDetail(value, nextVersion); }
+          if (selectedRef.current === next.documentId && !dirtyRef.current) { const value = await api.getDocument(next.documentId, controller.signal); const nextVersion = await readCurrentVersion(api, value, controller.signal); if (!controller.signal.aborted && selectedRef.current === next.documentId && !dirtyRef.current) installDetail(value, nextVersion); }
         }
       }).catch((e) => { if (!controller.signal.aborted) setError(message(e)); }).finally(() => { running = false; });
     }, 2_000);
@@ -170,7 +182,8 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
         if (context.revision !== initialContextRevision) throw new Error("这条历史引用已过期：本场资料范围已变化。请重新提问，或单独核对资料库。");
       }
       if ((initialVersionId && value.versionId !== initialVersionId) || (initialContentHash && value.contentHash !== initialContentHash)) throw new Error("资料版本已经变化，旧引用已过期，未替换为新版本。");
-      if (controller.signal.aborted) return; pendingSourceRef.current = value; setProjectId(value.projectId); setSelectedId(value.documentId);
+      if (controller.signal.aborted || dirtyRef.current) return;
+      pendingSourceRef.current = value; setProjectId(value.projectId); setSelectedId(value.documentId);
     })().catch((e) => { if (!controller.signal.aborted) setError(`无法打开引用的原版本：${message(e)}`); });
     return () => controller.abort();
   }, [api, initialContentHash, initialContextRevision, initialMeetingId, initialProjectId, initialSourceId, initialVersionId]);
@@ -201,13 +214,53 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
       setForm(null);
     });
   };
-  const save = async (confirm: boolean) => act(async () => {
-    if (!detail || !version || !content.trim()) throw new Error("请先补全资料文字。");
-    let currentDocument = detail.document; let currentVersion = version;
-    if (dirty) { const saved = await api.saveVersion(currentDocument.id, content, currentDocument.revision, currentVersion.id); currentDocument = saved.document; currentVersion = saved.version; setDetail({ ...detail, document: currentDocument, latestDraftVersionId: currentVersion.id }); setVersion(currentVersion); setDirty(false); }
-    if (confirm) { currentDocument = await api.confirmVersion(currentDocument.id, currentVersion.id, currentDocument.revision); currentVersion = await api.getVersion(currentDocument.id, currentVersion.id); setDetail({ ...detail, document: currentDocument, version: currentVersion, latestDraftVersionId: null }); setVersion(currentVersion); setNotice("已确认。这一版可用于所选项目的后续会议。"); }
-    else setNotice("修改已保存为待确认版本，原确认版继续保留。");
-    const history = await api.listVersions(currentDocument.id); setVersions(history.items); setMoreVersions(history.hasMore); refreshList();
+  const refreshVersions = async (id: string) => {
+    const history = await api.listVersions(id);
+    if (selectedRef.current !== id) return;
+    setVersions(history.items);
+    setMoreVersions(history.hasMore);
+    refreshList();
+  };
+  const adoptLatest = (snapshot: DocumentSnapshot) => {
+    setConflict(null);
+    installDetail(snapshot.detail, snapshot.version);
+    void act(() => refreshVersions(snapshot.detail.document.id));
+  };
+  const save = async (confirm: boolean, resolved?: DocumentSnapshot) => act(async () => {
+    const base = resolved?.detail ?? detail;
+    let currentVersion = resolved?.version ?? version;
+    if (!base || !currentVersion || !content.trim()) throw new Error("请先补全资料文字。");
+    let currentDocument = base.document;
+    setConflict(null);
+    setNotice(null);
+    try {
+      if (dirty || resolved) {
+        const saved = await api.saveVersion(currentDocument.id, content, currentDocument.revision, currentVersion.id);
+        currentDocument = saved.document;
+        currentVersion = saved.version;
+        setDetail({ ...base, document: currentDocument, latestDraftVersionId: currentVersion.id });
+        setVersion(currentVersion);
+        setDirty(false);
+      }
+      if (confirm) {
+        currentDocument = await api.confirmVersion(currentDocument.id, currentVersion.id, currentDocument.revision);
+        currentVersion = await api.getVersion(currentDocument.id, currentVersion.id);
+        setDetail({ ...base, document: currentDocument, version: currentVersion, latestDraftVersionId: null });
+        setVersion(currentVersion);
+        setNotice("已确认。这一版可用于所选项目的后续会议。");
+      } else {
+        setNotice("修改已保存为待确认版本，原确认版继续保留。");
+      }
+    } catch (e) {
+      if (!e || typeof e !== "object" || !("status" in e) || e.status !== 409) throw e;
+      // Do not replace the editor or advance its revision without the user's decision.
+      const latest = await api.getDocument(currentDocument.id);
+      const latestVersion = await readCurrentVersion(api, latest);
+      if (!latestVersion || latest.document.status === "deleted") throw e;
+      if (selectedRef.current === currentDocument.id) setConflict({ detail: latest, version: latestVersion });
+      return;
+    }
+    await refreshVersions(currentDocument.id);
   });
   const updateStatus = (status: "active" | "disabled" | "deleted") => act(async () => {
     if (!detail) return; const value = await api.updateDocument(detail.document.id, detail.document.revision, { status });
@@ -232,16 +285,22 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
   return <div className="product-app product-app--knowledge">
     <ProductNavigation active="knowledge" onOpenMeetings={() => guard(onOpenMeetings)} onOpenNotes={() => guard(onOpenNotes)} onOpenCapabilities={() => guard(onOpenCapabilities)} activeMeeting={activeMeeting} onOpenActiveMeeting={onOpenActiveMeeting ? () => guard(onOpenActiveMeeting) : undefined} />
     <div className="knowledge-shell">
-      <header className="knowledge-header"><div><span className="eyebrow">本地资料</span><h1><Library size={25} />资料库</h1><p>按项目整理资料。转换内容经你检查确认后，才能作为后续会议的背景。</p></div><button type="button" onClick={() => openForm("project")}><Plus size={16} />新建项目</button></header>
+      <header className="knowledge-header"><div><span className="eyebrow">本地资料</span><h1><Library size={25} />资料库</h1><p>按项目整理资料。转换内容经你检查确认后，才能作为后续会议的背景。</p></div><button type="button" onClick={() => guard(() => openForm("project"))}><Plus size={16} />新建项目</button></header>
       {error && !form ? <div className="knowledge-alert" role="alert">{error}<button type="button" onClick={() => guard(() => { setError(null); setProjectReload((x) => x + 1); setDetailReload((x) => x + 1); refreshList(); })}>刷新重试</button></div> : null}
       {notice ? <div className="knowledge-notice" role="status">{notice}<button type="button" aria-label="关闭提示" onClick={() => setNotice(null)}>×</button></div> : null}
       {projectApi || memoryApi ? <nav className="knowledge-view-tabs" aria-label="资料库工作视图"><button type="button" aria-pressed={libraryView === "documents"} onClick={() => guard(() => setLibraryView("documents"))}>资料</button>{projectApi ? <button type="button" aria-pressed={libraryView === "project"} onClick={() => guard(() => setLibraryView("project"))}>项目状态与 Wiki</button> : null}{memoryApi ? <button type="button" aria-pressed={libraryView === "memories"} onClick={() => guard(() => setLibraryView("memories"))}>术语与偏好</button> : null}</nav> : null}
       <main className="knowledge-layout">
         <aside className="knowledge-tree" aria-label="项目与文件夹">
-          <label>项目<select aria-label="选择项目" value={projectId ?? ""} onChange={(e) => guard(() => { setProjectId(e.target.value || null); setFolderId(null); setSelectedId(null); setFolders([]); setDocuments([]); resetPage(); })}><option value="">选择项目</option>{projects.filter((x) => showArchived || x.archivedAtMs === null).map((x) => <option key={x.id} value={x.id}>{x.name}{x.archivedAtMs !== null ? "（已归档）" : ""}</option>)}</select></label>
+          <label>项目<select aria-label="选择项目" value={projectId ?? ""} onChange={(e) => {
+            const nextProjectId = e.currentTarget.value || null;
+            guard(() => {
+              setProjectId(nextProjectId); setFolderId(null); setSelectedId(null);
+              setFolders([]); setDocuments([]); resetPage();
+            });
+          }}><option value="">选择项目</option>{projects.filter((x) => showArchived || x.archivedAtMs === null).map((x) => <option key={x.id} value={x.id}>{x.name}{x.archivedAtMs !== null ? "（已归档）" : ""}</option>)}</select></label>
           <label className="knowledge-check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />显示归档项目</label>
           {projectCursor ? <button type="button" disabled={busy} onClick={() => void act(async () => { const page = await api.listProjects(projectCursor); setProjects((x) => [...x, ...page.items]); setProjectCursor(page.hasMore ? page.nextCursor : null); })}>加载更多项目</button> : null}
-          {project ? <><div className="knowledge-actions"><button type="button" onClick={() => openForm("project-edit")}>编辑项目</button><button type="button" disabled={busy} onClick={() => setConfirmation({ text: project.archivedAtMs === null ? "归档此项目？资料会保留。" : "恢复此项目？", action: () => void act(async () => { const value = await api.updateProject(project.id, project.revision, { archived: project.archivedAtMs === null }); setProjects((x) => x.map((p) => p.id === value.id ? value : p)); setShowArchived(true); }) })}>{project.archivedAtMs === null ? "归档" : "恢复"}</button></div>{project.description ? <p className="knowledge-muted">{project.description}</p> : null}
+          {project ? <><div className="knowledge-actions"><button type="button" onClick={() => openForm("project-edit")}>编辑项目</button><button type="button" disabled={busy || dirty || projectEditing} onClick={() => setConfirmation({ text: project.archivedAtMs === null ? "归档此项目？资料会保留。" : "恢复此项目？", action: () => void act(async () => { const value = await api.updateProject(project.id, project.revision, { archived: project.archivedAtMs === null }); setProjects((x) => x.map((p) => p.id === value.id ? value : p)); setShowArchived(true); }) })}>{project.archivedAtMs === null ? "归档" : "恢复"}</button></div>{project.description ? <p className="knowledge-muted">{project.description}</p> : null}
             {api.exportProject ? <><button type="button" disabled={busy || dirty || projectEditing} onClick={exportProject}><Download size={15} />{exporting ? "正在导出…" : "导出项目资料"}</button><p className="knowledge-muted">导出整个项目的已确认文本、事项、Wiki 与来源目录（ZIP）。草稿和未确认提议不在其中。{dirty || projectEditing ? "请先保存或取消当前编辑，再导出。" : ""}</p></> : null}
             <div className="knowledge-tree-heading"><strong>文件夹</strong><button type="button" disabled={project.archivedAtMs !== null} onClick={() => openForm("folder")} aria-label="新建文件夹"><FolderPlus size={17} /></button></div>
             <button type="button" className={`knowledge-folder${folderId === null ? " is-selected" : ""}`} onClick={() => guard(() => { setFolderId(null); resetPage(); })}><Folder size={16} />项目全部资料</button>
@@ -251,14 +310,14 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
         {libraryView === "memories" && memoryApi ? <MemoryPanel key={projectId ?? "global"} api={memoryApi} reconcileApi={memoryReconcileApi} projectApi={projectApi} projectId={projectId} onDocument={openProjectDocument} onEditingChange={setProjectEditing} /> : libraryView === "project" && projectApi ? projectId ? <ProjectWorkspace key={projectId} api={projectApi} reconcileApi={reconcileApi} initialView={projectView} projectId={projectId} archived={project?.archivedAtMs !== null} onDocument={openProjectDocument} onMeeting={(id) => guard(() => onOpenMeeting(id))} onEditingChange={setProjectEditing} /> : <section className="project-workspace"><p>选择项目后查看已确认事项、候选和 Wiki。</p></section> : <><section className="knowledge-index" aria-label="资料列表">
           <div className="knowledge-list-controls"><h2>{folder?.name ?? "项目资料"}</h2><div className="knowledge-actions"><button type="button" disabled={!projectId || project?.archivedAtMs !== null} onClick={() => guard(() => openForm("file"))}><Upload size={15} />导入文件</button><button type="button" disabled={!projectId || project?.archivedAtMs !== null} onClick={() => guard(() => openForm("text"))}><Plus size={15} />添加文本</button><button type="button" aria-label="刷新资料" onClick={refreshList}><RefreshCw size={15} /></button></div><input aria-label="搜索资料" placeholder="搜索资料标题" value={query} onChange={(e) => { setQuery(e.target.value); resetPage(); }} /></div>
           {loading ? <p className="knowledge-muted" role="status"><LoaderCircle className="spin" size={16} />正在加载资料</p> : !documents.length ? <p className="knowledge-muted">没有匹配资料。可导入 TXT、MD、DOCX 或文本 PDF，也可粘贴已修正的会议文稿。</p> : null}
-          <div className="knowledge-document-list">{documents.map((item) => <button type="button" key={item.id} className={`knowledge-document${selectedId === item.id ? " is-selected" : ""}`} onClick={() => guard(() => { setSelectedId(item.id); setSource(null); })}><FileText size={18} /><span><strong>{item.title}</strong><small>{statusLabel(item)}{item.filename ? ` · ${item.filename}` : ""}</small></span></button>)}</div>
+          <div className="knowledge-document-list">{documents.map((item) => <button type="button" key={item.id} title={[item.title, item.filename].filter(Boolean).join(" · ")} className={`knowledge-document${selectedId === item.id ? " is-selected" : ""}`} onClick={() => guard(() => { setSelectedId(item.id); setSource(null); })}><FileText size={18} /><span><strong>{item.title}</strong><small>{statusLabel(item)}{item.filename ? ` · ${item.filename}` : ""}</small></span></button>)}</div>
           <div className="knowledge-pagination"><button type="button" disabled={!previousCursors.length || loading} onClick={() => { setCursor(previousCursors.at(-1) ?? null); setPreviousCursors((x) => x.slice(0, -1)); }}>上一页</button><span>第 {previousCursors.length + 1} 页</span><button type="button" disabled={!nextCursor || loading} onClick={() => { setPreviousCursors((x) => [...x, cursor]); setCursor(nextCursor); }}>下一页</button></div>
         </section>
-        <section className="knowledge-editor" aria-label="资料预览与确认">
+        <section key={selectedId} className="knowledge-editor" aria-label="资料预览与确认">
           {detailLoading ? <p role="status">正在读取资料…</p> : !detail ? <div className="knowledge-empty"><FileText size={28} /><p>选择一份资料，检查转换文本与版本。</p></div> : <>
-            <header className="knowledge-editor-heading"><div><h2>{detail.document.title}</h2><p>{statusLabel(detail.document)}{detail.document.filename ? ` · ${detail.document.filename}` : ""}</p></div><button type="button" disabled={busy || project?.archivedAtMs !== null} onClick={() => openForm("document-edit")}>改名 / 移动</button></header>
-            <div className="knowledge-actions"><button type="button" disabled={busy || project?.archivedAtMs !== null || detail.document.status === "deleted" || !detail.document.activeVersionId} onClick={() => guard(() => void updateStatus(detail.document.status === "disabled" ? "active" : "disabled"))}>{detail.document.status === "disabled" ? "重新启用" : "禁用资料"}</button><button type="button" disabled={busy || project?.archivedAtMs !== null || detail.document.status === "deleted"} onClick={() => setConfirmation({ text: "删除这份资料及其所有版本？删除后不再用于后续会议。", action: () => { setDirty(false); void updateStatus("deleted"); } })}>删除资料</button>{detail.document.sourceMeetingId ? <button type="button" onClick={() => guard(() => onOpenMeeting(detail.document.sourceMeetingId!))}>打开来源会议</button> : null}</div>
-            {job ? <div className="knowledge-job" role="status"><strong>{job.status === "queued" ? "等待转换" : job.status === "running" ? "正在转换" : job.status === "succeeded" ? "转换已完成" : job.status === "cancelled" ? "转换已取消" : "转换未完成"}</strong><span>{progressLabel(job.progress)}</span>{job.errorMessage ? <span>{job.errorMessage}</span> : null}{job.status === "failed" || job.status === "cancelled" ? <button type="button" disabled={busy} onClick={() => void act(async () => { setJob(await api.retryJob(job.id)); setDetailReload((x) => x + 1); refreshList(); })}>重试转换</button> : !inactiveJob(job) ? <button type="button" disabled={busy} onClick={() => void act(async () => { setJob(await api.cancelJob(job.id)); setDetailReload((x) => x + 1); refreshList(); })}>取消转换</button> : null}</div> : null}
+            <header className="knowledge-editor-heading"><div><h2>{detail.document.title}</h2><p>{statusLabel(detail.document)}{detail.document.filename ? ` · ${detail.document.filename}` : ""}</p></div><button type="button" disabled={busy || dirty || project?.archivedAtMs !== null} onClick={() => openForm("document-edit")}>改名 / 移动</button></header>
+            <div className="knowledge-actions"><button type="button" disabled={busy || project?.archivedAtMs !== null || detail.document.status === "deleted" || !detail.document.activeVersionId} onClick={() => guard(() => void updateStatus(detail.document.status === "disabled" ? "active" : "disabled"))}>{detail.document.status === "disabled" ? "重新启用" : "禁用资料"}</button><button type="button" disabled={busy || dirty || project?.archivedAtMs !== null || detail.document.status === "deleted"} onClick={() => setConfirmation({ text: "删除这份资料及其所有版本？删除后不再用于后续会议。", action: () => { setDirty(false); void updateStatus("deleted"); } })}>删除资料</button>{detail.document.sourceMeetingId ? <button type="button" onClick={() => guard(() => onOpenMeeting(detail.document.sourceMeetingId!))}>打开来源会议</button> : null}</div>
+            {job ? <div className="knowledge-job" role="status"><strong>{job.status === "queued" ? "等待转换" : job.status === "running" ? "正在转换" : job.status === "succeeded" ? "转换已完成" : job.status === "cancelled" ? "转换已取消" : "转换未完成"}</strong><span>{progressLabel(job.progress)}</span>{job.errorMessage ? <span>{job.errorMessage}</span> : null}{job.status === "failed" || job.status === "cancelled" ? <button type="button" disabled={busy || dirty} onClick={() => void act(async () => { setJob(await api.retryJob(job.id)); setDetailReload((x) => x + 1); refreshList(); })}>重试转换</button> : !inactiveJob(job) ? <button type="button" disabled={busy || dirty} onClick={() => void act(async () => { setJob(await api.cancelJob(job.id)); setDetailReload((x) => x + 1); refreshList(); })}>取消转换</button> : null}</div> : null}
             {["needs_ocr", "unavailable", "failed"].includes(detail.document.importStatus) ? <p className="knowledge-alert">{detail.document.importStatus === "needs_ocr" ? "这份 PDF 没有可提取的文字，可能是扫描件。请提供文字版文件，或将识别出的内容粘贴为文本资料。" : detail.document.importStatus === "unavailable" ? "当前未能使用该格式的转换能力。请稍后重试，或改用 TXT / MD 文本。" : "文件转换失败。可以重试，或改用文字版文件。"}</p> : null}
             {version ? <>{previewSourceStale ? <p className="knowledge-alert" role="alert">这版资料的原来源已修改或删除，不能确认使用。请回到来源笔记或会议核对并重新入库，旧版保留供比较。</p> : null}
               <label className="knowledge-version-select">查看版本<select aria-label="查看资料版本" value={version.id} onChange={(e) => selectVersion(e.target.value)}>{!versions.some((x) => x.id === version.id) ? <option value={version.id}>第 {version.number} 版</option> : null}{versions.map((x) => <option key={x.id} value={x.id}>第 {x.number} 版 · {x.id === detail.document.activeVersionId ? "当前确认版" : x.confirmedAtMs !== null ? "历史确认版" : "待确认"}</option>)}</select>{moreVersions ? <button type="button" disabled={busy} onClick={() => void act(async () => { const page = await api.listVersions(detail.document.id, Math.min(...versions.map((x) => x.number))); setVersions((x) => [...x, ...page.items]); setMoreVersions(page.hasMore); })}>更早版本</button> : null}</label>
@@ -284,6 +343,15 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
       {form === "text" ? <><label>资料类型<select aria-label="文本资料类型" value={manualKind} onChange={(e) => setManualKind(e.target.value as "note" | "meeting_document")}><option value="note">文本资料</option><option value="meeting_document">已修正会议文稿</option></select></label>{manualKind === "meeting_document" ? <label>来源会议编号（可选）<input aria-label="来源会议编号（可选）" value={sourceMeetingId} onChange={(e) => setSourceMeetingId(e.target.value)} /></label> : null}<label>资料正文<textarea aria-label="资料正文" value={text} onChange={(e) => setText(e.target.value)} /></label></> : null}
       <div className="knowledge-actions"><button type="button" disabled={busy} onClick={() => setForm(null)}>取消</button><button type="submit" className="knowledge-primary" disabled={busy || !formValid}>{busy ? "正在保存…" : form === "file" ? "开始导入" : "保存"}</button></div>
     </form></section></div> : null}
+    {conflict ? <DraftConflictDialog
+      title="资料版本冲突"
+      local={content}
+      latest={conflict.version.content}
+      saveLabel="另存我的修改为草稿"
+      onKeepLocal={() => void save(false, conflict)}
+      onUseLatest={() => adoptLatest(conflict)}
+      onCancel={() => setConflict(null)}
+    /> : null}
     {confirmation ? <div className="knowledge-modal-backdrop"><section role="dialog" aria-modal="true" aria-label="确认操作" className="knowledge-modal"><h2>确认操作</h2><p>{confirmation.text}</p><div className="knowledge-actions"><button type="button" onClick={() => setConfirmation(null)}>取消</button><button type="button" className="knowledge-primary" onClick={() => { const action = confirmation.action; setConfirmation(null); action(); }}>继续</button></div></section></div> : null}
   </div>;
 }

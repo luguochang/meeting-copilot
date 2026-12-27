@@ -147,6 +147,274 @@
   color: var(--tt-ink-muted);
 }
 
+/* Match the other drawers: one inset per header, body and action bar. */
+.provider-settings-dialog {
+  padding: 0;
+}
+
+.provider-settings-dialog:has(.provider-clear-confirm) .provider-diagnostics .danger-text-button {
+  display: none;
+}
+
+.provider-settings-dialog select,
+.meeting-preflight-dialog select {
+  appearance: none;
+  background-image: var(--tt-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 14px;
+  padding-inline-end: 34px;
+}
+
+.preflight-ai-context {
+  align-items: start;
+}
+
+.preflight-ai-context :is(select, input) {
+  min-height: 38px;
+}
+
+.preflight-system-audio-summary .preflight-field-group {
+  flex: 1;
+  min-width: 0;
+}
+
+.preflight-system-audio-summary .secondary-button,
+.data-governance-dialog .settings-discard-confirm .secondary-button {
+  background: var(--tt-surface);
+  box-shadow: var(--tt-shadow-xs);
+}
+
+.preflight-system-audio-summary .secondary-button:hover:not(:disabled),
+.data-governance-dialog .settings-discard-confirm .secondary-button:hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+}
+
+.preflight-source-segmented button:not(.is-selected):not(:disabled) {
+  color: var(--tt-ink);
+}
+
+.provider-connection > div > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.provider-settings-actions .provider-feedback {
+  min-width: 0;
+  max-height: 15dvh;
+  margin: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.provider-feature-row > button {
+  margin-top: 8px;
+}
+
+/* Diagnostics has a different reading order from the optional model pair. */
+.provider-settings-body,
+.provider-diagnostics > .provider-advanced-fields {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.provider-settings-form .provider-advanced-fields > label:first-child {
+  grid-column: 1 / -1;
+}
+
+.provider-settings-form :is(label, input, select),
+.provider-diagnostics > .provider-advanced-fields > * {
+  min-width: 0;
+}
+
+.provider-diagnostics > .provider-advanced-fields {
+  gap: 14px;
+  padding: 2px 0 16px;
+}
+
+.provider-diagnostics [role="status"] {
+  padding: 10px 14px;
+  border-radius: var(--tt-radius-md);
+  background: var(--tt-warning-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.provider-diagnostics .provider-realtime-ready {
+  background: var(--tt-success-soft);
+}
+
+.provider-lane-status {
+  padding: 14px 16px 6px;
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: var(--tt-radius-lg);
+  font-size: 13px;
+}
+
+.provider-lane-status .provider-settings-note {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.provider-lane-status dl {
+  gap: 0;
+  margin-top: 10px;
+}
+
+.provider-lane-status dl > div {
+  grid-template-columns: 96px minmax(0, 1fr);
+  border-top: 1px solid var(--tt-line);
+  color: var(--tt-ink-secondary);
+}
+
+.provider-lane-status dd strong {
+  color: var(--tt-ink);
+  font-weight: 600;
+}
+
+.provider-usage-summary {
+  padding: 12px 14px;
+  border-radius: var(--tt-radius-md);
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.provider-usage-summary strong {
+  color: var(--tt-ink);
+  font-size: 13px;
+}
+
+.provider-diagnostics .danger-text-button {
+  min-height: 38px;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-danger-soft);
+  color: var(--danger-strong);
+  font-size: 13px;
+}
+
+.provider-diagnostics .danger-text-button:hover:not(:disabled) {
+  border-color: var(--tt-danger-border);
+}
+
+.provider-settings-actions :is(.provider-clear-confirm, .provider-close-confirm) {
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--tt-radius-md);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.provider-settings-actions :is(.provider-clear-confirm, .provider-close-confirm) button {
+  min-height: 34px;
+  padding-inline: 12px;
+  border-radius: var(--tt-radius-pill);
+  font-size: 12px;
+}
+
+.provider-settings-body :is(.provider-feedback, .inline-warning) {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the body as the sole scroll region while the footer stays reachable. */
+.meeting-preflight-body,
+.provider-settings-body,
+.data-governance-body,
+.import-recording-body {
+  min-width: 0;
+  min-height: 0;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.meeting-preflight-body .knowledge-scope-picker {
+  margin: 0;
+  border: 0;
+  padding: 4px 16px 16px;
+}
+
+.preflight-optional-settings > summary span {
+  flex: none;
+}
+
+.preflight-optional-settings > summary small {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.meeting-preflight-body :is(.preflight-status, .preflight-correction-result),
+.import-recording-body .import-file-summary strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.import-file-summary > svg {
+  flex-shrink: 0;
+}
+
+.import-file-readiness,
+.data-governance-dialog .deletion-warning {
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.import-file-readiness p {
+  margin: 0 0 8px;
+}
+
+.import-recording-dialog {
+  overflow: hidden;
+}
+
+.import-recording-dialog .import-recording-actions {
+  flex-shrink: 0;
+}
+
+@media (min-width: 761px) {
+  .provider-settings-dialog,
+  .meeting-preflight-dialog {
+    height: min(88dvh, 700px);
+  }
+
+  .data-governance-dialog .settings-discard-confirm {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 600px) {
+  .provider-features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .provider-lane-status dl > div {
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .provider-settings-actions :is(.provider-clear-confirm, .provider-close-confirm) span {
+    flex-basis: 100%;
+  }
+
+  .import-recording-actions {
+    flex-wrap: wrap;
+  }
+
+  .meeting-preflight-body,
+  .provider-settings-body,
+  .import-recording-body,
+  .data-governance-body {
+    padding: 14px 16px;
+  }
+}
+
 /* ==========================================================================
    Local Capabilities — macOS System Settings Style (Full-Width Scroll!)
    ========================================================================== */
@@ -491,6 +759,7 @@
 }
 
 .product-app--knowledge .knowledge-view-tabs button {
+  font-weight: 600;
   border: 0;
   border-radius: var(--tt-radius-pill);
   background: transparent;
@@ -498,13 +767,11 @@
   padding: 6px 16px;
   min-height: 32px;
   font-size: 13px;
-  font-weight: 500;
 }
 
 .product-app--knowledge .knowledge-view-tabs button[aria-pressed="true"] {
   background: #ffffff;
   color: var(--tt-ink);
-  font-weight: 600;
   box-shadow: 0 1px 4px rgb(0 0 0 / 8%);
 }
 
@@ -763,6 +1030,7 @@
 }
 
 .product-app--knowledge .project-workspace nav button {
+  font-weight: 600;
   border: 0;
   border-radius: var(--tt-radius-pill);
   background: transparent;
@@ -774,7 +1042,6 @@
 .product-app--knowledge .project-workspace nav button[aria-pressed="true"] {
   background: #ffffff;
   color: var(--tt-ink);
-  font-weight: 600;
   box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
 }
 

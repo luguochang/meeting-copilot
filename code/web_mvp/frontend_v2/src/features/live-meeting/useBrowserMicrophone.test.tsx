@@ -301,6 +301,43 @@ describe("useBrowserMicrophone", () => {
     expect(socket.close).toHaveBeenCalledOnce();
   });
 
+  it("shows a recording in progress while the accepted stream buffers the first words", async () => {
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const socket = await startAndOpen(() => result.current.start("rec_cold"));
+    act(() => {
+      socket.message({ event_type: "asr_starting" });
+      FakeAudioContext.latest!.processor.emit(new Float32Array(9_600).fill(0.2));
+    });
+    expect(socket.send).toHaveBeenCalledWith(expect.any(ArrayBuffer));
+    expect(result.current.state).toMatchObject({ phase: "recording", asrReady: false, bufferingAudio: true });
+    act(() => socket.message({ event_type: "asr_ready", ready: true }));
+    expect(result.current.state).toMatchObject({ phase: "recording", asrReady: true, bufferingAudio: false });
+  });
+
+  it("keeps sending audio when the recognizer switches to recording only", async () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useBrowserMicrophone({ asrReadyTimeoutMs: 100 }));
+    const socket = await startAndOpen(() => result.current.start("rec_pending_asr"));
+    act(() => {
+      socket.message({ event_type: "asr_starting" });
+      socket.message({ event_type: "asr_recording_only", error_code: "asr_ready_buffer_overflow", ready: false });
+      FakeAudioContext.latest!.processor.emit(new Float32Array(9_600).fill(0.2));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(socket.send).toHaveBeenCalledWith(expect.any(ArrayBuffer));
+    expect(result.current.state).toMatchObject({
+      phase: "recording", recordingOnly: true, asrReady: false, statusMessage: "录音中，转写待补",
+    });
+    await act(async () => {
+      const saving = result.current.end();
+      expect(socket.send).toHaveBeenLastCalledWith("END");
+      socket.message({ event_type: "end_of_stream" });
+      await saving;
+    });
+    expect(result.current.state.phase).toBe("ended");
+  });
+
   it("reconnects when a WebSocket opens but never reports ASR ready", async () => {
     vi.useFakeTimers();
     const { result } = renderHook(() => useBrowserMicrophone({
@@ -393,5 +430,117 @@ describe("useBrowserMicrophone", () => {
 
     expect(stream.track.stop).toHaveBeenCalled();
     expect(FakeAudioContext.latest!.close).toHaveBeenCalled();
+  });
+
+
+  it.each(["disconnect", "timeout", "partial", "no-proof", "send-failed", "bad-samples"])(
+    "does not claim a safe recording on %s and keeps confirmed duration",
+    async (reason) => {
+      vi.useFakeTimers();
+      const { result } = renderHook(() => useBrowserMicrophone({ endTimeoutMs: 100 }));
+      const socket = await startAndOpen(() => result.current.start("rec_receipt"));
+      act(() => {
+        socket.message({ event_type: "asr_ready", ready: true, supports_end_samples: true });
+        FakeAudioContext.latest!.processor.emit(new Float32Array(32_000).fill(.2));
+        socket.message({ event_type: "recording_progress", confirmed_duration_ms: 1000, persisted_samples: 16000 });
+        if (reason === "disconnect") socket.close();
+        if (reason === "send-failed") socket.send.mockImplementationOnce(() => { throw new Error("send failed"); });
+      });
+      await act(async () => {
+        const saving = result.current.end();
+        if (reason === "partial") socket.message({
+          event_type: "end_of_stream", audio_status: "partial", recording_saved: false,
+          confirmed_duration_ms: 1000, gaps: [{ start_ms: 1000, end_ms: 2000, reason: "stream_interrupted" }],
+        });
+        if (reason === "bad-samples") socket.message({
+          event_type: "end_of_stream", audio_status: "saved", recording_saved: true,
+          confirmed_duration_ms: 1000, persisted_samples: 16000, received_samples: 32000,
+        });
+        if (reason === "no-proof") socket.message({ event_type: "end_of_stream" });
+        await vi.advanceTimersByTimeAsync(101);
+        await saving;
+      });
+      expect(result.current.state.statusMessage).not.toContain("安全封存");
+      expect(result.current.state.statusMessage).toMatch(/已确认保存.*00:01/);
+      expect(result.current.state.statusMessage).toMatch(/可能缺失.*00:01.*00:02/);
+      expect(result.current.state.statusMessage).toContain("回放");
+      expect(stream.track.stop).toHaveBeenCalled();
+    },
+  );
+
+  it("sends actual sample count including the tail and accepts only a matching ACK", async () => {
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const socket = await startAndOpen(() => result.current.start("rec_verified"));
+    await act(async () => {
+      socket.message({ event_type: "asr_transport_ready", supports_end_samples: true });
+      FakeAudioContext.latest!.processor.emit(new Float32Array(8400).fill(.2));
+      const saving = result.current.end();
+      socket.message({ event_type: "end_of_stream", audio_status: "saved", recording_saved: true,
+        confirmed_duration_ms: 525, received_samples: 8400, persisted_samples: 8400, gaps: [] });
+      await saving;
+    });
+    expect(JSON.parse(socket.send.mock.calls.at(-1)?.[0])).toEqual({ command: "END", sent_samples: 8400 });
+    expect(result.current.state.statusMessage).toContain("安全封存");
+  });
+
+  it("requeues unsent audio, scopes END to the new socket and retains the earlier gap warning", async () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const first = await startAndOpen(() => result.current.start("rec_send_retry"));
+    act(() => {
+      FakeAudioContext.latest!.processor.emit(new Float32Array(16_000).fill(.2));
+      first.send.mockImplementationOnce(() => { throw new Error("transport down"); });
+      FakeAudioContext.latest!.processor.emit(new Float32Array(1600).fill(.1));
+    });
+    expect(result.current.state.phase).toBe("reconnecting");
+    await act(() => vi.advanceTimersByTimeAsync(501));
+    const next = FakeWebSocket.latest!;
+    await act(async () => {
+      next.open();
+      next.message({ event_type: "asr_ready", ready: true, supports_end_samples: true });
+      const saving = result.current.end();
+      next.message({ event_type: "end_of_stream", audio_status: "saved", recording_saved: true,
+        confirmed_duration_ms: 100, received_samples: 1600, persisted_samples: 1600, gaps: [] });
+      await saving;
+    });
+    expect(next.send.mock.calls[0][0].byteLength).toBe(6400);
+    expect(JSON.parse(next.send.mock.calls.at(-1)?.[0])).toEqual({ command: "END", sent_samples: 1600 });
+    expect(result.current.state.statusMessage).not.toContain("安全封存");
+    expect(result.current.state.statusMessage).toContain("可能缺失");
+  });
+
+  it.each([false, true])("reports overflow separately from transmitted samples, reconnected=%s", async (reconnect) => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const socket = await startAndOpen(() => result.current.start("rec_overflow"));
+    act(() => {
+      socket.message({ event_type: "asr_ready", ready: true, supports_end_samples: true });
+      FakeAudioContext.latest!.processor.emit(new Float32Array(16_000).fill(.1));
+      socket.message({ event_type: "recording_progress", confirmed_duration_ms: 1000, persisted_samples: 16_000 });
+      if (reconnect) socket.close();
+      else socket.bufferedAmount = 3 * 1024 * 1024;
+      FakeAudioContext.latest!.processor.emit(new Float32Array(455 * 1600).fill(.2));
+    });
+    expect(result.current.state.droppedFrames).toBe(5);
+    if (reconnect) await act(() => vi.advanceTimersByTimeAsync(501));
+    const current = FakeWebSocket.latest!;
+    const offset = reconnect ? 0 : 1000;
+    const samples = (45000 + offset) * 16;
+    const gap = { start_ms: offset, end_ms: offset + 500, reason: "browser_queue_overflow" };
+    await act(async () => {
+      if (reconnect) {
+        current.open();
+        current.message({ event_type: "asr_ready", ready: true, supports_end_samples: true });
+      }
+      const saving = result.current.end();
+      current.message({ event_type: "end_of_stream", audio_status: "partial", recording_saved: false,
+        received_samples: samples, persisted_samples: samples, gaps: [gap] });
+      await saving;
+    });
+    expect(JSON.parse(current.send.mock.calls.at(-1)?.[0])).toEqual({
+      command: "END", sent_samples: samples, client_gaps: [gap],
+    });
+    expect(result.current.state.confirmedDurationMs).toBe(46000);
+    expect(result.current.state.statusMessage).toContain("可能缺失区间：00:01–00:01.500。");
   });
 });

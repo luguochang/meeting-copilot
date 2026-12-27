@@ -543,3 +543,44 @@ it.each([2, 3])("creates pending project candidates only from the exact current 
   if (sourceVersion === 2) await waitFor(() => expect(projectApi.createProposal).toHaveBeenCalledWith("project", [{ action: "create", type: "decision", text: candidate.text, status: "active", sourceRefs: [source] }], 7, "meeting-1"));
   else { await waitFor(() => expect(props.onMessage).toHaveBeenCalledWith(expect.stringContaining("会议事项已更新"))); expect(projectApi.createProposal).not.toHaveBeenCalled(); }
 });
+
+it("delivery P0 never restores a completed question when notes refresh fails", async () => {
+  const answer = assistantMessage();
+  const api = { getAskThreads: vi.fn().mockResolvedValue([]), getChapters: vi.fn().mockResolvedValue([]),
+    listNotes: vi.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error("本地笔记读取失败")).mockResolvedValue([]),
+    askMeeting: vi.fn().mockResolvedValue({ threadId: "thread-1", message: answer }) } as unknown as MeetingApi;
+  const onMessage = vi.fn();
+  render(<AiWorkspace {...knowledgeProps(api)} onMessage={onMessage} />);
+  fireEvent.click(screen.getByRole("tab", { name: "询问 AI" }));
+  const input = screen.getByPlaceholderText("询问决策、风险、上下文或下一步");
+  fireEvent.change(input, { target: { value: "谁负责发布？" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送问题" }));
+  const refresh = await screen.findByRole("button", { name: "重新加载回答" });
+  expect(input).toHaveValue("");
+  fireEvent.click(refresh);
+  await waitFor(() => expect(api.getAskThreads).toHaveBeenCalledTimes(3));
+  expect(api.listNotes).toHaveBeenCalledTimes(2);
+  expect(api.askMeeting).toHaveBeenCalledOnce();
+});
+
+it("delivery P0 reconciles a completed answer when the response stream breaks and notes stay unavailable", async () => {
+  const question = "谁负责最终上线？";
+  const answer = assistantMessage();
+  const api = {
+    getAskThreads: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ threadId: "thread-1",
+      title: "答复", messages: [{ ...answer, messageId: "user-1", role: "user", content: question }, answer] }]),
+    getChapters: vi.fn().mockResolvedValue([]),
+    listNotes: vi.fn().mockResolvedValueOnce([]).mockRejectedValue(new Error("笔记加载失败")),
+    askMeeting: vi.fn().mockRejectedValue(new TypeError("network stream failed")),
+  } as unknown as MeetingApi;
+  const onMessage = vi.fn();
+  render(<AiWorkspace {...knowledgeProps(api)} onMessage={onMessage} />);
+  fireEvent.click(screen.getByRole("tab", { name: "询问 AI" }));
+  const input = screen.getByPlaceholderText("询问决策、风险、上下文或下一步");
+  fireEvent.change(input, { target: { value: question } });
+  fireEvent.click(screen.getByRole("button", { name: "发送问题" }));
+  expect(await screen.findByText(answer.content)).toBeVisible();
+  expect(input).toHaveValue("");
+  expect(api.askMeeting).toHaveBeenCalledOnce();
+  expect(onMessage).toHaveBeenCalledWith("AI 回答已保存");
+});

@@ -29,7 +29,8 @@ import type { MeetingAttachmentSourceEvidence } from "../../domain/events";
 import { MeetingAttachments } from "./MeetingAttachments";
 import { persistMaterialStartAttempt, readMaterialStartAttempt, type MaterialStartAttempt } from "./materialStartAttempt";
 import type { MeetingApi } from "../../api/client";
-import { ApiError, checkAsrCapturePreparation } from "../../api/client";
+import { beginAttempt, definiteRejection, importWithReceipt, meetingStore } from "./meetingAttempts";
+import { ApiError, HttpMeetingApi, checkAsrCapturePreparation } from "../../api/client";
 import type { MeetingEventTransport } from "../../api/eventTransport";
 import { motionAwareScrollBehavior } from "../../app/motion";
 import { useMeetingProjection } from "../../app/useMeetingProjection";
@@ -114,6 +115,7 @@ function reviewIndicator(job: ReviewJob | undefined, name: string, waiting: stri
   const display = (state: RuntimeIndicator["state"], label: string) => ({ state, label, detail, level: null });
   if (!job) return display("idle", waiting);
   if (job.status === "succeeded") return display("idle", `${name}已完成`);
+  if (job.errorClass === "post_meeting_source_ineligible" && job.retryable !== true) return display("paused", "请核对会议文字");
   if (job.status === "failed") return display("error", `${name}失败`);
   if (job.status === "cancelled") return display("paused", `${name}${job.errorClass === "deadline_exceeded" ? "超时" : "已取消"}`);
   if (job.status === "unknown") return display("unknown", `${name}状态未知`);
@@ -423,10 +425,14 @@ export function LiveMeetingWorkbench({
     if (startCheckPending.current) return;
     startCheckPending.current = true;
     setStarting(true);
+    let plainAttempt: ReturnType<typeof beginAttempt> | undefined;
     let activeMeetingId: string | undefined | null;
     try {
       await checkAsrCapturePreparation(preparation.correctionMode);
-      activeMeetingId = startAttempt.current?.meetingId ?? meetingId ?? onCreateMeeting?.();
+      if (!meetingId && !materialSet && !startAttempt.current && onCreateMeeting) {
+        plainAttempt = beginAttempt(["create", meetingStore(api), preparation.title?.trim(), preparation.inputSource], onCreateMeeting);
+      }
+      activeMeetingId = startAttempt.current?.meetingId ?? meetingId ?? plainAttempt?.id ?? onCreateMeeting?.();
     } catch (error) {
       startCheckPending.current = false;
       setStarting(false);
@@ -447,6 +453,10 @@ export function LiveMeetingWorkbench({
     try {
       if (!startAttempt.current?.created) {
         if (hasMaterials && startAttempt.current) await api.createMeeting(activeMeetingId, startAttempt.current.title, startAttempt.current.inputSource, undefined, { materialSetId: startAttempt.current.setId, expectedMaterialSetRevision: startAttempt.current.setRevision, idempotencyKey: startAttempt.current.key });
+        else if (plainAttempt && api instanceof HttpMeetingApi) {
+          await api.createMeeting(activeMeetingId, preparation.title ?? null, preparation.inputSource, undefined,
+            { idempotencyKey: plainAttempt.id });
+        }
         else await api.createMeeting(activeMeetingId, preparation.title ?? null, preparation.inputSource);
         if (startAttempt.current) { startAttempt.current.created = true; persistMaterialStartAttempt(startAttempt.current); }
       }
@@ -465,11 +475,13 @@ export function LiveMeetingWorkbench({
         inputDeviceId: preparation.inputDeviceId,
         inputSource: preparation.inputSource,
       });
+      plainAttempt?.finish();
       onMeetingStarted?.(activeMeetingId);
       startRecoveryConsumed.current = true; persistMaterialStartAttempt(null); setStartRecovery(null);
       setPreflightOpen(false);
       setMessage("会议已开始");
     } catch (error) {
+      if (!meetingCreated && definiteRejection(error)) plainAttempt?.finish();
       const profileLockedOnServer = error instanceof ApiError && error.status === 409 && (error.body as { detail?: { error?: string } } | null)?.detail?.error === "live_analysis_profile_locked";
       const captureError = profileLockedOnServer ? "本场已产生录音或会议文字，不能切换帮助方式。正在重新读取原设置，请沿用本场方式继续。" : error instanceof Error ? error.message : "声音采集启动失败";
       if (profileLockedOnServer) { setProfileReload((value) => value + 1); void actions.refresh(); }
@@ -485,9 +497,10 @@ export function LiveMeetingWorkbench({
           persistMaterialStartAttempt(startAttempt.current);
         } catch { /* Keep the original attempt if its outcome is not confirmed. */ }
       }
-      if (createdFromList && meetingCreated && !hasMaterials) {
+      if (createdFromList && meetingCreated && !hasMaterials && !plainAttempt?.replay) {
         try {
           await api.deleteMeeting(activeMeetingId);
+          plainAttempt?.finish();
           startAttempt.current = null;
           persistMaterialStartAttempt(null);
         } catch (rollbackError) {
@@ -623,7 +636,7 @@ export function LiveMeetingWorkbench({
           open={importDialogOpen}
           onClose={() => setImportDialogOpen(false)}
           onImport={async (file, title, deferTranscription) => {
-            return deferTranscription ? api.importRecording(file, title, undefined, true) : api.importRecording(file, title);
+            return importWithReceipt(api, file, title, deferTranscription);
           }}
           onReadImportJob={async (importMeetingId) => (await api.getSnapshot(importMeetingId)).importJob ?? null}
           onRetryImport={(importMeetingId) => api.retryImportJob(importMeetingId)}
@@ -742,12 +755,17 @@ export function LiveMeetingWorkbench({
     : null;
   const aiCapabilities = state.runtime.ai.capabilities ?? {};
   const ownTranscriptIndicator = aiCapabilities.transcript;
-  const asrIndicator: RuntimeIndicator = transcriptBackfill?.status === "running"
+  const recordingOnly = !meetingEnded && captureBelongsToMeeting && microphone.state.recordingOnly;
+  const asrIndicator: RuntimeIndicator = recordingOnly
+    ? { state: "paused", reason: "asr_recording_only", label: "待补", level: null, detail: "本场继续录音，可在结束后补转写。" }
+    : !meetingEnded && captureBelongsToMeeting && microphone.state.bufferingAudio
+      ? { state: "busy", reason: "asr_buffering", label: "引擎加载中", level: null, detail: "正在缓存开头的音频，语音引擎就绪后会按顺序转写。" }
+      : transcriptBackfill?.status === "running"
     ? { state: "busy", label: "补齐中", level: null, detail: "正在补齐中断处会议文字" }
     : meetingEnded
       ? { state: "idle", label: "已完成", level: null, detail: null }
       : state.connection === "offline"
-        ? { state: "error", label: "已断开", level: null, detail: "实时识别连接已中断，录音仍会保存" }
+        ? { state: "error", label: "已断开", level: null, detail: "实时识别连接已中断，请核对录音保存情况" }
         : state.connection === "connecting" || state.connection === "reconnecting"
           ? { state: "busy", label: "连接中", level: null, detail: null }
           : ownTranscriptIndicator ?? { state: "active", label: "实时识别", level: null, detail: null };
@@ -766,10 +784,17 @@ export function LiveMeetingWorkbench({
     realtime_suggestions: coachWaitingForTranscript
       ? { ...reportedCoachRuntime, state: "paused" as const, label: "教练等待确认文字", detail: "录音与识别草稿仍保留，尚无已确认文字可供现场分析。" }
       : reportedCoachRuntime,
-    minutes: reviewIndicator(state.reviewJobs.minutes, "纪要", meetingEnded ? "纪要待开始" : "会中待命"),
-    index: reviewIndicator(state.reviewJobs.index, "索引", "索引待开始"),
+    minutes: reviewIndicator(state.reviewJobs.minutes, "纪要", meetingEnded ? "纪要未安排" : "会中待命"),
+    index: reviewIndicator(state.reviewJobs.index, "索引", meetingEnded ? "索引未安排" : "索引待开始"),
   };
-  const captureHealth = captureHealthSummary(sessionState, inputIndicator, asrIndicator, llmIndicator);
+  // A review snapshot covers all connections, including the interrupted one.
+  const reviewHasReceipt = meetingEnded && Boolean(state.diagnostics.recording_integrity);
+  const recordingWarning = !reviewHasReceipt && !importedRecording && microphone.state.captureMeetingId === meetingId
+    ? microphone.state.recordingWarning : null;
+  const hasRecordingGap = Boolean(recordingWarning || state.audio.status === "partial_failure");
+  const captureHealth = hasRecordingGap
+    ? { state: "error", label: meetingEnded ? "会议已结束" : "收音异常", aiLabel: "录音待核对" }
+    : captureHealthSummary(sessionState, inputIndicator, asrIndicator, llmIndicator);
   const totalSegmentCount = state.archivedSegmentCount + state.segments.length;
   const isActivelyRecording = !meetingEnded && localCaptureActive && microphone.state.phase === "recording";
 
@@ -817,7 +842,7 @@ export function LiveMeetingWorkbench({
         </nav>
       ) : null}
       <ProductNavigation active="live" onOpenMeetings={onBackToMeetings} onOpenNotes={onOpenNotes} onOpenCapabilities={onOpenCapabilities} onOpenKnowledge={onOpenKnowledge} activeMeeting={activeMeeting} onOpenActiveMeeting={onOpenActiveMeeting} />
-      <div className={`workbench-shell${nativeSystemAudioHealth || transcriptBackfill || canStartCapture || otherMeetingCapturing || remoteCaptureActive || (!meetingEnded && localCaptureActive) ? " workbench-shell--status-band" : ""}`}>
+      <div className={`workbench-shell${recordingWarning || nativeSystemAudioHealth || (!meetingEnded && transcriptBackfill) || canStartCapture || otherMeetingCapturing || remoteCaptureActive || (!meetingEnded && localCaptureActive) ? " workbench-shell--status-band" : ""}`}>
       <header className="app-header">
         <div className="meeting-identity">
           {onBackToMeetings ? (
@@ -832,7 +857,7 @@ export function LiveMeetingWorkbench({
             </button>
           ) : null}
           <BrandMark />
-          <div>
+          <div className="meeting-title-display">
             <span className="brand-name">言迹 Talktrace</span>
               <MeetingTitleEditor
                 meetingId={meetingId}
@@ -909,7 +934,7 @@ export function LiveMeetingWorkbench({
         </div>
       </header>
 
-      {nativeSystemAudioHealth || transcriptBackfill || canStartCapture || otherMeetingCapturing || remoteCaptureActive || (!meetingEnded && localCaptureActive) ? (
+      {recordingWarning || nativeSystemAudioHealth || (!meetingEnded && transcriptBackfill) || canStartCapture || otherMeetingCapturing || remoteCaptureActive || (!meetingEnded && localCaptureActive) ? (
         <div className="meeting-status-bands">
         {!meetingEnded && localCaptureActive ? (
           <div
@@ -947,7 +972,7 @@ export function LiveMeetingWorkbench({
               <span className="live-telemetry__sep" aria-hidden="true">|</span>
               <span className="live-telemetry__item live-telemetry__time">
                 <Clock3 size={13} aria-hidden="true" />
-                已录 {formatElapsed(elapsedMs)}
+                {recordingWarning ? "采集计时" : "已录"} {formatElapsed(elapsedMs)}
               </span>
               <span className="live-telemetry__sep" aria-hidden="true">|</span>
               <span className="live-telemetry__item">
@@ -963,6 +988,12 @@ export function LiveMeetingWorkbench({
                 运行详情
               </button>
             </div>
+          </div>
+        ) : null}
+        {recordingWarning ? (
+          <div className="capture-inactive-status" role="alert">
+            <AlertCircle size={17} aria-hidden="true" />
+            <div><strong>录音待核对</strong><span>{recordingWarning}</span></div>
           </div>
         ) : null}
         {canStartCapture ? (
@@ -1019,8 +1050,8 @@ export function LiveMeetingWorkbench({
             </div>
           </div>
         ) : null}
-        <TranscriptRecoveryStatus diagnostic={state.diagnostics.transcript_backfill ?? state.diagnostics.transcriptBackfill}
-          audioAvailable={Boolean(state.audioDetail?.assembled && state.audioDetail.playbackUrl)} />
+        {!meetingEnded ? <TranscriptRecoveryStatus diagnostic={state.diagnostics.transcript_backfill ?? state.diagnostics.transcriptBackfill}
+          audioAvailable={Boolean(state.audioDetail?.assembled && state.audioDetail.playbackUrl)} /> : null}
         {nativeSystemAudioHealth ? (
           <div className="native-capture-health" role="status" aria-live="polite" aria-label="系统音频分层健康状态">
           <span data-ready={nativeSystemAudioHealth.transportReady}>
@@ -1130,6 +1161,7 @@ export function LiveMeetingWorkbench({
               archivedSegmentCount={state.archivedSegmentCount}
               activePartial={partial}
               connection={state.connection}
+              recordingOnly={recordingOnly}
               aiIndicator={state.runtime.ai}
               speakers={state.speakers}
               onRenameSpeaker={actions.renameSpeaker}

@@ -468,3 +468,15 @@ describe("MeetingHistory", () => {
     expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
   });
 });
+
+it("delivery P0 gives incomplete and empty recordings priority over stale job status", async () => {
+  const pending = { ...meeting("empty", "空会", 1000), hasMinutes: false, audioStatus: "saved",
+    segmentCount: 0, reviewJobs: { minutes: { status: "running" } } };
+  const rows = [pending, { ...pending, meetingId: "gap", title: "缺口", audioStatus: "partial_failure" }];
+  const api = { listMeetingsPage: vi.fn().mockResolvedValue({ meetings: rows, hasMore: false }),
+    listMeetings: vi.fn().mockResolvedValue({ meetings: rows }) } as unknown as MeetingApi;
+  render(<MeetingHistory api={api} onOpenMeeting={vi.fn()} />);
+  expect(await screen.findByText("仅有录音 · 暂无文字")).toBeVisible();
+  expect(screen.getByText("录音不完整 · 请核对")).toBeVisible();
+  expect(screen.queryByText("会后整理中")).toBeNull();
+});

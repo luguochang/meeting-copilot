@@ -69,6 +69,9 @@ export function captureHealthSummary(
   if (sessionState === "paused") return { state: "paused", label: "录音已暂停", aiLabel };
   if (sessionState === "preparing") return { state: "busy", label: "正在准备采集", aiLabel };
   if (sessionState === "idle") return { state: "idle", label: "尚未开始录音", aiLabel };
+  if (sessionState === "capturing" && asr.reason === "asr_recording_only") {
+    return { state: "paused", label: "录音中，转写待补", aiLabel };
+  }
   const originalSaved = asr.reason === "asr_original_saved";
   if (!originalSaved && ["paused", "error", "offline"].includes(asr.state) && !["error", "offline"].includes(input.state)) {
     return { state: "paused", label: sessionState === "capturing_elsewhere" ? "另一窗口录音 · 文字待恢复" : "录音继续 · 文字待恢复", aiLabel };

@@ -245,6 +245,30 @@
 .meeting-view-panel--coach {
   background: var(--tt-sidebar);
   border-left: 1px solid var(--tt-line);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* Let the collapse control take its own row, outside the scrollable workspace. */
+@media (min-width: 981px) {
+  .meeting-grid.meeting-split-pane {
+    grid-template-columns: minmax(0, calc(var(--transcript-share) - 4px)) 8px minmax(360px, 1fr);
+  }
+
+  .meeting-view-panel--coach {
+    display: grid;
+  }
+
+  /* Feedback must leave the composer and its retry actions clickable. */
+  .product-app--live .toast {
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+}
+
+.meeting-view-panel--coach.is-selected {
+  display: grid;
 }
 
 .meeting-ai-collapse-bar {
@@ -342,6 +366,8 @@
 }
 
 .ai-workspace {
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   background: var(--tt-sidebar);
 }
 
@@ -371,6 +397,200 @@
   box-shadow: 0 1px 4px rgb(0 0 0 / 8%);
 }
 
+.meeting-context-panel,
+.ask-ai-panel {
+  grid-template-columns: minmax(0, 1fr);
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+
+.meeting-context-panel .knowledge-scope-documents label {
+  display: flex;
+  align-items: flex-start;
+}
+
+.meeting-context-panel input[type="checkbox"] {
+  width: auto;
+  flex: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+
+.meeting-context-panel .knowledge-scope-documents label > span {
+  color: var(--tt-ink);
+  font-size: 13px;
+}
+
+.meeting-context-panel .knowledge-actions button {
+  min-height: 32px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  color: var(--tt-ink);
+  background: var(--tt-bg);
+  font-size: 12px;
+}
+
+.meeting-context-panel .knowledge-actions button:hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+}
+
+/* Thread selector, recent discussion, message history, composer. */
+.ask-ai-panel {
+  grid-template-rows: auto auto minmax(96px, 1fr) auto;
+  padding: 0 8px 10px 16px;
+  overflow-y: auto;
+}
+
+.ask-ai-panel .recent-context-strip > div {
+  max-height: min(160px, 14vh);
+  scrollbar-gutter: stable;
+}
+
+.ask-ai-message {
+  grid-template-columns: 24px minmax(0, 1fr);
+  padding-inline: 10px;
+}
+
+/* Only the author belongs in the first column, even for optional rows. */
+.ask-ai-message > :not(span:first-child) {
+  grid-column: 2;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ask-ai-message > .inline-error {
+  color: var(--tt-warning);
+  background: var(--tt-warning-soft);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ask-ai-message pre {
+  padding: 8px 10px;
+  background: var(--tt-bg);
+  border-radius: 8px;
+}
+
+.ask-ai-message a {
+  color: var(--tt-accent);
+}
+
+.ask-ai-message :is(pre, code, a, .typed-source-list button) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ask-ai-message img {
+  max-width: 100%;
+  height: auto;
+}
+
+.ask-ai-message .typed-source-list {
+  margin: 0;
+}
+
+.ask-ai-message .typed-source-list summary {
+  color: var(--tt-accent);
+}
+
+.ask-ai-message footer {
+  gap: 4px 6px;
+}
+
+.ask-ai-message footer button {
+  min-height: 28px;
+  gap: 2px;
+  font-size: 11px;
+}
+
+.ask-ai-message footer .inline-error {
+  order: 1;
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.ask-ai-composer {
+  margin: 0;
+  border-radius: 12px;
+  box-shadow: var(--tt-shadow-sm);
+}
+
+.ask-ai-composer > label {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ask-ai-composer :is(.inline-error, .inline-warning, p) {
+  margin: 0;
+  font-size: 12px;
+}
+
+.ask-ai-composer .inline-warning {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ask-ai-scope-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  align-items: center;
+}
+
+.ask-ai-scope-row select:first-child:nth-last-child(2) {
+  grid-column: span 2;
+}
+
+@media (max-width: 354px) {
+  .ask-ai-scope-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ask-ai-scope-row .catch-up-button {
+    grid-column: 1 / -1;
+  }
+
+  .ai-workspace-tabs button {
+    padding-inline: 4px;
+  }
+}
+
+@media (max-width: 760px) {
+  /* The mobile view switch already provides a full-width transcript. */
+  .meeting-ai-collapse-bar {
+    display: none;
+  }
+
+  .meeting-view-panel--coach.is-selected {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .ask-ai-panel .recent-context-strip > div {
+    max-height: 72px;
+  }
+
+  .ask-ai-scope-row .catch-up-button {
+    padding-inline: 6px;
+  }
+
+  .product-app--live .toast {
+    top: 62px;
+    bottom: auto;
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .product-app--live .workbench-shell:has(.live-capture-telemetry) .elapsed-time {
+    display: none;
+  }
+}
+
 .ask-ai-toolbar select,
 .ask-ai-scope-row select,
 .preflight-ai-context select {
@@ -386,6 +606,12 @@
   background-size: 13px 13px;
   color: var(--tt-ink);
   font-size: 12.5px;
+}
+
+.ask-ai-scope-row select {
+  padding-inline: 8px 24px;
+  background-position: right 7px center;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 1200px) {

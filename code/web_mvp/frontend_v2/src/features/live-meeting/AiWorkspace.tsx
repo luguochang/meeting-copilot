@@ -130,6 +130,8 @@ export function AiWorkspace({
   const [contextRole, setContextRole] = useState("");
   const [contextFocus, setContextFocus] = useState("");
   const [contextSaving, setContextSaving] = useState(false);
+  const askingRef = useRef(false);
+  const [savedAnswerThread, setSavedAnswerThread] = useState<string | null>(null);
   const questionRef = useRef<HTMLTextAreaElement | null>(null);
   const workspaceId = useId();
   useEffect(() => {
@@ -173,23 +175,28 @@ export function AiWorkspace({
     return () => window.clearTimeout(timer);
   }, [meetingId, selectedTab, threadId]);
 
-  const loadWorkspace = useCallback(async (preferredThreadId?: string | null) => {
-    const [nextThreads, nextChapters, nextNotes] = await Promise.all([
-      api.getAskThreads?.(meetingId) ?? Promise.resolve([]),
-      api.getChapters?.(meetingId) ?? Promise.resolve([]),
-      api.listNotes?.({ meetingId, status: "all" }) ?? Promise.resolve([]),
-    ]);
+  const loadThreads = useCallback(async (preferredThreadId?: string | null) => {
+    const nextThreads = await api.getAskThreads?.(meetingId) ?? [];
     setThreads(nextThreads);
-    setChapters(nextChapters);
-    setSavedNoteMessageIds(new Set(nextNotes.flatMap((note) => note.sourceMessageId ? [note.sourceMessageId] : [])));
-    setChapterId((current) => current || nextChapters.at(-1)?.chapterId || "");
     setThreadId((current) => {
       const preferred = preferredThreadId || current;
       return nextThreads.some((thread) => thread.threadId === preferred)
         ? preferred
         : nextThreads.at(-1)?.threadId ?? null;
     });
+    return nextThreads;
   }, [api, meetingId]);
+
+  const loadWorkspace = useCallback(async (preferredThreadId?: string | null) => {
+    const [, nextChapters, nextNotes] = await Promise.all([
+      loadThreads(preferredThreadId),
+      api.getChapters?.(meetingId) ?? Promise.resolve([]),
+      api.listNotes?.({ meetingId, status: "all" }) ?? Promise.resolve([]),
+    ]);
+    setChapters(nextChapters);
+    setSavedNoteMessageIds(new Set(nextNotes.flatMap((note) => note.sourceMessageId ? [note.sourceMessageId] : [])));
+    setChapterId((current) => current || nextChapters.at(-1)?.chapterId || "");
+  }, [api, meetingId, loadThreads]);
 
   useEffect(() => {
     let cancelled = false;
@@ -238,10 +245,31 @@ export function AiWorkspace({
     [threadId, threads],
   );
 
+  const reloadAnswer = async (id: string, threadsOnly = false) => {
+    try {
+      if (threadsOnly) await loadThreads(id);
+      else await loadWorkspace(id);
+      setSavedAnswerThread(null);
+    } catch {
+      setSavedAnswerThread(id);
+    }
+  };
+
+  // The server may have persisted the turn before the browser lost the final packet.
+  const findSavedTurn = async (text: string) => {
+    const known = new Set(threads.flatMap((item) => item.messages.map((m) => m.messageId)));
+    const refreshed = await loadThreads(threadId);
+    return refreshed.find((item) => (!threadId || item.threadId === threadId) && item.messages.some((m, i) => {
+      const reply = item.messages[i + 1];
+      return !known.has(m.messageId) && m.role === "user" && m.content.trim() === text
+        && reply?.role === "assistant" && reply.status === "completed" && reply.evidenceStatus !== "stale";
+    }));
+  };
+
   const ask = async (questionOverride?: string) => {
     const normalizedQuestion = (questionOverride ?? question).trim();
     const effectiveScope: AskAiScope = questionOverride === CATCH_UP_PROMPT ? "recent" : scope;
-    if (!normalizedQuestion || asking) return;
+    if (!normalizedQuestion || asking || askingRef.current) return;
     if (!api.askMeeting) {
       setError("当前版本未启用 Ask AI");
       return;
@@ -254,6 +282,7 @@ export function AiWorkspace({
       setError("当前还没有可用章节");
       return;
     }
+    askingRef.current = true;
     setAsking(true);
     setError(null);
     setPendingQuestion(normalizedQuestion);
@@ -274,7 +303,7 @@ export function AiWorkspace({
         },
         (delta) => setStreamText((current) => current + delta),
       );
-      await loadWorkspace(result.threadId);
+      await reloadAnswer(result.threadId);
       if (result.message.evidenceStatus === "stale" || result.message.errorClass === "EvidenceSuperseded") {
         onMessage("依据已变化，旧回答已保留供核对，请重新提问。");
         setQuestion(normalizedQuestion);
@@ -285,10 +314,16 @@ export function AiWorkspace({
         onMessage("AI 回答已保存");
       }
     } catch (askError) {
+      const saved = await findSavedTurn(normalizedQuestion).catch(() => null);
+      if (saved) {
+        setThreadId(saved.threadId);
+        onMessage("AI 回答已保存");
+        return;
+      }
       setError(askError instanceof Error ? askError.message : "AI 回答失败");
       setQuestion(normalizedQuestion);
-      await loadWorkspace().catch(() => undefined);
     } finally {
+      askingRef.current = false;
       setAsking(false);
       setPendingQuestion("");
       setStreamText("");
@@ -668,6 +703,12 @@ export function AiWorkspace({
                 {asking ? <LoaderCircle className="spin" size={17} /> : <Send size={17} />}
               </button>
             </div>
+            {savedAnswerThread ? (
+              <div className="inline-warning" role="status">
+                回答已保存，列表刷新失败。无需再次提问。
+                <button type="button" className="secondary-button" onClick={() => void reloadAnswer(savedAnswerThread, true)}>重新加载回答</button>
+              </div>
+            ) : null}
             {error ? <p className="inline-error" role="alert">{error}</p> : null}
           </div>
         </div>
