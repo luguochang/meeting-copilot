@@ -173,6 +173,7 @@ def build_fixture(data_dir: Path):
         p.create_meeting(meeting_id=meeting_id, title="公开合成：呈现回执验收（无模型、无音频）", now_ms=now)
         client = TestClient(app)  # No lifespan: no workers, prewarm or scheduler.
         try:
+            client.patch("/settings/pi-coach", json={"enabled": True}).raise_for_status()
             prep = client.put(f"/v2/meetings/{meeting_id}/preparation", json={
                 "live_analysis_profile": "participation", "proactive_suggestion_policy": "off"})
             prep.raise_for_status()

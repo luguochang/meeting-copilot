@@ -216,6 +216,7 @@ def build_fixture(data_dir: Path):
         app.state.streaming_llm_client = object()  # Fail closed for any unexpected network fallback.
         app.state.fixture_runtime_dir = data_dir
         client = TestClient(app)  # No lifespan/ASR/model/scheduler workers.
+        client.patch("/settings/pi-coach", json={"enabled": True}).raise_for_status()
         persistence = app.state.v2_persistence
         try:
             material_set = client.post("/v2/material-sets", json={}).json()["material_set"]
