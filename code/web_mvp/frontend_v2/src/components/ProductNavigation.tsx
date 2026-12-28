@@ -1,5 +1,6 @@
 import {
   LayoutDashboard,
+  Library,
   Moon,
   NotebookPen,
   PackageCheck,
@@ -11,15 +12,25 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { UserGuideLauncher } from "../features/onboarding/UserGuideDialog";
 import { BrandMark } from "./BrandMark";
 
-type NavigationPage = "meetings" | "live" | "notes" | "capabilities";
+type NavigationPage = "meetings" | "live" | "notes" | "knowledge" | "capabilities";
 
 interface ProductNavigationProps {
   active: NavigationPage;
   onOpenMeetings?: () => void;
   onOpenNotes?: () => void;
+  onOpenKnowledge?: () => void;
   onOpenCapabilities?: () => void;
+  activeMeeting?: ActiveMeetingNavigation | null;
+  onOpenActiveMeeting?: () => void;
+}
+
+export interface ActiveMeetingNavigation {
+  meetingId: string;
+  state: "capturing" | "paused" | "reconnecting" | "external" | "recoverable";
+  elapsedMs: number | null;
 }
 
 interface NavigationItemProps {
@@ -39,11 +50,12 @@ function readNavigationTheme(): NavigationTheme {
   }
 }
 
-function readNavigationCollapsed(): boolean {
+function readNavigationCollapsed(active: NavigationPage): boolean {
   try {
-    return window.localStorage.getItem("meeting-copilot-navigation-collapsed") === "true";
+    const saved = window.localStorage.getItem(active === "live" ? "meeting-copilot-live-navigation-collapsed" : "meeting-copilot-navigation-collapsed");
+    return saved === null ? active === "live" : saved === "true";
   } catch {
-    return false;
+    return active === "live";
   }
 }
 
@@ -79,14 +91,46 @@ function NavigationItem({ active, label, icon: Icon, onClick }: NavigationItemPr
   );
 }
 
-export function ProductNavigation({
+function formatElapsed(milliseconds: number | null): string | null {
+  if (milliseconds === null) return null;
+  const seconds = Math.max(0, Math.floor(milliseconds / 1_000));
+  const hours = Math.floor(seconds / 3_600);
+  const minutes = Math.floor((seconds % 3_600) / 60);
+  const remainder = seconds % 60;
+  return hours
+    ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
+}
+
+function activeMeetingLabel(activeMeeting: ActiveMeetingNavigation): string {
+  const elapsed = formatElapsed(activeMeeting.elapsedMs);
+  const prefix = activeMeeting.state === "paused"
+    ? "会议已暂停"
+    : activeMeeting.state === "reconnecting"
+      ? "会议重连中"
+      : activeMeeting.state === "external"
+        ? "另一窗口录音"
+      : activeMeeting.state === "recoverable"
+        ? "会议待恢复"
+        : "正在会议";
+  return elapsed ? `${prefix} · ${elapsed}` : prefix;
+}
+
+export function ProductNavigation(props: ProductNavigationProps) {
+  return <ProductNavigationBody key={props.active === "live" ? "live" : "workspace"} {...props} />;
+}
+
+function ProductNavigationBody({
   active,
   onOpenMeetings,
   onOpenNotes,
+  onOpenKnowledge,
   onOpenCapabilities,
+  activeMeeting,
+  onOpenActiveMeeting,
 }: ProductNavigationProps) {
   const [theme, setTheme] = useState<NavigationTheme>(readNavigationTheme);
-  const [collapsed, setCollapsed] = useState(readNavigationCollapsed);
+  const [collapsed, setCollapsed] = useState(() => readNavigationCollapsed(active));
 
   useEffect(() => {
     try {
@@ -98,11 +142,11 @@ export function ProductNavigation({
 
   useEffect(() => {
     try {
-      window.localStorage.setItem("meeting-copilot-navigation-collapsed", String(collapsed));
+      window.localStorage.setItem(active === "live" ? "meeting-copilot-live-navigation-collapsed" : "meeting-copilot-navigation-collapsed", String(collapsed));
     } catch {
       // The navigation still works when browser storage is unavailable.
     }
-  }, [collapsed]);
+  }, [active, collapsed]);
 
   return (
     <aside
@@ -127,6 +171,16 @@ export function ProductNavigation({
           icon={LayoutDashboard}
           onClick={active === "meetings" ? undefined : onOpenMeetings}
         />
+        {activeMeeting ? (
+          <NavigationItem
+            active={active === "live"}
+            label={activeMeetingLabel(activeMeeting)}
+            icon={Video}
+            onClick={active === "live" ? undefined : onOpenActiveMeeting}
+          />
+        ) : active === "live" ? (
+          <NavigationItem active label="会议详情" icon={Video} />
+        ) : null}
         <NavigationItem
           active={active === "notes"}
           label="笔记"
@@ -134,15 +188,21 @@ export function ProductNavigation({
           onClick={active === "notes" ? undefined : onOpenNotes}
         />
         <NavigationItem
+          active={active === "knowledge"}
+          label="资料库"
+          icon={Library}
+          onClick={active === "knowledge" ? undefined : onOpenKnowledge}
+        />
+        <NavigationItem
           active={active === "capabilities"}
           label="离线能力"
           icon={PackageCheck}
           onClick={active === "capabilities" ? undefined : onOpenCapabilities}
         />
-        {active === "live" ? <NavigationItem active label="当前会议" icon={Video} /> : null}
       </nav>
 
       <div className="product-nav-controls" aria-label="侧栏显示设置">
+        <UserGuideLauncher />
         <button
           className="product-nav-control"
           type="button"

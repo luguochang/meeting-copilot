@@ -15,6 +15,13 @@ function response(body: unknown, status = 200): Response {
 }
 
 describe("HttpMeetingApi", () => {
+  it("loads opaque note pages and fetches current versions for explicit conflict recovery", async () => {
+    const note = { note_id: "笔记/a", title: "项目复盘", body: "已核对文本", version: 4, status: "active", evidence: [], source_kind: "manual" };
+    const fetcher = vi.fn().mockResolvedValueOnce(response({ items: [note], has_more: true, next_cursor: "opaque+/=" })).mockResolvedValueOnce(response({ note })); vi.stubGlobal("fetch", fetcher);
+    const api = new HttpMeetingApi("http://localhost:9000"); const page = await api.listNotesPage({ meetingId: "会议/a", query: "  复盘  ", cursor: "opaque+/=", limit: 50 });
+    const url = new URL(fetcher.mock.calls[0][0]); expect(url.pathname).toBe("/v2/notes/page"); expect(url.searchParams.get("meeting_id")).toBe("会议/a"); expect(url.searchParams.get("cursor")).toBe("opaque+/="); expect(url.searchParams.get("query")).toBe("复盘"); expect(page.nextCursor).toBe("opaque+/="); expect(page.items[0].version).toBe(4);
+    expect((await api.getNote(note.note_id)).version).toBe(4); expect(fetcher.mock.calls[1][0]).toContain(encodeURIComponent(note.note_id)); expect(fetcher.mock.calls.every(([, init]) => init.method === undefined)).toBe(true);
+  });
   it("loads and uploads local capability packages through the typed API", async () => {
     const body = {
       schema_version: "meeting_copilot.local_capability_status.v1",
@@ -119,8 +126,12 @@ describe("HttpMeetingApi", () => {
       configured: true,
       runtime_synced: true,
       probe_status: "succeeded",
+      text_probe_status: "succeeded",
       model: "gpt-old",
       realtime_model: "gpt-realtime-old",
+      realtime_model_source: "runtime_realtime_model",
+      realtime_model_explicit: true,
+      realtime_model_warning: null,
     }));
     vi.stubGlobal("fetch", fetchSpy);
 
@@ -130,20 +141,50 @@ describe("HttpMeetingApi", () => {
       configured: true,
       runtime_synced: true,
       probe_status: "succeeded",
+      text_probe_status: "succeeded",
       model: "gpt-old",
       realtime_model: "gpt-realtime-old",
+      realtime_model_source: "runtime_realtime_model",
+      realtime_model_explicit: true,
+      realtime_model_warning: null,
+      correction_model: "gpt-old",
+      correction_model_source: null,
+      correction_model_explicit: undefined,
+      correction_model_warning: null,
+      operational: null,
+      realtime_ready: null,
+      probe_latency_ms: null,
+      probe_usage: null,
+      realtime_cutoff_ms: 2500,
+      realtime_circuit: null,
     });
     expect(reconcileProviderStatus({
       configured: true,
       runtime_synced: true,
       model: "gpt-old",
       realtime_model: "gpt-realtime-new",
+      realtime_model_source: "runtime_realtime_model",
+      realtime_model_explicit: true,
     }, runtime)).toEqual({
       configured: true,
       runtime_synced: false,
       probe_status: "not_run",
+      text_probe_status: "not_run",
       model: "gpt-old",
       realtime_model: "gpt-realtime-new",
+      realtime_model_source: "runtime_realtime_model",
+      realtime_model_explicit: true,
+      realtime_model_warning: null,
+      correction_model: "gpt-old",
+      correction_model_source: "general_model_fallback",
+      correction_model_explicit: false,
+      correction_model_warning: "correction_model_inherits_general_model",
+      operational: null,
+      realtime_ready: null,
+      probe_latency_ms: null,
+      probe_usage: null,
+      realtime_cutoff_ms: 2500,
+      realtime_circuit: null,
     });
     expect(reconcileProviderStatus({
       configured: true,
@@ -153,10 +194,43 @@ describe("HttpMeetingApi", () => {
     }, runtime)).toMatchObject({
       runtime_synced: false,
       probe_status: "not_run",
+      text_probe_status: "not_run",
       model: "gpt-new",
       realtime_model: "gpt-realtime-old",
     });
     expect(fetchSpy).toHaveBeenCalledWith("/providers/status", expect.objectContaining({ method: "GET" }));
+  });
+
+  it("exposes the correction retry receipt for an existing job", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ created: false, reason: "in_flight", segment_count: 0, jobs: [] })));
+    await expect(new HttpMeetingApi().retryTranscriptCorrection("meeting-retry")).resolves.toEqual({ reason: "in_flight", segmentCount: 0 });
+  });
+
+  it("keeps the shared realtime circuit in the provider status contract", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({
+      configured: true,
+      runtime_synced: true,
+      probe_status: "not_run",
+      model: "gpt-realtime",
+      realtime_circuit: {
+        state: "open",
+        reason: "realtime_provider_recovery_probe_required",
+        failure_count: 3,
+        retry_after_ms: 0,
+        half_open: false,
+        identity_generation: 4,
+        last_failure_class: "timeout",
+      },
+    })));
+
+    await expect(fetchProviderStatus()).resolves.toMatchObject({
+      realtime_circuit: {
+        state: "open",
+        reason: "realtime_provider_recovery_probe_required",
+        failure_count: 3,
+        last_failure_class: "timeout",
+      },
+    });
   });
 
   it("parses the two recording tracks and keeps a partial failure explicit", async () => {
@@ -396,6 +470,29 @@ describe("HttpMeetingApi", () => {
     const request = fetchSpy.mock.calls[0][1] as RequestInit;
     const form = request.body as FormData;
     expect(form.get("title")).toBe("支付服务复盘");
+    expect(form.get("file")).toBeInstanceOf(File);
+  });
+
+  it("preserves the lightweight model setup prompt for imports", async () => {
+    const message = "请先在「离线能力」下载或导入 128 MB 轻量语音模型，再导入录音。";
+    const result = { state: "unavailable", reason: "sherpa_model_missing", message };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(result)));
+    expect(await new HttpMeetingApi().getImportReadiness("wav")).toEqual(result);
+  });
+
+  it("checks file readiness without uploading and sends deferred transcription only when the user chooses it", async () => {
+    const fetchSpy = vi.fn().mockResolvedValueOnce(response({ state: "unavailable", reason: "asr_capacity_unavailable", message: "本机可用内存资源不足" }))
+      .mockResolvedValueOnce(response({ meeting_id: "retained", import_job: { status: "deferred", source_available: true, retryable: true } }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const api = new HttpMeetingApi();
+    const guard = new AbortController();
+    expect(await api.getImportReadiness("mp3", guard.signal)).toEqual({ state: "unavailable", message: "本机可用内存资源不足" });
+    expect(fetchSpy.mock.calls[0][0]).toBe("/v2/recording-import/readiness?extension=mp3");
+    expect(fetchSpy.mock.calls[0][1].body).toBeUndefined();
+    const file = new File(["source"], "budget.mp3", { type: "audio/mpeg" });
+    expect(await api.importRecording(file, "预算", undefined, true)).toMatchObject({ meetingId: "retained", job: { status: "deferred", sourceAvailable: true } });
+    const form = fetchSpy.mock.calls[1][1].body as FormData;
+    expect(form.get("defer_transcription")).toBe("true");
     expect(form.get("file")).toBeInstanceOf(File);
   });
 
@@ -719,6 +816,35 @@ describe("HttpMeetingApi", () => {
     expect(createObjectUrl).toHaveBeenCalledOnce();
     expect(click).toHaveBeenCalledOnce();
     expect(revokeObjectUrl).toHaveBeenCalledWith(objectUrl);
+  });
+
+  it("binds a Pi refinement request to the selected answer", async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(response({ accepted: true, job: { id: "coach-job-7" } }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const api = new HttpMeetingApi("http://localhost:8767/");
+
+    await expect(api.requestRealtimeCoach("meeting/1", "请补充关键风险", "answer/7")).resolves.toBe("coach-job-7");
+
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://localhost:8767/v2/meetings/meeting%2F1/coach/request");
+    expect(init).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ request: "请补充关键风险", answer_id: "answer/7" }),
+    });
+    expect((init.headers as Record<string, string>)["Idempotency-Key"]).toBeTruthy();
+  });
+
+  it.each([
+    [{ jobs: [{ id: "job-1", status: "running" }] }, "pending"],
+    [{ jobs: [{ id: "job-1", status: "succeeded" }], coach_history: [{ job_id: "job-1", status: "intervention" }] }, "succeeded"],
+    [{ jobs: [{ id: "job-1", status: "succeeded" }], diagnostics: { coach_runtime_history: [{ job_id: "job-1", status: "timed_out", outcome: "failure" }] } }, "timed_out"],
+    [{ jobs: [{ id: "job-1", status: "succeeded" }] }, "no_change"],
+    [{ jobs: [{ id: "job-1", status: "failed" }] }, "failed"],
+    [{ jobs: [] }, "failed"],
+  ])("reports the actual coach result rather than POST acceptance (%j)", async (snapshot, expected) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(snapshot)));
+    await expect(new HttpMeetingApi().getCoachRequestStatus("meeting-1", "job-1")).resolves.toBe(expected);
   });
 
   it("downloads the allowlist-only runtime diagnostic bundle", async () => {

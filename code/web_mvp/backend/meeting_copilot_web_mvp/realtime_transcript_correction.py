@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
@@ -15,7 +16,14 @@ POLICY_VERSION = "realtime-transcript-correction.v1"
 # than the character threshold; stop/finalize still uses force=True.
 MIN_BATCH_CHARS = 80
 MIN_INTERVAL_MS = 15_000
-MAX_BATCH_CHARS = 2_000
+# Keep forced backfills small enough for slower OpenAI-compatible gateways.
+# Marker overhead and generated output can make a 2,000-character transcript
+# request exceed 3,000 characters and time out even with a 30-second budget.
+# Live finals still batch normally from MIN_BATCH_CHARS; backfills are split
+# into several auditable revisions instead of failing the whole transcript.
+MAX_BATCH_CHARS = 800
+MAX_READONLY_CONTEXT_CHARS = 600
+MAX_READONLY_CONTEXT_SEGMENTS = 3
 MIN_LENGTH_RATIO = 0.65
 MAX_LENGTH_RATIO = 1.40
 MIN_SIMILARITY = 0.65
@@ -24,6 +32,7 @@ MAX_RESERVATION_RETRIES = 1
 
 _BATCH_START_RE = re.compile(r"^<<<MC_SEGMENT:(\d{4}):([^>]+)>>>$")
 _BATCH_END_RE = re.compile(r"^<<<MC_END:(\d{4})>>>$")
+_PROTOCOL_FRAGMENT_RE = re.compile(r"<<<|>>>|MC_(?:SEGMENT|END|READONLY_CONTEXT|KEEP|TARGET)", re.IGNORECASE)
 _BATCH_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _AUDIT_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
 
@@ -33,6 +42,7 @@ def eligible_final_batch(
     *,
     force: bool = False,
     now_ms: int | None = None,
+    anchor_segment_id: str = "",
 ) -> dict[str, Any]:
     events = list(record.get("events") or [])
     revised_segment_ids = _revised_segment_ids(events)
@@ -68,13 +78,25 @@ def eligible_final_batch(
     candidates.sort(key=lambda event: (int(event.get("at_ms") or 0), str(event.get("id") or "")))
     selected: list[dict[str, Any]] = []
     total_chars = 0
+    rejection_reasons = correction_status.get("rejection_reasons") or {}
+    if anchor_segment_id and force and any(
+        rejection_reasons.get(_event_segment_id(event)) == "batch_mapping_invalid" for event in candidates
+    ):
+        # Other workers can claim later jobs before the oldest retry runs.
+        # Isolate the claimed target so its attempt cannot be spent on a neighbour.
+        anchor = next((event for event in candidates if _event_segment_id(event) == anchor_segment_id), None)
+        if anchor is not None:
+            candidates = [anchor]
     for event in candidates:
         text = _event_text(event)
-        if selected and total_chars + len(text) > MAX_BATCH_CHARS:
+        # A previous response lost the association between blocks. Spend the
+        # existing forced retry on this target alone, never on the same batch.
+        retry_single = rejection_reasons.get(_event_segment_id(event)) == "batch_mapping_invalid"
+        if selected and (retry_single or total_chars + len(text) > MAX_BATCH_CHARS):
             break
         selected.append(event)
         total_chars += len(text)
-        if not force and total_chars >= MIN_BATCH_CHARS:
+        if retry_single or (not force and total_chars >= MIN_BATCH_CHARS):
             break
 
     if not selected:
@@ -180,9 +202,12 @@ def commit_batch_audit(
     provider: str = "not_configured",
     model: str = "not_called",
     purpose: str = "realtime_transcript_correction",
+    provider_lane: str = "correction",
+    model_source: str = "general_model_fallback",
     degraded: bool = False,
     fallback: bool = True,
     retry: bool = False,
+    rejection_reasons: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     safe_batch_id = _safe_batch_id(batch_id)
     updated = dict(record)
@@ -207,12 +232,20 @@ def commit_batch_audit(
         "provider": _safe_audit_value(provider, fallback="redacted_provider"),
         "model": _safe_audit_value(model, fallback="redacted_model"),
         "purpose": _safe_audit_value(purpose, fallback="realtime_transcript_correction"),
+        "provider_lane": _safe_audit_value(provider_lane, fallback="correction"),
+        "model_source": _safe_audit_value(model_source, fallback="unknown_model_source"),
         "degraded": bool(degraded),
         "fallback": bool(fallback),
         "retry": bool(retry),
     }
     if error_code:
         audit["error_code"] = _safe_audit_value(error_code, fallback="provider_failed")
+    if rejection_reasons:
+        audit["rejection_reasons"] = {
+            segment_id: _safe_audit_value(rejection_reasons[segment_id], fallback="result_rejected")
+            for segment_id in audit["segment_ids"]
+            if segment_id in rejection_reasons
+        }
     audits = [
         dict(existing)
         for existing in list(correction_status.get("batch_audits") or [])
@@ -362,11 +395,14 @@ def effective_final_events(record: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def encode_indexed_batch(final_events: Iterable[dict[str, Any]]) -> str:
+    events = list(final_events)
     blocks: list[str] = []
-    for index, event in enumerate(final_events, start=1):
+    for index, event in enumerate(events, start=1):
         segment_id = _event_segment_id(event)
         if not segment_id or ">>>" in segment_id or "\n" in segment_id:
             raise ValueError("unsafe segment_id for correction batch")
+        if len(events) == 1:
+            return _event_text(event)
         blocks.extend([
             f"<<<MC_SEGMENT:{index:04d}:{segment_id}>>>",
             _event_text(event),
@@ -375,12 +411,71 @@ def encode_indexed_batch(final_events: Iterable[dict[str, Any]]) -> str:
     return "\n".join(blocks)
 
 
-def decode_indexed_batch(corrected_batch: str, final_events: Iterable[dict[str, Any]]) -> list[str] | None:
-    expected = [(_event_segment_id(event), index) for index, event in enumerate(final_events, start=1)]
-    lines = str(corrected_batch or "").splitlines()
+def repair_capture_final_ids(
+    events: list[dict[str, Any]], aliases: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Rebind an unscoped legacy END final only when its frozen source agrees."""
+    if not aliases:
+        return events, set()
+    final_ids = Counter(_event_segment_id(event) for event in events if event.get("event_type") in {"final", "transcript_final"})
+    revised = _revised_segment_ids(events)
+    repaired = list(events)
+    rebound = set()
+    for index, event in enumerate(events):
+        if event.get("event_type") != "transcript_final":
+            continue
+        payload = event.get("payload") or {}
+        alias = _event_segment_id(event)
+        target = aliases.get(alias)
+        if target is None or final_ids[alias] != 1 or alias in revised:
+            continue
+        canonical = target["segment_id"]
+        if (final_ids[canonical] or event.get("id") != f"transcript_final:{alias}"
+                or canonical != f"{payload.get('source_track')}:e{payload.get('capture_epoch')}:{alias}"
+                or payload.get("text") != target["text"] or _event_text(event) != target["normalized_text"]
+                or target["started_at_ms"] is None or target["ended_at_ms"] is None
+                or (payload.get("start_ms"), payload.get("end_ms")) != (target["started_at_ms"], target["ended_at_ms"])):
+            continue
+        spans = payload.get("evidence_spans") or []
+        if any(not isinstance(span, dict) or span.get("segment_id") != alias
+               or span.get("id") != f"asr_ev_{alias}" for span in spans):
+            continue
+        repaired[index] = {
+            **event, "id": f"transcript_final:{canonical}",
+            "payload": {**payload, "segment_id": canonical, "legacy_segment_id": alias, "evidence_spans": [
+                {**span, "segment_id": canonical, "id": f"asr_ev_{canonical}"} for span in spans
+            ]},
+        }
+        rebound.add(alias)
+    return repaired, rebound
+
+
+def decode_indexed_batch(
+    corrected_batch: str, final_events: Iterable[dict[str, Any]], *, read_only_context: str = "",
+) -> list[str] | None:
+    events = list(final_events)
+    response = str(corrected_batch or "").strip()
+    if len(events) == 1:
+        source = _event_text(events[0])
+        if response == source:
+            return [response]
+        if _PROTOCOL_FRAGMENT_RE.search(response):
+            return None
+        # A verbatim echo of a read-only neighbour is ambiguous, even when it
+        # differs from the editable segment by just one character.
+        if read_only_context:
+            candidate = _similarity_text(response)
+            original = _similarity_text(source)
+            if candidate and candidate != original and candidate in _similarity_text(read_only_context):
+                return None
+        return [response]
+    lines = response.splitlines()
     cursor = 0
     decoded: list[str] = []
-    for segment_id, index in expected:
+    for index, event in enumerate(events, start=1):
+        segment_id = _event_segment_id(event)
+        while cursor < len(lines) and not lines[cursor].strip():
+            cursor += 1
         if cursor >= len(lines):
             return None
         start_match = _BATCH_START_RE.fullmatch(lines[cursor].strip())
@@ -389,7 +484,7 @@ def decode_indexed_batch(corrected_batch: str, final_events: Iterable[dict[str, 
         cursor += 1
         content: list[str] = []
         while cursor < len(lines) and not _BATCH_END_RE.fullmatch(lines[cursor].strip()):
-            if _BATCH_START_RE.fullmatch(lines[cursor].strip()):
+            if _PROTOCOL_FRAGMENT_RE.search(lines[cursor]):
                 return None
             content.append(lines[cursor])
             cursor += 1
@@ -403,6 +498,25 @@ def decode_indexed_batch(corrected_batch: str, final_events: Iterable[dict[str, 
     if any(line.strip() for line in lines[cursor:]):
         return None
     return decoded
+
+
+def readonly_correction_context(record: dict[str, Any], segment_ids: Iterable[str]) -> str:
+    """Return only preceding evidence, bounded separately from editable text."""
+
+    targets = {str(segment_id) for segment_id in segment_ids}
+    preceding: list[str] = []
+    for event in effective_final_events(record):
+        payload = event.get("payload") or {}
+        segment_id = str(payload.get("supersedes_segment_id") or _event_segment_id(event))
+        if segment_id in targets:
+            break
+        text = _event_text(event)
+        if text:
+            preceding.append(text)
+    else:
+        # A missing target must not leak later speech into a causal request.
+        return ""
+    return "\n".join(preceding[-MAX_READONLY_CONTEXT_SEGMENTS:])[-MAX_READONLY_CONTEXT_CHARS:]
 
 
 def _batch_result(
@@ -456,23 +570,49 @@ def _revised_segment_ids(events: Iterable[dict[str, Any]]) -> set[str]:
 
 
 def _correction_is_safe(original: str, corrected: str) -> bool:
+    return correction_rejection_reason(original, corrected) is None
+
+
+def correction_rejection_reason(original: str, corrected: str) -> str | None:
+    """Explain a rejected edit with a bounded code, never with transcript text."""
+
     original = str(original or "").strip()
     corrected = str(corrected or "").strip()
-    if not original or not corrected or original == corrected:
-        return False
+    if not original or not corrected:
+        return "empty_text"
+    if original == corrected:
+        return "text_unchanged"
     if "<<<MC_" in corrected:
-        return False
+        return "batch_marker_in_text"
     normalized_original = _similarity_text(original)
     normalized_corrected = _similarity_text(corrected)
-    if not normalized_original or not normalized_corrected or normalized_original == normalized_corrected:
-        return False
+    if not normalized_original or not normalized_corrected:
+        return "empty_semantic_text"
+    if normalized_original == normalized_corrected:
+        return "format_only"
     length_ratio = len(normalized_corrected) / max(len(normalized_original), 1)
     if not MIN_LENGTH_RATIO <= length_ratio <= MAX_LENGTH_RATIO:
-        return False
+        return "length_ratio_out_of_bounds"
     if _fact_signature(original) != _fact_signature(corrected):
-        return False
+        return "meeting_fact_changed"
+    if _speech_mode_signature(original) != _speech_mode_signature(corrected):
+        return "speech_mode_changed"
     similarity = SequenceMatcher(None, normalized_original, normalized_corrected).ratio()
-    return similarity >= MIN_SIMILARITY
+    return None if similarity >= MIN_SIMILARITY else "text_similarity_too_low"
+
+
+def _speech_mode_signature(text: str) -> tuple[tuple[str, int], ...]:
+    # A close spelling match is insufficient when an edit turns a tentative,
+    # conditional or quoted utterance into a commitment. Leave ambiguous ASR
+    # wording in place rather than treating fluent output as acoustic truth.
+    markers = (
+        "可能", "也许", "大概", "未必", "好像", "似乎", "据说", "听说", "不一定",
+        "如果", "假如", "假设", "除非", "是否", "能否", "会不会", "是不是", "吗",
+        "尚未", "暂未", "没有", "并不", "不会", "不是", "不能", "不要", "不用",
+        "不", "没", "他说", "她说", "他们说", "有人说", "他认为", "她认为", "我觉得",
+        "“", "”", "‘", "’", '"',
+    )
+    return tuple((marker, text.count(marker)) for marker in markers if marker in text)
 
 
 def correction_is_safe(original: str, corrected: str) -> bool:

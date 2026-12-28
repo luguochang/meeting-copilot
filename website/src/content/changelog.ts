@@ -1,13 +1,29 @@
 export type ChangeLogEntry = {
   date: string
   version: string
-  status: '公开预览' | '网站' | '产品'
+  status: '便携公开版' | '公开预览' | '网站' | '产品'
   title: string
   summary: string
   items: string[]
 }
 
 export const changelog: ChangeLogEntry[] = [
+  {
+    date: '2026-12-28',
+    version: '1.1.0',
+    status: '便携公开版',
+    title: '轻量本地转写与项目资料库',
+    summary: 'Windows 10/11 x64 便携包约 74 MB，内置运行环境。解压后双击「启动言迹.bat」，即可在本机浏览器打开工作台。',
+    items: [
+      '实时转写和 WAV、MP3、M4A 录音导入共用约 128 MB 的 X-ASR 960ms INT8 模型，本地免费，无需密钥。',
+      '「离线能力」支持主站加速下载，失败时自动尝试 GitHub 官方源。也可导入本地模型包，校验通过无需重启。',
+      '推荐 8 GB 及以上内存。实测后端闲置低于 100 MB，会中语音进程约 600 MB，会后空闲自动释放模型。',
+      '可选接入 DeepSeek 官方服务或 OpenAI 兼容中转，按需校对文字、提问、整理纪要与待办。服务商可能收费。',
+      '复盘页支持导出 Markdown、DOCX 和 JSON。点击「归档到项目」，即可从资料库查看摘要和关联会议。',
+      '项目资料通过 SQLite FTS5 本地检索。下次开会选择同一项目，可查看会前简报，在回答中展开资料原文和摘要。',
+      '当前 ZIP 未代码签名。请下载同名 .sha256 文件核对校验值，再解压运行。',
+    ],
+  },
   {
     date: '2026-08-03',
     version: 'Brand Update',
@@ -48,15 +64,15 @@ export const changelog: ChangeLogEntry[] = [
   },
   {
     date: '2026-07-30',
-    version: 'Talktrace 0.1.0',
+    version: '0.1.0',
     status: '公开预览',
-    title: 'Windows 基础安装包进入公开预览',
+    title: 'Windows 基础安装包首次公开预览',
     summary: '首版采用基础客户端与离线能力包分离交付，官网、下载清单、品牌图标和用户文档同步更新。',
     items: [
       'Windows 10/11 x64 基础安装包与 SHA-256 校验文件通过 GitHub Release 提供',
-      '客户端支持校验、导入和激活 .mcpkg 能力包，完整能力包当前尚未公开分发',
+      '当时采用独立离线能力包，支持在客户端校验和导入',
       'macOS 标记为准备中，公网 Web 应用暂不开放',
-      '当前安装包未签名，仍属于公开预览版而非生产稳定版',
+      '首版提供安装与本地运行体验，后续版本的使用方法以对应版本说明为准',
     ],
   },
   {

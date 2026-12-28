@@ -74,7 +74,7 @@ def test_approach_cards_endpoint_returns_cards(monkeypatch):
 def test_approach_cards_endpoint_uses_authoritative_normalized_text(monkeypatch):
     observed = {}
 
-    def capture_transcript(transcript_text, _config):
+    def capture_transcript(transcript_text, _config, *, durable=False):
         observed["transcript_text"] = transcript_text
         return [], {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}, False
 

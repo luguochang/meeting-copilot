@@ -17,6 +17,7 @@ DEFAULT_SETTINGS = {
     },
     "suggestions": {
         "enabled": True,
+        "pi_coach_enabled": False,
         "window_seconds": 20,
         "cooldown_minutes": 5,
         "confidence_threshold": 0.7,
@@ -36,6 +37,7 @@ UPDATED_SETTINGS = {
     },
     "suggestions": {
         "enabled": False,
+        "pi_coach_enabled": False,
         "window_seconds": 45,
         "cooldown_minutes": 8,
         "confidence_threshold": 0.82,

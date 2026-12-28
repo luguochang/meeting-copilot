@@ -1,10 +1,19 @@
+import { parseDocumentSources } from "../api/sourceEvidence";
+import { parseCoachUiRenderReceipt } from "./coachUiRenderReceipt";
 import {
+  isCoachInterventionProjection,
   isFormalLlmFirstPayload,
+  isHostCoachInvalidationPayload,
+  isLocalReflexCoachProjection,
+  isLocalReflexCoachPayload,
 } from "./events";
+import { parseCoachAgentMetrics } from "./coachAgentMetrics";
 import type {
   ActivePartial,
   ApproachCard,
   ActionItemProjection,
+  CoachHistoryEntry,
+  CoachDecisionProjection,
   DecisionCandidate,
   EvidenceSpan,
   FollowUpProjection,
@@ -17,6 +26,8 @@ import type {
   MeetingSpeaker,
   MeetingViewState,
   OpenQuestionProjection,
+  PiCoachingPackage,
+  RecentContextEntry,
   RiskProjection,
   ReviewJobKind,
   Suggestion,
@@ -31,6 +42,7 @@ function unknownIndicator(label: string) {
 export function createInitialMeetingState(meetingId: string): MeetingViewState {
   return {
     meetingId,
+    liveAnalysisProfile: "legacy",
     title: null,
     titleSource: "unknown",
     updatedAtMs: 0,
@@ -48,6 +60,10 @@ export function createInitialMeetingState(meetingId: string): MeetingViewState {
     currentTopic: null,
     openQuestions: [],
     followUp: null,
+    semanticFollowUp: null,
+    coachDecision: null,
+    coachHistory: [],
+    recentContextHistory: [],
     minutes: null,
     approach: { cards: [], degraded: null, updatedAtMs: null },
     reviewJobs: {},
@@ -132,8 +148,14 @@ function mergeTranscriptSegments(...collections: TranscriptSegment[][]): Transcr
         ? segment
         : current;
       const speakerWinner = selectSpeakerProjection(current, segment, textWinner);
+      const correctionWinner = selectCorrectionProjection(current, segment, textWinner);
       byId.set(segment.segmentId, {
         ...textWinner,
+        correctionStatus: correctionWinner.correctionStatus,
+        correctionBeforeText: correctionWinner.correctionBeforeText,
+        correctionAfterText: correctionWinner.correctionAfterText,
+        correctionErrorClass: correctionWinner.correctionErrorClass,
+        correctionUpdatedAtMs: correctionWinner.correctionUpdatedAtMs,
         speakerId: speakerWinner.speakerId,
         speakerLabel: speakerWinner.speakerLabel,
         speakerConfidence: speakerWinner.speakerConfidence,
@@ -144,6 +166,18 @@ function mergeTranscriptSegments(...collections: TranscriptSegment[][]): Transcr
     }
   }
   return [...byId.values()].sort((a, b) => a.transcriptSeq - b.transcriptSeq);
+}
+
+function selectCorrectionProjection(current: TranscriptSegment, incoming: TranscriptSegment, textWinner: TranscriptSegment) {
+  if (current.revision !== incoming.revision || current.evidenceHash !== incoming.evidenceHash) return textWinner;
+  // No-change completions and job transitions update their own clock without revising the transcript.
+  const currentAt = current.correctionUpdatedAtMs ?? -1;
+  const incomingAt = incoming.correctionUpdatedAtMs ?? -1;
+  if (currentAt !== incomingAt) return incomingAt > currentAt ? incoming : current;
+  // A verified result for the same evidence is final even if a pending page shares its millisecond.
+  const verified = (segment: TranscriptSegment) => segment.correctionStatus === "no_change" || segment.correctionStatus === "changed";
+  if (verified(current) !== verified(incoming)) return verified(incoming) ? incoming : current;
+  return textWinner;
 }
 
 function selectSpeakerProjection(
@@ -176,6 +210,18 @@ function mergeSuggestion(
   authoritative = false,
 ): Suggestion {
   if (!existing) return incoming;
+  // A reconnect snapshot can invalidate a committed answer without replaying
+  // the superseded event. Retain the readable historical body while accepting
+  // this one-way state change; ordinary late drafts still cannot reopen it.
+  if (existing.generationId === incoming.generationId && existing.status === "committed"
+    && incoming.status === "superseded" && (authoritative || (
+      incoming.stateRevision >= existing.stateRevision && incoming.updatedAtMs >= existing.updatedAtMs
+    ))) {
+    return { ...existing, ...incoming, kind: existing.kind ?? incoming.kind,
+      questionText: existing.questionText ?? incoming.questionText,
+      text: existing.text ?? incoming.text, draftText: existing.draftText || incoming.draftText,
+      formalAi: incoming.formalAi ?? existing.formalAi, feedback: incoming.feedback ?? existing.feedback };
+  }
   if (authoritative) {
     return { ...existing, ...incoming, feedback: incoming.feedback ?? existing.feedback };
   }
@@ -384,20 +430,47 @@ function eventSuggestion(event: MeetingEvent): Suggestion | null {
   const text = stringValue(value, "text");
   if (status === "committed" && !text) return null;
   const feedback = value.feedback;
+  const contextValue = value.context_evidence ?? value.contextEvidence;
+  const contextEvidence: NonNullable<Suggestion["contextEvidence"]> = [];
+  if (Array.isArray(contextValue)) {
+    for (const raw of contextValue.slice(0, 16)) {
+      const source = asRecord(raw);
+      if (!source) continue;
+      const segmentId = stringValue(source, "segment_id", "segmentId");
+      const evidenceHash = stringValue(source, "evidence_hash", "evidenceHash");
+      const revision = numberValue(source, "revision");
+      if (segmentId && evidenceHash && revision !== null && Number.isInteger(revision) && revision > 0
+        && !contextEvidence.some((item) => item.segmentId === segmentId)) {
+        contextEvidence.push({ segmentId, evidenceHash, revision });
+      }
+    }
+  }
   return {
     suggestionId,
     meetingId: stringValue(value, "meeting_id", "meetingId") ?? event.meetingId,
     jobId: stringValue(value, "job_id", "jobId") ?? event.causationId,
     generationId,
+    kind: value.kind === "answer" ? "answer" : "follow_up",
+    questionText: stringValue(value, "question_text", "questionText"),
     evidenceSegmentId,
     evidenceTranscriptSeq,
     evidenceHash: stringValue(value, "evidence_hash", "evidenceHash") ?? "",
     stateRevision: numberValue(value, "state_revision", "stateRevision") ?? 1,
+    ...("source_evidence" in value || "sourceEvidence" in value ? { sourceEvidence: parseDocumentSources(value.source_evidence ?? value.sourceEvidence) } : {}),
+    ...(Array.isArray(contextValue) ? { contextEvidence } : {}),
+    ...("supersedes_suggestion_id" in value || "supersedesSuggestionId" in value
+      ? { supersedesSuggestionId: stringValue(value, "supersedes_suggestion_id", "supersedesSuggestionId") } : {}),
     status,
     draftText: stringValue(value, "draft_text", "draftText") ?? "",
     draftSeq,
     text,
     finalDraftSeq: numberValue(value, "final_draft_seq", "finalDraftSeq"),
+    runtime: stringValue(value, "runtime"),
+    provider: stringValue(value, "provider"),
+    model: stringValue(value, "model"),
+    ttftMs: numberValue(value, "ttft_ms", "ttftMs"),
+    completedMs: numberValue(value, "completed_ms", "completedMs"),
+    errorClass: stringValue(value, "error_class", "errorClass"),
     feedback: feedback === "kept" || feedback === "ignored" || feedback === "false_positive" || feedback === "too_late"
       ? feedback
       : null,
@@ -422,6 +495,7 @@ function eventTopic(event: MeetingEvent): TopicProjection | null {
       : "unknown",
     evidenceSegmentIds: Array.isArray(evidence) ? evidence.filter((item): item is string => typeof item === "string") : [],
     updatedAtMs: numberValue(value, "updated_at_ms", "updatedAtMs") ?? event.occurredAtMs,
+    lastUpdatedSeq: numberValue(value, "last_updated_seq", "lastUpdatedSeq") ?? undefined,
     formalAi: formalAiFromPayload(provenance),
   };
 }
@@ -446,20 +520,256 @@ function eventQuestion(event: MeetingEvent): OpenQuestionProjection | null {
   };
 }
 
-function eventFollowUp(event: MeetingEvent): FollowUpProjection | null {
-  const value = asRecord(event.payload.follow_up ?? event.payload.followUp);
+function eventPiCoachingPackage(value: unknown): PiCoachingPackage | null {
+  const item = asRecord(value);
+  if (!item) return null;
+  const headline = stringValue(item, "headline");
+  const questionIntent = stringValue(item, "question_intent", "questionIntent");
+  const coreJudgement = stringValue(item, "core_judgement", "coreJudgement");
+  const whyItMatters = stringValue(item, "why_it_matters", "whyItMatters");
+  const sayThisAddition = stringValue(item, "say_this_addition", "sayThisAddition");
+  const confidence = numberValue(item, "confidence");
+  const followUpsRaw = item.likely_follow_ups ?? item.likelyFollowUps;
+  const refsRaw = item.evidence_refs ?? item.evidenceRefs;
+  if (!headline || !questionIntent || !coreJudgement || !whyItMatters || !sayThisAddition
+    || confidence === null || confidence < 0 || confidence > 1
+    || !Array.isArray(followUpsRaw) || !Array.isArray(refsRaw)) return null;
+  const likelyFollowUps = followUpsRaw.flatMap((value) => {
+    const followUp = asRecord(value);
+    if (!followUp) return [];
+    const question = stringValue(followUp, "question");
+    const answerAngle = stringValue(followUp, "answer_angle", "answerAngle");
+    return question && answerAngle ? [{ question, answerAngle }] : [];
+  }).slice(0, 2);
+  const evidenceRefs = refsRaw.flatMap((value) => {
+    const ref = asRecord(value);
+    if (!ref) return [];
+    const segmentId = stringValue(ref, "segment_id", "segmentId");
+    const quote = stringValue(ref, "quote");
+    return segmentId && quote ? [{ segmentId, quote }] : [];
+  }).slice(0, 12);
+  if (!evidenceRefs.length) return null;
+  return {
+    headline,
+    questionIntent,
+    coreJudgement,
+    whyItMatters,
+    sayThisAddition,
+    missingPoints: stringArray(item.missing_points ?? item.missingPoints).slice(0, 3),
+    constraints: stringArray(item.constraints).slice(0, 3),
+    risks: stringArray(item.risks).slice(0, 3),
+    nextActions: stringArray(item.next_actions ?? item.nextActions).slice(0, 3),
+    likelyFollowUps,
+    evidenceRefs,
+    confidence,
+  };
+}
+
+function eventFollowUp(event: MeetingEvent, lane: "coach" | "semantic" = "coach"): FollowUpProjection | null {
+  const hasSemanticLane = "semantic_follow_up" in event.payload || "semanticFollowUp" in event.payload;
+  const explicitCoach = asRecord(event.payload.coach_intervention ?? event.payload.coachIntervention);
+  const legacyFollowUp = asRecord(event.payload.follow_up ?? event.payload.followUp);
+  const value = lane === "semantic"
+    ? asRecord(event.payload.semantic_follow_up ?? event.payload.semanticFollowUp)
+    : explicitCoach ?? (hasSemanticLane ? null : legacyFollowUp);
   if (!value) return null;
-  const question = stringValue(value, "question");
-  const reason = stringValue(value, "reason");
+  const coachDecision = lane === "coach"
+    ? asRecord(event.payload.coach_decision ?? event.payload.coachDecision)
+    : null;
+  const metadata = { ...event.payload, ...value, ...(coachDecision ?? {}) };
+  const sayThis = stringValue(value, "say_this", "sayThis");
+  const whyNow = stringValue(value, "why_now", "whyNow");
+  const question = stringValue(value, "question", "recommendation") ?? sayThis;
+  const reason = stringValue(value, "reason") ?? whyNow;
   if (!question || !reason) return null;
   const urgency = stringValue(value, "urgency");
+  const coachEventType = stringValue(value, "coach_event_type", "coachEventType", "event_type", "eventType");
+  const recognizedCoachEventType =
+    coachEventType === "question_to_user" || coachEventType === "commitment_risk" ||
+    coachEventType === "goal_at_risk" || coachEventType === "contradiction" ||
+    coachEventType === "communication_clarity" || coachEventType === "decision_readiness" ||
+    coachEventType === "execution_gap" || coachEventType === "discovery_gap" ||
+    coachEventType === "experiment_gap"
+      ? coachEventType
+      : null;
+  const title = stringValue(value, "title");
+  const confidence = numberValue(value, "confidence");
+  const originValue = stringValue(metadata, "origin");
+  const origin = originValue === "pi" || originValue === "local_reflex" ||
+    originValue === "direct_intelligence" || originValue === "direct_fallback"
+    ? originValue
+    : null;
+  const localReflexKindValue = stringValue(metadata, "local_reflex_kind", "localReflexKind");
+  const localReflexKind = localReflexKindValue === "missing_next_step" ||
+    localReflexKindValue === "communication_clarity" || localReflexKindValue === "strong_objection"
+    ? localReflexKindValue
+    : null;
+  const statusValue = stringValue(metadata, "status");
+  const status = statusValue === "intervention" || statusValue === "not_triggered" ||
+    statusValue === "protected_silent" || statusValue === "timed_out" ||
+    statusValue === "failed" || statusValue === "stale"
+    ? statusValue
+    : null;
+  const rawEvidenceRevision = metadata.evidence_revision ?? metadata.evidenceRevision;
+  const evidenceRevision = typeof rawEvidenceRevision === "number" && Number.isFinite(rawEvidenceRevision)
+    ? rawEvidenceRevision
+    : typeof rawEvidenceRevision === "string" && rawEvidenceRevision.trim()
+      ? rawEvidenceRevision.trim()
+      : null;
+  const provenanceVersion = stringValue(metadata, "provenance_version", "provenanceVersion");
+  const statusReason = stringValue(metadata, "status_reason", "statusReason");
+  const decisionReason = stringValue(metadata, "decision_reason", "decisionReason");
+  const runId = stringValue(metadata, "run_id", "runId");
+  const decisionId = stringValue(metadata, "decision_id", "decisionId");
+  const promptProfile = stringValue(metadata, "prompt_profile", "promptProfile");
+  const answerId = stringValue(metadata, "answer_id", "answerId");
+  const revision = numberValue(metadata, "revision");
+  const triggerType = stringValue(metadata, "trigger_type", "triggerType");
+  const userRequest = stringValue(metadata, "user_request", "userRequest");
+  const coachingPackage = eventPiCoachingPackage(value.coaching_package ?? value.coachingPackage);
+  const validUntil = numberValue(
+    metadata,
+    "valid_until_ms",
+    "validUntilMs",
+    "valid_until",
+    "validUntil",
+  );
+  const lifecycleValue = stringValue(metadata, "lifecycle_action", "lifecycleAction");
+  const lifecycleAction = lifecycleValue === "retain" || lifecycleValue === "retract" || lifecycleValue === "deprioritize"
+    ? lifecycleValue
+    : null;
+  const lifecycleStatusValue = stringValue(metadata, "lifecycle_status", "lifecycleStatus");
+  const lifecycleStatus = lifecycleStatusValue === "resolved" || lifecycleStatusValue === "retracted" || lifecycleStatusValue === "superseded"
+    ? lifecycleStatusValue
+    : null;
+  const supersedesDecisionIdValue = "supersedes_decision_id" in metadata
+    ? metadata.supersedes_decision_id
+    : metadata.supersedesDecisionId;
+  const supersededByValue = "superseded_by" in metadata ? metadata.superseded_by : metadata.supersededBy;
+  const uiRenderReceipt = lane === "coach" ? parseCoachUiRenderReceipt(value.ui_render_receipt) : undefined;
   return {
+    ...(uiRenderReceipt ? { uiRenderReceipt } : {}),
+    ...((value.source_evidence ?? value.sourceEvidence ?? metadata.source_evidence ?? metadata.sourceEvidence) !== undefined ? { sourceEvidence: parseDocumentSources(value.source_evidence ?? value.sourceEvidence ?? metadata.source_evidence ?? metadata.sourceEvidence) } : {}),
     question,
     reason,
+    ...(sayThis ? { sayThis } : {}),
+    ...(whyNow ? { whyNow } : {}),
     evidenceSegmentIds: stringArray(value.evidence_segment_ids ?? value.evidenceSegmentIds),
     evidenceQuote: stringValue(value, "evidence_quote", "evidenceQuote") ?? "",
     urgency: urgency === "low" || urgency === "high" ? urgency : "medium",
+    ...(recognizedCoachEventType ? { coachEventType: recognizedCoachEventType } : {}),
+    ...(title ? { title } : {}),
+    ...(confidence !== null ? { confidence } : {}),
+    ...(provenanceVersion ? { provenanceVersion } : {}),
+    ...(origin ? { origin } : {}),
+    ...(localReflexKind ? { localReflexKind } : {}),
+    ...(status ? { status } : {}),
+    ...(statusReason ? { statusReason } : {}),
+    ...(decisionReason ? { decisionReason } : {}),
+    ...(runId ? { runId } : {}),
+    ...(decisionId ? { decisionId } : {}),
+    ...(promptProfile ? { promptProfile } : {}),
+    ...(answerId ? { answerId } : {}),
+    ...(revision !== null ? { revision } : {}),
+    ...(triggerType ? { triggerType } : {}),
+    ...(userRequest ? { userRequest } : {}),
+    ...(coachingPackage ? { coachingPackage } : {}),
+    ...parseContributionFields({ ...metadata, ...value }),
+    ...(evidenceRevision !== null ? { evidenceRevision } : {}),
+    ...(validUntil !== null ? { validUntil } : {}),
+    ...(numberValue(metadata, "frozen_at_ms", "frozenAtMs") !== null
+      ? { frozenAtMs: numberValue(metadata, "frozen_at_ms", "frozenAtMs")! }
+      : {}),
+    ...(lifecycleAction ? { lifecycleAction } : {}),
+    ...(lifecycleStatus ? { lifecycleStatus } : {}),
+    ...(typeof supersedesDecisionIdValue === "string" || supersedesDecisionIdValue === null
+      ? { supersedesDecisionId: supersedesDecisionIdValue }
+      : {}),
+    ...(typeof supersededByValue === "string" || supersededByValue === null ? { supersededBy: supersededByValue } : {}),
     formalAi: formalAiFromPayload(event.payload),
+  };
+}
+
+function eventCoachDecision(event: MeetingEvent): CoachDecisionProjection | null {
+  const value = asRecord(event.payload.coach_decision ?? event.payload.coachDecision);
+  if (!value) return null;
+  const originValue = stringValue(value, "origin");
+  const statusValue = stringValue(value, "status");
+  const origin = originValue === "pi" || originValue === "local_reflex" ||
+    originValue === "direct_intelligence" || originValue === "direct_fallback"
+    ? originValue
+    : undefined;
+  const status = statusValue === "intervention" || statusValue === "not_triggered" ||
+    statusValue === "protected_silent" || statusValue === "timed_out" ||
+    statusValue === "failed" || statusValue === "stale"
+    ? statusValue
+    : undefined;
+  const rawEvidenceRevision = value.evidence_revision ?? value.evidenceRevision;
+  const evidenceRevision = typeof rawEvidenceRevision === "number" && Number.isFinite(rawEvidenceRevision)
+    ? rawEvidenceRevision
+    : typeof rawEvidenceRevision === "string" && rawEvidenceRevision.trim()
+      ? rawEvidenceRevision.trim()
+      : undefined;
+  const validUntil = numberValue(value, "valid_until_ms", "validUntilMs", "valid_until", "validUntil");
+  const lifecycleValue = stringValue(value, "lifecycle_action", "lifecycleAction");
+  const lifecycleAction = lifecycleValue === "retain" || lifecycleValue === "retract" || lifecycleValue === "deprioritize"
+    ? lifecycleValue
+    : null;
+  const lifecycleStatusValue = stringValue(value, "lifecycle_status", "lifecycleStatus");
+  const lifecycleStatus = lifecycleStatusValue === "resolved" || lifecycleStatusValue === "retracted" || lifecycleStatusValue === "superseded"
+    ? lifecycleStatusValue
+    : null;
+  const supersedesDecisionIdValue = "supersedes_decision_id" in value
+    ? value.supersedes_decision_id
+    : value.supersedesDecisionId;
+  const supersededByValue = "superseded_by" in value ? value.superseded_by : value.supersededBy;
+  const agentMetrics = parseCoachAgentMetrics(value.agent_metrics ?? value.agentMetrics);
+  return {
+    ...parseContributionFields(value),
+    sourceEvidence: parseDocumentSources(value.source_evidence ?? value.sourceEvidence),
+    ...(stringValue(value, "provenance_version", "provenanceVersion") ? { provenanceVersion: stringValue(value, "provenance_version", "provenanceVersion")! } : {}),
+    ...(origin ? { origin } : {}),
+    ...(status ? { status } : {}),
+    ...(stringValue(value, "status_reason", "statusReason") ? { statusReason: stringValue(value, "status_reason", "statusReason")! } : {}),
+    ...(stringValue(value, "decision_reason", "decisionReason") ? { decisionReason: stringValue(value, "decision_reason", "decisionReason")! } : {}),
+    ...(stringValue(value, "run_id", "runId") ? { runId: stringValue(value, "run_id", "runId")! } : {}),
+    ...(stringValue(value, "decision_id", "decisionId") ? { decisionId: stringValue(value, "decision_id", "decisionId")! } : {}),
+    ...(evidenceRevision !== undefined ? { evidenceRevision } : {}),
+    ...(stringValue(value, "meeting_id", "meetingId") ? { meetingId: stringValue(value, "meeting_id", "meetingId")! } : {}),
+    ...(stringValue(value, "job_id", "jobId") ? { jobId: stringValue(value, "job_id", "jobId")! } : {}),
+    ...(typeof value.triggered === "boolean" ? { triggered: value.triggered } : {}),
+    ...(numberValue(value, "created_at_ms", "createdAtMs") !== null ? { createdAtMs: numberValue(value, "created_at_ms", "createdAtMs")! } : {}),
+    ...(numberValue(value, "completed_at_ms", "completedAtMs") !== null ? { completedAtMs: numberValue(value, "completed_at_ms", "completedAtMs")! } : {}),
+    ...(numberValue(value, "frozen_at_ms", "frozenAtMs") !== null ? { frozenAtMs: numberValue(value, "frozen_at_ms", "frozenAtMs")! } : {}),
+    ...(numberValue(value, "deadline_at_ms", "deadlineAtMs") !== null ? { deadlineAtMs: numberValue(value, "deadline_at_ms", "deadlineAtMs")! } : {}),
+    ...(validUntil !== null ? { validUntil } : {}),
+    ...(stringValue(value, "prompt_profile", "promptProfile")
+      ? { promptProfile: stringValue(value, "prompt_profile", "promptProfile")! }
+      : {}),
+    ...(stringValue(value, "answer_id", "answerId")
+      ? { answerId: stringValue(value, "answer_id", "answerId")! }
+      : {}),
+    ...(numberValue(value, "revision") !== null
+      ? { revision: numberValue(value, "revision")! }
+      : {}),
+    ...(stringValue(value, "trigger_type", "triggerType")
+      ? { triggerType: stringValue(value, "trigger_type", "triggerType")! }
+      : {}),
+    ...(stringValue(value, "user_request", "userRequest")
+      ? { userRequest: stringValue(value, "user_request", "userRequest")! }
+      : {}),
+    ...(lifecycleAction ? { lifecycleAction } : {}),
+    ...(typeof value.lifecycle_refresh === "boolean"
+      ? { lifecycleRefresh: value.lifecycle_refresh }
+      : typeof value.lifecycleRefresh === "boolean"
+        ? { lifecycleRefresh: value.lifecycleRefresh }
+        : {}),
+    ...(lifecycleStatus ? { lifecycleStatus } : {}),
+    ...(typeof supersedesDecisionIdValue === "string" || supersedesDecisionIdValue === null
+      ? { supersedesDecisionId: supersedesDecisionIdValue }
+      : {}),
+    ...(typeof supersededByValue === "string" || supersededByValue === null ? { supersededBy: supersededByValue } : {}),
+    ...(agentMetrics ? { agentMetrics } : {}),
   };
 }
 
@@ -480,6 +790,116 @@ function formalAiFromPayload(value: Record<string, unknown>): MeetingFact["forma
       stateRevision: typeof evidence.state_revision === "number" ? evidence.state_revision : null,
     },
   };
+}
+
+function normalizedHistoryText(...values: Array<string | null | undefined>): string {
+  return values.map((value) => value?.trim().replace(/\s+/g, " ").toLocaleLowerCase() ?? "").join("|");
+}
+
+function mergeCoachHistory(current: CoachHistoryEntry[], incoming: CoachHistoryEntry[]): CoachHistoryEntry[] {
+  const byKey = new Map<string, CoachHistoryEntry>();
+  for (const item of [...current, ...incoming].sort((left, right) => left.createdAtMs - right.createdAtMs)) {
+    if (!isCoachInterventionProjection(item)) continue;
+    const key = item.decisionId ?? normalizedHistoryText(item.coachEventType, item.question);
+    const existing = byKey.get(key);
+    if (!existing || item.createdAtMs >= existing.createdAtMs) byKey.set(key, item);
+  }
+  return [...byKey.values()]
+    .sort((left, right) => left.createdAtMs - right.createdAtMs || left.historyId.localeCompare(right.historyId));
+}
+
+function applyCoachSupersession(
+  history: CoachHistoryEntry[],
+  decision: CoachDecisionProjection | null,
+  replacesPrior: boolean,
+): CoachHistoryEntry[] {
+  const supersedesDecisionId = decision?.supersedesDecisionId;
+  const replacementDecisionId = decision?.decisionId;
+  if (!replacesPrior || !supersedesDecisionId || !replacementDecisionId || supersedesDecisionId === replacementDecisionId) {
+    return history;
+  }
+  const lifecycleAction = decision.lifecycleAction === "retract" ? "retract" : "deprioritize";
+  return history.map((item) => item.decisionId === supersedesDecisionId
+    ? {
+      ...item,
+      lifecycleAction,
+      supersededBy: replacementDecisionId,
+    }
+    : item);
+}
+
+function coachDecisionReplacesPrior(
+  decision: CoachDecisionProjection | null,
+  hasIntervention: boolean,
+): boolean {
+  return hasIntervention || decision?.lifecycleAction === "retract" || Boolean(
+    decision?.lifecycleRefresh && decision.lifecycleAction === "deprioritize",
+  );
+}
+
+function mergeRecentContextHistory(current: RecentContextEntry[], incoming: RecentContextEntry[]): RecentContextEntry[] {
+  const byKey = new Map<string, RecentContextEntry>();
+  for (const item of [...current, ...incoming].sort((left, right) => left.updatedAtMs - right.updatedAtMs)) {
+    const key = normalizedHistoryText(item.kind, item.title, item.summary);
+    const existing = byKey.get(key);
+    if (!existing || item.updatedAtMs >= existing.updatedAtMs) byKey.set(key, item);
+  }
+  return [...byKey.values()]
+    .sort((left, right) => left.updatedAtMs - right.updatedAtMs || left.contextId.localeCompare(right.contextId))
+    .slice(-10);
+}
+
+function coachHistoryEntryFromEvent(event: MeetingEvent, followUp: FollowUpProjection): CoachHistoryEntry {
+  const historical = { ...followUp };
+  delete historical.uiRenderReceipt;
+  return {
+    ...historical,
+    historyId: event.eventId,
+    createdAtMs: event.occurredAtMs,
+  };
+}
+
+function recentContextEntryFromEvent(event: MeetingEvent): RecentContextEntry | null {
+  if (event.type === "meeting.topic.updated") {
+    const topic = eventTopic(event);
+    if (!topic) return null;
+    const value = asRecord(event.payload.topic) ?? event.payload;
+    const evidence = asRecord(value.evidence);
+    return {
+      contextId: event.eventId,
+      kind: "topic",
+      title: topic.text,
+      summary: stringValue(event.payload, "summary") ?? (evidence ? stringValue(evidence, "summary") : null),
+      updatedAtMs: topic.updatedAtMs ?? event.occurredAtMs,
+      evidenceSegmentIds: topic.evidenceSegmentIds,
+      formalAi: topic.formalAi,
+    };
+  }
+  if (event.type === "meeting.decision.updated") {
+    const decision = eventFact(event, "decision") as DecisionCandidate | null;
+    return decision ? {
+      contextId: event.eventId,
+      kind: "decision",
+      title: decision.text,
+      summary: null,
+      updatedAtMs: decision.updatedAtMs,
+      evidenceSegmentIds: decision.evidenceSegmentIds,
+      formalAi: decision.formalAi,
+    } : null;
+  }
+  if (event.type === "meeting.open_question.updated") {
+    const question = eventQuestion(event);
+    return question ? {
+      contextId: event.eventId,
+      kind: "question",
+      title: question.text,
+      summary: null,
+      updatedAtMs: question.updatedAtMs ?? event.occurredAtMs,
+      evidenceSegmentIds: question.evidenceSegmentIds,
+      formalAi: question.formalAi,
+    } : null;
+  }
+  return null;
 }
 
 function booleanValue(record: Record<string, unknown>, ...keys: string[]): boolean | null {
@@ -534,6 +954,9 @@ function eventFact(event: MeetingEvent, kind: MeetingFactKind): MeetingFact | nu
       ? directEvidence
       : evidenceSpans.map((span) => span.segmentId),
     evidenceSpans,
+    sourceEvidence: parseDocumentSources(value.source_evidence ?? value.sourceEvidence),
+    sourceMessageId: stringValue(value, "source_message_id", "sourceMessageId"),
+    evidenceStatus: value.evidence_status === "valid" || value.evidence_status === "stale" ? value.evidence_status : "unknown",
     updatedAtMs: numberValue(value, "updated_at_ms", "updatedAtMs") ?? event.occurredAtMs,
     formalAi: formalAiFromPayload(event.payload),
   };
@@ -624,11 +1047,16 @@ function eventApproach(event: MeetingEvent): MeetingSnapshot["approach"] | null 
     cards,
     degraded: booleanValue(value, "degraded"),
     updatedAtMs: numberValue(value, "updated_at_ms", "updatedAtMs") ?? event.occurredAtMs,
+    jobId: stringValue(value, "job_id", "jobId") ?? event.causationId,
+    createdAtMs: numberValue(value, "created_at_ms", "createdAtMs"),
   };
 }
 
 function completeReviewJob(state: MeetingViewState, kind: ReviewJobKind, event: MeetingEvent): MeetingViewState {
   const current = state.reviewJobs[kind];
+  // An artifact ready event does not establish the identified task's outcome.
+  // Snapshots retain the durable task status, including a cancelled late writer.
+  if (current?.id) return state;
   return {
     ...state,
     reviewJobs: {
@@ -658,6 +1086,16 @@ function feedbackFromEvent(event: MeetingEvent): { suggestionId: string; feedbac
   return { suggestionId, feedback };
 }
 
+function endedRuntime(runtime: MeetingViewState["runtime"]): MeetingViewState["runtime"] {
+  const recording = runtime.recording.state === "active" || runtime.recording.state === "unknown"
+    ? { state: "busy" as const, label: "正在整理录音", level: null, detail: null }
+    : runtime.recording;
+  const input = runtime.input.state === "active" || runtime.input.state === "busy" || runtime.input.state === "unknown"
+    ? { state: "idle" as const, label: "输入已结束", level: 0, detail: null }
+    : runtime.input;
+  return { ...runtime, phase: "ended", recording, input };
+}
+
 function applyEvent(state: MeetingViewState, event: MeetingEvent): MeetingViewState {
   if (event.seq <= state.lastSeq || event.meetingId !== state.meetingId) return state;
   let next: MeetingViewState = { ...state, lastSeq: event.seq };
@@ -666,9 +1104,14 @@ function applyEvent(state: MeetingViewState, event: MeetingEvent): MeetingViewSt
     event.type === "meeting.intelligence.applied" || event.type === "meeting.decision.updated" ||
     event.type === "meeting.action_item.updated" || event.type === "meeting.risk.updated" ||
     event.type === "suggestion.draft.started" || event.type === "suggestion.draft.delta" ||
-    event.type === "suggestion.committed" || event.type === "suggestion.superseded" ||
+    event.type === "suggestion.committed" || event.type === "suggestion.rejected" || event.type === "suggestion.superseded" ||
     event.type === "suggestion.evidence.remapped";
-  if (formalAiEvent && !isFormalLlmFirstPayload(event.payload)) return next;
+  const suggestionPayload = asRecord(event.payload.suggestion) ?? event.payload;
+  const answerSuggestionEvent = formalAiEvent && suggestionPayload.kind === "answer";
+  const localReflexEvent = event.type === "meeting.intelligence.applied" &&
+    isLocalReflexCoachPayload(event.payload);
+  const hostInvalidationEvent = event.type === "meeting.intelligence.applied" && isHostCoachInvalidationPayload(event.payload);
+  if (formalAiEvent && !isFormalLlmFirstPayload(event.payload) && !localReflexEvent && !hostInvalidationEvent && !answerSuggestionEvent) return next;
 
   if (event.type === "transcript.segment.finalized" || event.type === "transcript.segment.corrected" ||
       event.type === "transcript.segment.revised") {
@@ -695,30 +1138,90 @@ function applyEvent(state: MeetingViewState, event: MeetingEvent): MeetingViewSt
       };
     }
   } else if (event.type === "suggestion.draft.started" || event.type === "suggestion.draft.delta" ||
-      event.type === "suggestion.committed" || event.type === "suggestion.superseded" ||
+      event.type === "suggestion.committed" || event.type === "suggestion.rejected" || event.type === "suggestion.superseded" ||
       event.type === "suggestion.evidence.remapped") {
     const suggestion = eventSuggestion(event);
     if (suggestion) {
       const authoritative = event.type === "suggestion.superseded" ||
         event.type === "suggestion.evidence.remapped";
+      const linkedAnswerId = next.followUp?.answerId;
+      const invalidatesLinkedCoach = suggestion.kind === "answer" && Boolean(
+        linkedAnswerId && (
+          (suggestion.status === "superseded" && suggestion.suggestionId === linkedAnswerId) ||
+          (suggestion.status !== "superseded" && suggestion.suggestionId !== linkedAnswerId)
+        ),
+      );
       next = {
         ...next,
         suggestions: mergeSuggestions(next.suggestions, [suggestion], authoritative),
+        followUp: invalidatesLinkedCoach ? null : next.followUp,
+        coachDecision: invalidatesLinkedCoach ? null : next.coachDecision,
       };
     }
   } else if (event.type === "transcript.segment.partial") {
     next = { ...next, activePartial: eventPartial(event) };
   } else if (event.type === "meeting.topic.updated") {
-    next = { ...next, currentTopic: eventTopic(event) };
+    const topic = eventTopic(event);
+    const recentContext = recentContextEntryFromEvent(event);
+    next = {
+      ...next,
+      currentTopic: topic,
+      recentContextHistory: recentContext
+        ? mergeRecentContextHistory(next.recentContextHistory, [recentContext])
+        : next.recentContextHistory,
+    };
   } else if (event.type === "meeting.open_question.updated") {
     const question = eventQuestion(event);
     if (question) {
       const questions = new Map(next.openQuestions.map((item) => [item.id, item]));
       questions.set(question.id, question);
-      next = { ...next, openQuestions: [...questions.values()] };
+      const recentContext = recentContextEntryFromEvent(event);
+      next = {
+        ...next,
+        openQuestions: [...questions.values()],
+        recentContextHistory: recentContext
+          ? mergeRecentContextHistory(next.recentContextHistory, [recentContext])
+          : next.recentContextHistory,
+      };
     }
   } else if (event.type === "meeting.intelligence.applied") {
-    next = { ...next, followUp: eventFollowUp(event) };
+    if (next.runtime.phase !== "ended") {
+      const followUp = eventFollowUp(event);
+      const semanticFollowUp = eventFollowUp(event, "semantic");
+      const coachDecision = eventCoachDecision(event);
+      const replacesPrior = coachDecisionReplacesPrior(coachDecision, Boolean(followUp));
+      const supersededCoachHistory = applyCoachSupersession(
+        next.coachHistory,
+        coachDecision,
+        replacesPrior,
+      );
+      if (followUp) {
+        next = {
+          ...next,
+          followUp,
+          semanticFollowUp,
+          coachDecision,
+          coachHistory: mergeCoachHistory(
+            supersededCoachHistory,
+            [coachHistoryEntryFromEvent(event, followUp)],
+          ),
+        };
+      } else if (replacesPrior || !next.followUp) {
+        next = {
+          ...next,
+          followUp: null,
+          semanticFollowUp,
+          coachDecision,
+          coachHistory: supersededCoachHistory,
+        };
+      } else {
+        next = {
+          ...next,
+          semanticFollowUp,
+          coachHistory: supersededCoachHistory,
+        };
+      }
+    }
   } else if (event.type === "meeting.decision.updated" || event.type === "meeting.action_item.updated" || event.type === "meeting.risk.updated") {
     const kind = event.type === "meeting.decision.updated"
       ? "decision"
@@ -727,8 +1230,15 @@ function applyEvent(state: MeetingViewState, event: MeetingEvent): MeetingViewSt
         : "risk";
     const fact = eventFact(event, kind);
     if (fact) {
+      const recentContext = kind === "decision" ? recentContextEntryFromEvent(event) : null;
       next = kind === "decision"
-        ? { ...next, decisionCandidates: mergeFacts(next.decisionCandidates, [fact as DecisionCandidate]) }
+        ? {
+          ...next,
+          decisionCandidates: mergeFacts(next.decisionCandidates, [fact as DecisionCandidate]),
+          recentContextHistory: recentContext
+            ? mergeRecentContextHistory(next.recentContextHistory, [recentContext])
+            : next.recentContextHistory,
+        }
         : kind === "action_item"
           ? { ...next, actionItems: mergeFacts(next.actionItems, [fact as ActionItemProjection]) }
           : { ...next, risks: mergeFacts(next.risks, [fact as RiskProjection]) };
@@ -738,8 +1248,23 @@ function applyEvent(state: MeetingViewState, event: MeetingEvent): MeetingViewSt
       ...next,
       activePartial: null,
       ending: false,
-      runtime: { ...next.runtime, phase: "ended" },
+      followUp: null,
+      semanticFollowUp: null,
+      coachDecision: null,
+      audio: next.audio.status === "recording" ? { ...next.audio, status: "assembling" } : next.audio,
+      runtime: endedRuntime(next.runtime),
     };
+  } else if (event.type === "review_document.source.changed") {
+    const kind = stringValue(event.payload, "document_kind");
+    if (kind === "minutes" || kind === "decisions" || kind === "action_items" || kind === "risks" || kind === "transcript") {
+      const current = next.documents?.[kind];
+      const revision = numberValue(event.payload, "revision");
+      if (current && revision !== null && revision >= current.revision) {
+        next = { ...next, documents: { ...next.documents, [kind]: {
+          ...current, revision, dirtyState: "stale", updatedAtMs: event.occurredAtMs,
+        } } };
+      }
+    }
   } else if (event.type === "meeting.minutes.ready") {
     const minutes = eventMinutes(event);
     next = completeReviewJob(minutes ? { ...next, minutes } : next, "minutes", event);
@@ -808,10 +1333,24 @@ function applyEvent(state: MeetingViewState, event: MeetingEvent): MeetingViewSt
 function applySnapshot(state: MeetingViewState, snapshot: MeetingSnapshot, receivedAtMs: number): MeetingViewState {
   if (snapshot.meetingId !== state.meetingId || snapshot.lastSeq < state.lastSeq) return state;
   const snapshotSegments = mergeTranscriptSegments(state.segments, snapshot.segments);
+  const snapshotCoachHistory = snapshot.coachHistory ?? [];
+  const snapshotRecentContextHistory = snapshot.recentContextHistory ?? [];
   const compacted = compactSegments(snapshotSegments);
+  const meetingEnded = state.runtime.phase === "ended" || snapshot.runtime.phase === "ended";
+  const mergedCoachHistory = mergeCoachHistory(state.coachHistory, snapshotCoachHistory);
+  const snapshotFollowUp = snapshot.followUp?.origin === "local_reflex" &&
+    !isLocalReflexCoachProjection(snapshot.followUp)
+    ? null
+    : snapshot.followUp ?? null;
+  const snapshotCoachDecision = snapshot.coachDecision?.origin === "local_reflex" &&
+    snapshot.coachDecision.status === "intervention" && !snapshotFollowUp
+    ? null
+    : snapshot.coachDecision ?? null;
   return {
     ...state,
     ...snapshot,
+    liveAnalysisProfile: snapshot.liveAnalysisProfile ?? "legacy",
+    liveAnalysisProfileLocked: snapshot.liveAnalysisProfileLocked,
     semanticParagraphs: snapshot.semanticParagraphs ?? [],
     activeParagraph: snapshot.activeParagraph ?? null,
     ...compacted,
@@ -822,7 +1361,19 @@ function applySnapshot(state: MeetingViewState, snapshot: MeetingSnapshot, recei
     decisionCandidates: mergeFacts(state.decisionCandidates, snapshot.decisionCandidates),
     actionItems: mergeFacts(state.actionItems, snapshot.actionItems),
     risks: mergeFacts(state.risks, snapshot.risks),
-    followUp: snapshot.followUp ?? null,
+    followUp: meetingEnded ? null : snapshotFollowUp,
+    semanticFollowUp: meetingEnded ? null : snapshot.semanticFollowUp ?? null,
+    coachDecision: meetingEnded ? null : snapshotCoachDecision,
+    coachHistory: applyCoachSupersession(
+      mergedCoachHistory,
+      snapshotCoachDecision,
+      coachDecisionReplacesPrior(snapshotCoachDecision, Boolean(snapshotFollowUp)),
+    ),
+    recentContextHistory: mergeRecentContextHistory([], snapshotRecentContextHistory),
+    audio: meetingEnded && snapshot.audio.status === "recording"
+      ? { ...snapshot.audio, status: "assembling" }
+      : snapshot.audio,
+    runtime: meetingEnded ? endedRuntime(snapshot.runtime) : snapshot.runtime,
     connection: "live",
     lastSyncedAtMs: receivedAtMs,
     transportError: null,
@@ -872,6 +1423,7 @@ export function meetingReducer(state: MeetingViewState, action: MeetingAction): 
     case "transcript.loading":
       return { ...state, fullTranscriptState: "loading", fullTranscriptError: null };
     case "transcript.received":
+      if (action.meetingId !== undefined && action.meetingId !== state.meetingId) return state;
       return {
         ...state,
         fullTranscript: mergeTranscriptSegments(
@@ -917,3 +1469,4 @@ export function createSnapshotForTest(overrides: Partial<MeetingSnapshot> = {}):
     meetingId,
   };
 }
+import { parseContributionFields } from "./contribution";

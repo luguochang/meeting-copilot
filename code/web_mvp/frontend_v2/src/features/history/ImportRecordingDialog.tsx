@@ -1,12 +1,14 @@
 import { Check, FileAudio, HardDrive, LoaderCircle, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { ImportRecordingResult } from "../../api/client";
+import type { ImportReadiness, ImportRecordingResult, MeetingApi } from "../../api/client";
+import { useModalDialog } from "../../components/useModalDialog";
 import type { ImportJob, ImportJobStage } from "../../domain/events";
 
 interface ImportRecordingDialogProps {
   open: boolean;
   onClose(): void;
-  onImport(file: File, title: string): Promise<ImportRecordingResult>;
+  onImport(file: File, title: string, deferTranscription?: boolean): Promise<ImportRecordingResult>;
+  readinessApi?: Pick<MeetingApi, "getImportReadiness">;
   onReadImportJob(meetingId: string): Promise<ImportJob | null>;
   onRetryImport(meetingId: string): Promise<ImportJob>;
   onOpenMeeting(meetingId: string): void;
@@ -62,6 +64,7 @@ export function ImportRecordingDialog({
   onReadImportJob,
   onRetryImport,
   onOpenMeeting,
+  readinessApi,
 }: ImportRecordingDialogProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -69,11 +72,26 @@ export function ImportRecordingDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportRecordingResult | null>(null);
+  const dialogRef = useModalDialog(open, onClose, busy);
 
   const meetingId = result?.meetingId;
   const jobStatus = result?.job?.status;
+  const [readiness, setReadiness] = useState<ImportReadiness | null>(null);
+  const [checkNumber, setCheckNumber] = useState(0);
   useEffect(() => {
-    if (!open || !meetingId || !jobStatus || ["succeeded", "failed", "cancelled"].includes(jobStatus)) return;
+    if (!open || result || !readinessApi?.getImportReadiness) return;
+    const controller = new AbortController();
+    setReadiness(null);
+    const unavailable: ImportReadiness = { state: "unknown", message: "暂时无法检查本机文件转写能力。可以继续导入，或先保存原件。" };
+    const timer = window.setTimeout(() => { controller.abort(); setReadiness(unavailable); }, 5_000);
+    void readinessApi.getImportReadiness(file ? extension(file) : "wav", controller.signal).then((next) => {
+      if (!controller.signal.aborted) setReadiness(next);
+    }).catch(() => { if (!controller.signal.aborted) setReadiness(unavailable); })
+      .finally(() => window.clearTimeout(timer));
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [open, file, readinessApi, checkNumber, result]);
+  useEffect(() => {
+    if (!open || !meetingId || !jobStatus || ["deferred", "succeeded", "failed", "cancelled"].includes(jobStatus)) return;
     let disposed = false;
     const read = async () => {
       try {
@@ -116,15 +134,16 @@ export function ImportRecordingDialog({
     setTitle(titleFromFilename(nextFile.name));
   };
 
-  const submit = async () => {
+  const submit = async (deferTranscription = false) => {
     if (!file || busy) return;
     setBusy(true);
     setError(null);
     setResult(null);
     try {
-      const imported = await onImport(file, title.trim() || titleFromFilename(file.name));
+      const meetingTitle = title.trim() || titleFromFilename(file.name);
+      const imported = deferTranscription ? await onImport(file, meetingTitle, true) : await onImport(file, meetingTitle);
       setResult(imported);
-      const backgroundActive = imported.job && !["succeeded", "failed", "cancelled"].includes(imported.job.status);
+      const backgroundActive = imported.job && !["deferred", "succeeded", "failed", "cancelled"].includes(imported.job.status);
       if (imported.meetingId && !backgroundActive) onOpenMeeting(imported.meetingId);
     } catch (importError) {
       setError(friendlyImportError(importError));
@@ -135,6 +154,7 @@ export function ImportRecordingDialog({
 
   const progress = result?.job?.progress;
   const currentStage = activeStageIndex(result?.job?.stage);
+  const stopped = result?.job?.status === "failed" || result?.job?.status === "cancelled";
   const retry = async () => {
     if (!result?.meetingId || busy) return;
     setBusy(true);
@@ -150,11 +170,32 @@ export function ImportRecordingDialog({
   };
   return (
     <div className="drawer-layer import-recording-layer" role="presentation">
-      <button className="drawer-scrim" type="button" aria-label="关闭录音导入" onClick={onClose} />
-      <section className="import-recording-dialog" role="dialog" aria-modal="true" aria-labelledby="import-recording-title">
+      <button
+        className="drawer-scrim"
+        type="button"
+        aria-label="关闭录音导入"
+        onClick={onClose}
+        disabled={busy}
+      />
+      <section
+        ref={dialogRef}
+        className="import-recording-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="import-recording-title"
+        aria-busy={busy}
+        tabIndex={-1}
+      >
         <header className="drawer-header">
           <h2 id="import-recording-title">导入录音</h2>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="关闭录音导入" title="关闭">
+          <button
+            className="icon-button"
+            type="button"
+            onClick={onClose}
+            aria-label="关闭录音导入"
+            title="关闭"
+            disabled={busy}
+          >
             <X size={18} />
           </button>
         </header>
@@ -199,6 +240,7 @@ export function ImportRecordingDialog({
             ref={inputRef}
             className="sr-only"
             type="file"
+            tabIndex={-1}
             accept={ACCEPTED_FILES}
             onChange={(event) => chooseFile(event.target.files?.[0])}
             aria-label="选择要导入的录音文件"
@@ -218,6 +260,10 @@ export function ImportRecordingDialog({
               <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} disabled={busy} />
             </label>
           ) : null}
+          {(file || readiness?.reason === "sherpa_model_missing") && !result && readinessApi?.getImportReadiness && <div className="import-file-readiness">
+            <p role="status">{readiness?.message ?? "正在检查本机录音转写能力…"}</p>
+            {readiness && readiness.state !== "ready" && <button type="button" className="secondary-button" disabled={busy} onClick={() => setCheckNumber((n) => n + 1)}>重新检查文件转写</button>}
+          </div>}
 
           {busy ? (
             <div className="import-progress" role="status">
@@ -225,16 +271,16 @@ export function ImportRecordingDialog({
               <div><strong>正在提交录音</strong><span>提交后可关闭窗口，处理会继续进行。</span></div>
             </div>
           ) : null}
-          {result?.job ? (
+          {result?.job?.status === "deferred" ? <p role="status">原件已保存，等待转写。可从这场会议开始处理。</p> : result?.job ? (
             <div className="import-progress import-progress--ready" role="status">
-              {["failed", "cancelled"].includes(result.job.status)
+              {stopped
                 ? <FileAudio size={17} />
                 : result.job.status === "succeeded" ? <Check size={17} /> : <LoaderCircle className="spin" size={17} />}
               <div>
                 <strong>
                   {result.job.status === "succeeded"
                     ? "录音导入完成"
-                    : ["failed", "cancelled"].includes(result.job.status)
+                    : stopped
                       ? "录音导入需要处理"
                       : `${stages[currentStage]?.label ?? "准备处理"}${typeof progress === "number" ? ` · ${Math.round(progress)}%` : ""}`}
                 </strong>
@@ -242,7 +288,7 @@ export function ImportRecordingDialog({
                   {result.job.errorMessage
                     || (result.job.status === "succeeded"
                       ? "会议内容已保存。"
-                      : "后台任务会继续运行，关闭窗口不会中断处理。")}
+                      : stopped ? "本次导入已停止。可打开会议查看原文件和恢复选项。" : "后台任务会继续运行，关闭窗口不会中断处理。")}
                 </span>
               </div>
             </div>
@@ -251,7 +297,9 @@ export function ImportRecordingDialog({
         </div>
 
         <footer className="import-recording-actions">
-          <button className="secondary-button" type="button" onClick={onClose}>{result?.job ? "返回会议列表" : "取消"}</button>
+          <button className="secondary-button" type="button" onClick={onClose} disabled={busy}>
+            {result?.job ? "返回会议列表" : "取消"}
+          </button>
           {result?.meetingId ? (
             <>
               {result.job?.retryable && ["failed", "cancelled"].includes(result.job.status) ? (
@@ -263,10 +311,15 @@ export function ImportRecordingDialog({
               <button className="primary-button" type="button" onClick={() => onOpenMeeting(result.meetingId!)}>打开会议</button>
             </>
           ) : (
-            <button className="primary-button" type="button" onClick={() => void submit()} disabled={!file || busy}>
-              {busy ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}
-              {busy ? "正在导入" : "开始导入"}
-            </button>
+            <>
+              {file && readinessApi?.getImportReadiness && readiness?.state !== "ready" && (
+                <button className="secondary-button" type="button" onClick={() => void submit(true)} disabled={busy}>保存原件，稍后转写</button>
+              )}
+              <button className="primary-button" type="button" onClick={() => void submit()} disabled={!file || busy || readiness?.reason === "sherpa_model_missing"}>
+                {busy ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}
+                {busy ? "正在导入" : "开始导入"}
+              </button>
+            </>
           )}
         </footer>
       </section>

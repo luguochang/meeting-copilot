@@ -66,6 +66,13 @@ export interface DataGovernanceSettings {
 }
 
 export interface TranscriptSegment {
+  recoveryJobId?: string;
+  recoveryProvenance?: {
+    jobId: string; track: "microphone" | "system_audio"; epoch: number;
+    startSample: number; endSample: number; audioDigest: string; coverageDigest: string;
+    candidateVersion: number; timing: "whole_audio_range"; recognition: "local_batch_asr";
+    correction: "not_requested"; userEdited: boolean;
+  };
   meetingId: string;
   segmentId: string;
   finalId: string;
@@ -123,7 +130,45 @@ export interface ActivePartial {
   segmentId: string;
   text: string;
   startedAtMs: number | null;
+  endedAtMs?: number | null;
+  textTruncated?: boolean;
+  sourceTextCharacters?: number | null;
   updatedAtMs: number;
+}
+
+export function isPartialTextTruncated(partial: ActivePartial): boolean {
+  const sourceLength = partial.sourceTextCharacters;
+  return partial.textTruncated === true
+    || (sourceLength != null && Number.isSafeInteger(sourceLength)
+      && sourceLength > Array.from(partial.text).length);
+}
+
+export function isCompletePartialText(partial: ActivePartial): boolean {
+  const text = partial.text.trim();
+  return text.length > 0 && text.length <= 4_000 && !isPartialTextTruncated(partial);
+}
+
+export function isPartialCoveredBySegment(
+  partial: ActivePartial,
+  segment: Pick<TranscriptSegment, "segmentId" | "text" | "normalizedText" | "startedAtMs" | "endedAtMs">,
+): boolean {
+  if (partial.segmentId !== segment.segmentId) return false;
+  // Older browser previews carry no end span: retain their same-id rule.
+  if (partial.endedAtMs == null) return !isPartialTextTruncated(partial);
+  const start = partial.startedAtMs;
+  const end = partial.endedAtMs;
+  if (start !== null && Number.isSafeInteger(start) && Number.isSafeInteger(end)
+    && start >= 0 && end > start && segment.startedAtMs !== null && segment.endedAtMs !== null
+    && segment.startedAtMs <= start && segment.endedAtMs >= end) return true;
+  const text = partial.text.trim();
+  return isCompletePartialText(partial)
+    && (segment.text.trim().includes(text) || segment.normalizedText.trim().includes(text));
+}
+
+export interface SuggestionContextEvidence {
+  segmentId: string;
+  evidenceHash: string;
+  revision: number;
 }
 
 export interface Suggestion {
@@ -131,15 +176,26 @@ export interface Suggestion {
   meetingId: string;
   jobId: string | null;
   generationId: string;
+  kind?: "follow_up" | "answer";
+  questionText?: string | null;
   evidenceSegmentId: string;
   evidenceTranscriptSeq: number;
   evidenceHash: string;
   stateRevision: number;
+  contextEvidence?: SuggestionContextEvidence[];
+  supersedesSuggestionId?: string | null;
+  sourceEvidence?: DocumentSourceEvidence[];
   status: SuggestionStatus;
   draftText: string;
   draftSeq: number;
   text: string | null;
   finalDraftSeq: number | null;
+  runtime?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  ttftMs?: number | null;
+  completedMs?: number | null;
+  errorClass?: string | null;
   feedback: SuggestionFeedback | null;
   createdAtMs: number;
   updatedAtMs: number;
@@ -170,6 +226,7 @@ export interface TopicProjection {
   status: "active" | "changed" | "expired" | "unknown";
   evidenceSegmentIds: string[];
   updatedAtMs: number | null;
+  lastUpdatedSeq?: number;
   formalAi?: FormalAiProvenance | null;
 }
 
@@ -185,12 +242,286 @@ export interface OpenQuestionProjection {
   formalAi?: FormalAiProvenance | null;
 }
 
-export interface FollowUpProjection {
+export type CoachDecisionOrigin =
+  | "pi"
+  | "local_reflex"
+  | "direct_intelligence"
+  | "direct_fallback";
+
+export type CoachDecisionStatus =
+  | "intervention"
+  | "not_triggered"
+  | "protected_silent"
+  | "timed_out"
+  | "failed"
+  | "stale";
+
+export type CoachLifecycleAction = "retain" | "retract" | "deprioritize";
+export type CoachLifecycleStatus = "resolved" | "retracted" | "superseded";
+
+export type LocalReflexKind =
+  | "missing_next_step"
+  | "communication_clarity"
+  | "strong_objection"
+  | "pending_question";
+
+export const LOCAL_REFLEX_EVENT_TYPES = {
+  missing_next_step: "execution_gap",
+  communication_clarity: "communication_clarity",
+  strong_objection: "discovery_gap",
+  pending_question: "question_to_user",
+} as const satisfies Record<LocalReflexKind, NonNullable<FollowUpProjection["coachEventType"]>>;
+
+export interface CoachAgentToolError {
+  tool?: string;
+  code?: string;
+}
+
+export interface CoachAgentMetrics {
+  elapsedMs?: number;
+  decisionLatencyMs?: number;
+  ttftMs?: number;
+  turns?: number;
+  toolCalls?: number;
+  contextReads?: number;
+  checklistReviews?: number;
+  historySearches?: number;
+  historyResults?: number;
+  decisionLatencyBudgetMs?: number;
+  decisionTimeoutMs?: number;
+  promptCharacters?: number;
+  sessionMessageCountBefore?: number;
+  sidecarQueueMs?: number;
+  bridgeStartupMs?: number;
+  bridgeRoundTripMs?: number;
+  jobQueueLatencyMs?: number;
+  jobBudgetRemainingAtCoachStartMs?: number;
+  softBudgetRemainingAtCoachStartMs?: number;
+  softProviderBudgetMs?: number;
+  softDeadlineAtMs?: number;
+  softCutoffElapsedMs?: number;
+  softTimeoutProjectionAtMs?: number;
+  lateResultCompletedAtMs?: number;
+  providerTimeoutMs?: number;
+  coachSkillVersion?: number;
+  checklistReviewed?: boolean;
+  withinLatencyBudget?: boolean;
+  sessionReused?: boolean;
+  bridgeProcessReused?: boolean;
+  correctionLaneActiveAtCoachStart?: boolean;
+  interventionSuppressed?: boolean;
+  fallbackSuppressed?: boolean;
+  coachSkillId?: string;
+  suppressionReason?: string;
+  checklistItemIds?: string[];
+  toolNames?: string[];
+  toolErrors?: CoachAgentToolError[];
+  timings?: {
+    clock?: "unix_epoch_ms" | "monotonic_ms";
+    startedAtMs?: number;
+    firstTokenAtMs?: number;
+    completedAtMs?: number;
+  };
+  usage?: {
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+  };
+}
+
+export interface CoachDecisionProjection extends ContributionFields {
+  /** Latest discussion snapshot included in this analysis, not its completion time. */
+  frozenAtMs?: number;
+  sourceEvidence?: DocumentSourceEvidence[];
+  provenanceVersion?: string;
+  origin?: CoachDecisionOrigin;
+  status?: CoachDecisionStatus;
+  statusReason?: string;
+  decisionReason?: string;
+  runId?: string;
+  decisionId?: string;
+  evidenceRevision?: string | number;
+  meetingId?: string;
+  jobId?: string;
+  triggered?: boolean;
+  createdAtMs?: number;
+  completedAtMs?: number;
+  deadlineAtMs?: number;
+  softDeadlineAtMs?: number;
+  softCutoffElapsedMs?: number;
+  softTimeoutProjectionAtMs?: number;
+  deliveryStatus?: "on_time" | "too_late" | "not_applicable";
+  softCutoffTriggered?: boolean;
+  lateResultDiscarded?: boolean;
+  validUntil?: number;
+  promptProfile?: string;
+  answerId?: string;
+  revision?: number;
+  triggerType?: string;
+  userRequest?: string;
+  lifecycleAction?: CoachLifecycleAction;
+  lifecycleRefresh?: boolean;
+  lifecycleStatus?: CoachLifecycleStatus;
+  supersedesDecisionId?: string | null;
+  supersededBy?: string | null;
+  agentMetrics?: CoachAgentMetrics;
+}
+
+export interface PiCoachingEvidenceRef {
+  segmentId: string;
+  quote: string;
+}
+
+export interface PiCoachingFollowUp {
+  question: string;
+  answerAngle: string;
+}
+
+export interface PiCoachingPackage {
+  headline: string;
+  questionIntent: string;
+  coreJudgement: string;
+  whyItMatters: string;
+  sayThisAddition: string;
+  missingPoints: string[];
+  constraints: string[];
+  risks: string[];
+  nextActions: string[];
+  likelyFollowUps: PiCoachingFollowUp[];
+  evidenceRefs: PiCoachingEvidenceRef[];
+  confidence: number;
+}
+
+export interface MaterialContextSnapshot {
+  materialSetId: string;
+  materialContextRevision: number;
+  catalogTruncated: boolean;
+  catalogIsEvidence: false;
+  attachmentCatalog: {
+    attachmentId: string;
+    title: string;
+    versionId: string;
+    coverage: {
+      authorizedSpanCount: number;
+      authorizedCharacters: number;
+      providedSpanCount: number;
+      providedCharacters: number;
+      completeRead: boolean;
+      selection: "selected_spans" | "whole_document";
+    };
+  }[];
+}
+
+export interface ContributionFields {
+  analysisKind?: string;
+  proposalType?: "grounded_fact" | "professional_proposal" | "external_claim";
+  topicId?: string;
+  analysisBasisRevision?: number;
+  supportingFacts?: { text: string; sourceRef: string }[];
+  assumptions?: string[];
+  materialContext?: MaterialContextSnapshot;
+}
+
+export interface CoachUiRenderReceipt {
+  meetingId: string;
+  jobId: string;
+  decisionId: string;
+  eventSeq: number;
+  inputVersion: number;
+  draftSeq: 0;
+}
+
+export interface FollowUpProjection extends ContributionFields {
+  /** Latest discussion snapshot included in this analysis, not its completion time. */
+  frozenAtMs?: number;
+  uiRenderReceipt?: CoachUiRenderReceipt;
+  sourceEvidence?: DocumentSourceEvidence[];
   question: string;
   reason: string;
+  /** Product-facing aliases; legacy question/reason remain supported. */
+  sayThis?: string;
+  whyNow?: string;
   evidenceSegmentIds: string[];
   evidenceQuote: string;
   urgency: "low" | "medium" | "high";
+  coachEventType?:
+    | "question_to_user"
+    | "commitment_risk"
+    | "goal_at_risk"
+    | "contradiction"
+    | "communication_clarity"
+    | "decision_readiness"
+    | "execution_gap"
+    | "discovery_gap"
+    | "experiment_gap";
+  title?: string;
+  confidence?: number;
+  provenanceVersion?: string;
+  origin?: CoachDecisionOrigin;
+  localReflexKind?: LocalReflexKind;
+  status?: CoachDecisionStatus;
+  statusReason?: string;
+  decisionReason?: string;
+  runId?: string;
+  decisionId?: string;
+  evidenceRevision?: string | number;
+  validUntil?: number;
+  promptProfile?: string;
+  answerId?: string;
+  revision?: number;
+  triggerType?: string;
+  userRequest?: string;
+  coachingPackage?: PiCoachingPackage;
+  lifecycleAction?: CoachLifecycleAction;
+  lifecycleStatus?: CoachLifecycleStatus;
+  supersedesDecisionId?: string | null;
+  supersededBy?: string | null;
+  formalAi?: FormalAiProvenance | null;
+}
+
+/** Keep semantic follow-ups out of the private-coach card and its history. */
+export function isCoachInterventionProjection(value: FollowUpProjection): boolean {
+  if (value.origin === "local_reflex") {
+    return isLocalReflexCoachProjection(value);
+  }
+  if (value.status !== undefined) return value.status === "intervention";
+  if (value.origin === "direct_intelligence") return false;
+  if (value.origin === "pi" || value.origin === "direct_fallback") return true;
+  return Boolean(value.coachEventType);
+}
+
+export function isLocalReflexCoachProjection(value: FollowUpProjection): boolean {
+  if (value.origin !== "local_reflex" || value.status !== "intervention" ||
+      !value.localReflexKind || !value.coachEventType) return false;
+  return LOCAL_REFLEX_EVENT_TYPES[value.localReflexKind] === value.coachEventType &&
+    Boolean(value.sayThis?.trim()) && Boolean(value.whyNow?.trim()) &&
+    Boolean(value.evidenceQuote.trim()) && value.evidenceSegmentIds.some((item) => Boolean(item.trim())) &&
+    typeof value.validUntil === "number" && Number.isFinite(value.validUntil);
+}
+
+export interface CoachHistoryEntry extends FollowUpProjection {
+  historyId: string;
+  createdAtMs: number;
+}
+
+export interface CoachDueWorkItem {
+  itemId: string;
+  status: "due";
+  nextCheckAtMs: number;
+  coachEventType?: FollowUpProjection["coachEventType"];
+  title?: string | null;
+  evidenceSegmentIds: string[];
+  evidenceQuote: string;
+  createdAtMs: number;
+}
+
+export interface RecentContextEntry {
+  contextId: string;
+  kind: "topic" | "decision" | "question";
+  title: string;
+  summary: string | null;
+  updatedAtMs: number;
+  evidenceSegmentIds: string[];
   formalAi?: FormalAiProvenance | null;
 }
 
@@ -215,6 +546,9 @@ export interface EvidenceSpan {
 }
 
 export interface MeetingFactBase {
+  sourceMessageId?: string | null;
+  sourceEvidence?: DocumentSourceEvidence[];
+  evidenceStatus?: "valid" | "stale" | "unknown";
   id: string;
   text: string;
   status: MeetingFactStatus;
@@ -246,12 +580,31 @@ export interface RuntimeIndicator {
   label: string;
   level: number | null;
   detail: string | null;
+  reason?: string | null;
+  decision?: string | null;
   errorClass?: string | null;
+  jobId?: string | null;
+  topicId?: string | null;
+  analysisBasisRevision?: number | null;
+  inputTranscriptSeq?: number | null;
+  lastSemanticSeq?: number | null;
+  understandingStatus?: "waiting_reanalysis" | "reanalysis_queued" | "reanalysis_running" | "revision_deferred" | "reanalysis_deferred" | "partial_review";
   capabilities?: Record<string, RuntimeIndicator>;
+}
+
+export type MeetingCaptureState = "active" | "recoverable" | "inactive";
+
+export interface MeetingCaptureSummary {
+  state: MeetingCaptureState;
+  activeTrackCount: number;
+  trackCount: number;
+  lastHeartbeatAtMs: number | null;
+  leaseUntilMs: number | null;
 }
 
 export interface MeetingRuntime {
   phase: "live" | "ending" | "ended" | "unknown";
+  capture?: MeetingCaptureSummary;
   recording: RuntimeIndicator;
   input: RuntimeIndicator;
   ai: RuntimeIndicator;
@@ -283,6 +636,8 @@ export interface ApproachReview {
   cards: ApproachCard[];
   degraded: boolean | null;
   updatedAtMs: number | null;
+  jobId?: string | null;
+  createdAtMs?: number | null;
 }
 
 export interface ReviewJob {
@@ -337,9 +692,10 @@ export type ImportJobStage =
   | "unknown";
 
 export interface ImportJob {
+  sourceAvailable?: boolean;
   id: string | null;
   meetingId: string | null;
-  status: ReviewJobStatus;
+  status: ReviewJobStatus | "deferred";
   stage: ImportJobStage;
   progress: number | null;
   errorClass: string | null;
@@ -349,7 +705,7 @@ export interface ImportJob {
 }
 
 export interface MeetingAudioSummary {
-  status: "recording" | "saved" | "assembling" | "failed" | "unknown";
+  status: "recording" | "saved" | "assembling" | "failed" | "partial_failure" | "unknown";
   chunkCount: number;
   durationMs: number;
   fileSizeBytes: number;
@@ -357,8 +713,12 @@ export interface MeetingAudioSummary {
 }
 
 export type MeetingInputSource = "microphone" | "system_audio" | "dual_track";
+export type LiveAnalysisProfile = "participation" | "legacy";
+export type MeetingCorrectionMode = "local_and_llm" | "llm_only";
 
 export interface MeetingPreparationInput {
+  liveAnalysisProfile?: LiveAnalysisProfile;
+  correctionMode?: MeetingCorrectionMode;
   title?: string | null;
   hotwords: string[];
   inputSource: MeetingInputSource;
@@ -374,6 +734,8 @@ export interface MeetingPreparationInput {
 }
 
 export interface MeetingPreparationSnapshot {
+  liveAnalysisProfile?: LiveAnalysisProfile;
+  correctionMode?: MeetingCorrectionMode;
   meetingId: string;
   hotwords: string[];
   inputSource: MeetingInputSource;
@@ -390,15 +752,54 @@ export interface MeetingPreparationSnapshot {
   updatedAtMs: number;
 }
 
-export type AskAiScope = "selection" | "recent" | "chapter" | "meeting";
+export type AskAiScope = "selection" | "recent" | "chapter" | "meeting" | "project";
 
-export interface AskAiEvidence {
+interface ProjectSourceEvidence {
+  sourceId: string;
+  sourceMeetingId?: string | null;
+  projectId: string;
+  title: string;
+  versionId: string;
+  version: number;
+  contentHash: string;
+  locator: Record<string, unknown>;
+  quote: string;
+  contextRevision: number;
+}
+
+export interface ProjectDocumentSourceEvidence extends ProjectSourceEvidence {
+  sourceType: "document";
+  documentId: string;
+  retrievalMode?: "fts5_span" | "document_summary";
+  summarySource?: "extractive" | "llm";
+}
+
+export interface ProjectStateSourceEvidence extends ProjectSourceEvidence {
+  sourceType: "project_state";
+  documentId: string | null;
+  retrievalMode?: "project_state";
+}
+
+export interface MeetingAttachmentSourceEvidence {
+  ordinal?: number;
+  sourceType: "meeting_attachment"; sourceId: string; setId: string; meetingId: string; attachmentId: string;
+  title: string; versionId: string; version: number; contentHash: string; locator: Record<string, unknown>; quote: string; contextRevision: number;
+}
+export type DocumentSourceEvidence = ProjectDocumentSourceEvidence | ProjectStateSourceEvidence | MeetingAttachmentSourceEvidence;
+
+export interface TranscriptSourceEvidence {
+  sourceType?: "transcript";
+  revision?: number;
+  evidenceHash?: string;
+
   segmentId: string;
   transcriptSeq: number;
   startMs: number | null;
   endMs: number | null;
   quote: string;
 }
+
+export type AskAiEvidence = TranscriptSourceEvidence | DocumentSourceEvidence;
 
 export interface AskAiMessage {
   messageId: string;
@@ -408,6 +809,7 @@ export interface AskAiMessage {
   content: string;
   scope: AskAiScope;
   evidence: AskAiEvidence[];
+  evidenceStatus?: "valid" | "stale" | "unknown";
   status: "pending" | "completed" | "failed";
   errorClass: string | null;
   pinnedKind: "note" | "fact" | "action_item" | null;
@@ -437,6 +839,8 @@ export interface MeetingNoteEvidence {
 }
 
 export interface MeetingNote {
+  sourceEvidence?: DocumentSourceEvidence[];
+  evidenceStatus?: "valid" | "stale" | "unknown";
   noteId: string;
   meetingId: string | null;
   title: string;
@@ -482,6 +886,8 @@ export interface MeetingAudio extends MeetingAudioSummary {
 }
 
 export interface MeetingHistoryItem {
+  projectId?: string | null;
+  projectName?: string | null;
   meetingId: string;
   title: string | null;
   titleSource?: MeetingTitleSource;
@@ -494,6 +900,7 @@ export interface MeetingHistoryItem {
   suggestionCount: number;
   audioDurationMs: number;
   hasMinutes: boolean;
+  capture?: MeetingCaptureSummary;
   reviewJobs?: ReviewJobs;
   importJob?: ImportJob | null;
   audioStatus?: MeetingAudioSummary["status"];
@@ -522,6 +929,8 @@ export interface TranscriptPage {
 }
 
 export interface MeetingSnapshot {
+  liveAnalysisProfile?: LiveAnalysisProfile;
+  liveAnalysisProfileLocked?: boolean;
   meetingId: string;
   title: string | null;
   titleSource?: MeetingTitleSource;
@@ -531,6 +940,7 @@ export interface MeetingSnapshot {
   semanticParagraphs?: SemanticParagraph[];
   activeParagraph?: SemanticParagraph | null;
   activePartial: ActivePartial | null;
+  coachDueItems?: CoachDueWorkItem[];
   suggestions: Suggestion[];
   decisionCandidates: DecisionCandidate[];
   actionItems: ActionItemProjection[];
@@ -538,6 +948,10 @@ export interface MeetingSnapshot {
   currentTopic: TopicProjection | null;
   openQuestions: OpenQuestionProjection[];
   followUp?: FollowUpProjection | null;
+  semanticFollowUp?: FollowUpProjection | null;
+  coachDecision?: CoachDecisionProjection | null;
+  coachHistory: CoachHistoryEntry[];
+  recentContextHistory: RecentContextEntry[];
   minutes: MinutesArtifact | null;
   approach: ApproachReview;
   reviewJobs: ReviewJobs;
@@ -593,6 +1007,66 @@ export function isFormalLlmFirstPayload(value: unknown): value is Record<string,
   return Array.isArray(segmentIds) && segmentIds.some((item) => typeof item === "string" && Boolean(item.trim()));
 }
 
+function payloadRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function nonEmptyPayloadString(value: unknown): value is string {
+  return typeof value === "string" && Boolean(value.trim());
+}
+
+/** Host invalidations can retract a known decision but never publish AI prose. */
+export function isHostCoachInvalidationPayload(value: unknown): value is Record<string, unknown> {
+  const payload = payloadRecord(value);
+  if (!payload || payload.source !== "host_input_invalidation" || payload.llm_called !== false) return false;
+  if ((payload.coach_intervention ?? payload.coachIntervention) != null || (payload.follow_up ?? payload.followUp) != null) return false;
+  const decision = payloadRecord(payload.coach_decision ?? payload.coachDecision);
+  if (!decision || decision.status !== "stale" || (decision.lifecycle_action ?? decision.lifecycleAction) !== "retract") return false;
+  const id = decision.decision_id ?? decision.decisionId;
+  const supersedes = decision.supersedes_decision_id ?? decision.supersedesDecisionId;
+  return nonEmptyPayloadString(id) && nonEmptyPayloadString(supersedes) && id !== supersedes;
+}
+
+/**
+ * Admit only the three deterministic local reflexes without weakening the
+ * LLM-first contract for any other realtime projection.
+ */
+export function isLocalReflexCoachPayload(value: unknown): value is Record<string, unknown> {
+  const payload = payloadRecord(value);
+  if (!payload || payload.source !== "local_reflex" || payload.llm_called !== false ||
+      payload.llm_call_status !== "not_called" || payload.runtime_used !== "local_reflex" ||
+      payload.pi_provider_attempted !== false) return false;
+
+  const intervention = payloadRecord(payload.coach_intervention ?? payload.coachIntervention);
+  const decision = payloadRecord(payload.coach_decision ?? payload.coachDecision);
+  const evidence = payloadRecord(payload.evidence);
+  if (!intervention || !decision || !evidence ||
+      intervention.origin !== "local_reflex" || decision.origin !== "local_reflex" ||
+      intervention.runtime_used !== "local_reflex" || decision.runtime_used !== "local_reflex" ||
+      intervention.pi_provider_attempted !== false || decision.pi_provider_attempted !== false ||
+      decision.status !== "intervention") return false;
+
+  const eventType = intervention.coach_event_type ?? intervention.coachEventType ??
+    intervention.event_type ?? intervention.eventType;
+  const localReflexKind = intervention.local_reflex_kind ?? intervention.localReflexKind;
+  const segmentIds = intervention.evidence_segment_ids ?? intervention.evidenceSegmentIds;
+  const contextSegmentIds = evidence.segment_ids ?? evidence.segmentIds;
+  const validUntil = intervention.valid_until_ms ?? intervention.validUntilMs ??
+    decision.valid_until_ms ?? decision.validUntilMs;
+  return typeof localReflexKind === "string" &&
+    localReflexKind in LOCAL_REFLEX_EVENT_TYPES &&
+    LOCAL_REFLEX_EVENT_TYPES[localReflexKind as LocalReflexKind] === eventType &&
+    nonEmptyPayloadString(intervention.say_this ?? intervention.sayThis) &&
+    nonEmptyPayloadString(intervention.why_now ?? intervention.whyNow) &&
+    nonEmptyPayloadString(intervention.evidence_quote ?? intervention.evidenceQuote) &&
+    Array.isArray(segmentIds) && segmentIds.some(nonEmptyPayloadString) &&
+    Array.isArray(contextSegmentIds) && contextSegmentIds.some(nonEmptyPayloadString) &&
+    nonEmptyPayloadString(evidence.quote) &&
+    typeof validUntil === "number" && Number.isFinite(validUntil);
+}
+
 export interface EventsPage {
   meetingId: string;
   afterSeq: number;
@@ -633,7 +1107,7 @@ export type MeetingAction =
   | { type: "suggestion.feedback_saved"; suggestionId: string; feedback: SuggestionFeedback }
   | { type: "fact.status_saved"; factType: MeetingFactKind; factId: string; status: MeetingFactStatus }
   | { type: "transcript.loading" }
-  | { type: "transcript.received"; segments: TranscriptSegment[] }
+  | { type: "transcript.received"; segments: TranscriptSegment[]; meetingId?: string }
   | { type: "transcript.failed"; error: string }
   | { type: "speakers.loading" }
   | { type: "speakers.received"; speakers: MeetingSpeaker[] }

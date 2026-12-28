@@ -7,6 +7,7 @@ records usage, and creates a real suggestion card (card_status='new').
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import ipaddress
 import os
@@ -28,6 +29,7 @@ from meeting_copilot_web_mvp.openai_protocol import (
     responses_url_for_chat_url,
 )
 from meeting_copilot_web_mvp.streaming_llm_provider import provider_idempotency_header_value
+from meeting_copilot_web_mvp.provider_transport import provider_httpx_options
 
 _log = get_logger("meeting_copilot_web_mvp.llm_service")
 
@@ -37,6 +39,36 @@ _PROVIDER_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _RUNTIME_CONFIG_LOCK = threading.RLock()
 _RUNTIME_CONFIG_PAYLOAD: dict[str, Any] | None = None
 _RUNTIME_CONFIG_GENERATION = 0
+REALTIME_MODEL_ENV = "LLM_GATEWAY_REALTIME_MODEL"
+REALTIME_MODEL_SOURCE_ENV = "llm_gateway_realtime_model"
+REALTIME_MODEL_SOURCE_RUNTIME = "runtime_realtime_model"
+REALTIME_MODEL_SOURCE_DIRECT = "direct_realtime_model"
+REALTIME_MODEL_SOURCE_FALLBACK = "general_model_fallback"
+REALTIME_MODEL_INHERITED_WARNING = "realtime_model_inherits_general_model"
+_REALTIME_MODEL_SOURCES = frozenset(
+    {
+        REALTIME_MODEL_SOURCE_ENV,
+        REALTIME_MODEL_SOURCE_RUNTIME,
+        REALTIME_MODEL_SOURCE_DIRECT,
+        REALTIME_MODEL_SOURCE_FALLBACK,
+    }
+)
+_REALTIME_MODEL_WARNING_LOCK = threading.Lock()
+_REALTIME_MODEL_WARNING_FINGERPRINTS: set[tuple[int, str, str, str]] = set()
+CORRECTION_MODEL_ENV = "LLM_GATEWAY_CORRECTION_MODEL"
+CORRECTION_MODEL_SOURCE_ENV = "llm_gateway_correction_model"
+CORRECTION_MODEL_SOURCE_RUNTIME = "runtime_correction_model"
+CORRECTION_MODEL_SOURCE_DIRECT = "direct_correction_model"
+CORRECTION_MODEL_SOURCE_FALLBACK = "general_model_fallback"
+CORRECTION_MODEL_INHERITED_WARNING = "correction_model_inherits_general_model"
+_CORRECTION_MODEL_SOURCES = frozenset(
+    {
+        CORRECTION_MODEL_SOURCE_ENV,
+        CORRECTION_MODEL_SOURCE_RUNTIME,
+        CORRECTION_MODEL_SOURCE_DIRECT,
+        CORRECTION_MODEL_SOURCE_FALLBACK,
+    }
+)
 _AUDIT_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$")
 _SAFE_PROVIDER_ERROR_CODES = frozenset(
     {
@@ -55,6 +87,8 @@ _SAFE_PROVIDER_ERROR_CODES = frozenset(
         "UNSUPPORTED_PARAMETER",
     }
 )
+_PROVIDER_PROBE_TOOL_NAME = "confirm_pi_tool_call"
+_PROVIDER_PROBE_KIND = "pi_tool_call"
 
 
 class LlmClient(Protocol):
@@ -66,6 +100,84 @@ class LlmClient(Protocol):
         headers: dict[str, str],
         body: dict[str, Any],
         timeout: float,
+    ) -> dict[str, Any]: ...
+
+
+class ProviderAbortHandle:
+    """Transport-level cancellation state for a single Provider attempt.
+
+    ``abort_requested`` is only local intent.  ``abort_acknowledged`` is set
+    after the bound request task has unwound its HTTP context, so callers can
+    keep a shared Provider lease until the underlying socket/stream is no
+    longer active.  This deliberately does not claim that a remote gateway
+    stopped billing or inference; it only establishes a safe local boundary.
+    """
+
+    def __init__(self) -> None:
+        self._requested = False
+        self._acknowledged = False
+        self._reason: str | None = None
+        self._ack_event = asyncio.Event()
+        self._task: asyncio.Task[Any] | None = None
+
+    @property
+    def abort_requested(self) -> bool:
+        return self._requested
+
+    @property
+    def abort_acknowledged(self) -> bool:
+        return self._acknowledged
+
+    @property
+    def reason(self) -> str | None:
+        return self._reason
+
+    def bind_current_task(self) -> None:
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("ProviderAbortHandle requires an active asyncio task")
+        self._task = task
+        if self._requested and not task.done():
+            task.cancel()
+
+    def request_abort(self, reason: str = "deadline") -> None:
+        self._requested = True
+        self._reason = str(reason or "deadline")[:64]
+        task = self._task
+        current = asyncio.current_task()
+        if task is not None and task is not current and not task.done():
+            task.cancel()
+
+    def acknowledge_abort(self) -> None:
+        self._acknowledged = True
+        self._ack_event.set()
+
+    async def abort(self, reason: str = "deadline", *, timeout: float | None = None) -> bool:
+        self.request_abort(reason)
+        return await self.wait_abort_ack(timeout=timeout)
+
+    async def wait_abort_ack(self, *, timeout: float | None = None) -> bool:
+        if not self._acknowledged:
+            if timeout is None:
+                await self._ack_event.wait()
+            else:
+                try:
+                    async with asyncio.timeout(max(0.001, float(timeout))):
+                        await self._ack_event.wait()
+                except TimeoutError:
+                    return False
+        return self._acknowledged
+
+
+class AsyncLlmClient(Protocol):
+    async def post_json(
+        self,
+        url: str,
+        headers: dict[str, str],
+        body: dict[str, Any],
+        timeout: float,
+        *,
+        abort: ProviderAbortHandle | None = None,
     ) -> dict[str, Any]: ...
 
 
@@ -93,11 +205,16 @@ class LlmProviderHttpError(RuntimeError):
 
 
 class LlmProviderTransportError(RuntimeError):
-    def __init__(self, category: str) -> None:
+    def __init__(self, category: str, *, timeout_origin: str = "unknown") -> None:
         self.category = category if category in {"timeout", "transport"} else "transport"
         self.retryable = True
         self.status_code = None
         self.provider_code = None
+        self.timeout_origin = (
+            timeout_origin
+            if self.category == "timeout" and timeout_origin in {"pool", "connect", "read", "write"}
+            else "unknown"
+        )
         super().__init__(f"llm_provider_{self.category}")
 
 
@@ -108,7 +225,7 @@ class HttpxLlmClient:
         self.api_style = _validated_api_style(api_style)
 
     def post_json(self, url, headers, body, timeout):
-        with httpx.Client(timeout=timeout, trust_env=False) as client:
+        with httpx.Client(timeout=timeout, **provider_httpx_options()) as client:
             if self.api_style == "responses":
                 responses_url = responses_url_for_chat_url(url)
                 responses_body = chat_body_to_responses(body, stream=False)
@@ -128,6 +245,79 @@ class HttpxLlmClient:
                 payload,
                 api_style=self.api_style,
             )
+
+
+class AsyncHttpxLlmClient:
+    """OpenAI-compatible JSON client with transport-native local cancellation.
+
+    The production app injects its lifespan-scoped ``httpx.AsyncClient``.  A
+    caller that owns this client may close it explicitly; injected clients are
+    never closed here.  When cancellation is requested, the bound task is
+    cancelled and the request context acknowledges only after it has unwound.
+    """
+
+    def __init__(
+        self,
+        *,
+        client: httpx.AsyncClient | None = None,
+        api_style: str = "chat_completions",
+    ) -> None:
+        self.api_style = _validated_api_style(api_style)
+        self._owns_client = client is None
+        self._client = client or httpx.AsyncClient(**provider_httpx_options())
+
+    async def aclose(self) -> None:
+        if self._owns_client and not self._client.is_closed:
+            await self._client.aclose()
+
+    async def post_json(
+        self,
+        url: str,
+        headers: dict[str, str],
+        body: dict[str, Any],
+        timeout: float,
+        *,
+        abort: ProviderAbortHandle | None = None,
+    ) -> dict[str, Any]:
+        handle = abort or ProviderAbortHandle()
+        handle.bind_current_task()
+        try:
+            request_url = (
+                responses_url_for_chat_url(url)
+                if self.api_style == "responses"
+                else url
+            )
+            request_body = (
+                chat_body_to_responses(body, stream=False)
+                if self.api_style == "responses"
+                else body
+            )
+            response = await _provider_post_async(
+                self._client,
+                request_url,
+                headers,
+                request_body,
+                timeout,
+            )
+            payload = _response_payload(response)
+            normalized = _require_success_payload(
+                response,
+                payload,
+                api_style=self.api_style,
+            )
+            return (
+                responses_payload_to_chat(normalized)
+                if self.api_style == "responses"
+                else normalized
+            )
+        except asyncio.CancelledError:
+            # The response context is no longer usable after cancellation. The
+            # ACK is local transport completion, not a remote billing claim.
+            handle.acknowledge_abort()
+            raise
+        finally:
+            if handle.abort_requested and not handle.abort_acknowledged:
+                handle.acknowledge_abort()
 
 
 def provider_failure_message(error: Exception) -> str:
@@ -165,6 +355,20 @@ def provider_failure_message(error: Exception) -> str:
     return f"LLM 探测失败: {type(error).__name__}"
 
 
+def _provider_timeout_origin(error: httpx.TimeoutException) -> str:
+    """Keep only the known timeout phase, never exception text or request data."""
+
+    for timeout_type, origin in (
+        (httpx.PoolTimeout, "pool"),
+        (httpx.ConnectTimeout, "connect"),
+        (httpx.ReadTimeout, "read"),
+        (httpx.WriteTimeout, "write"),
+    ):
+        if isinstance(error, timeout_type):
+            return origin
+    return "unknown"
+
+
 def _provider_post(
     client: httpx.Client,
     url: str,
@@ -173,8 +377,28 @@ def _provider_post(
 ) -> Any:
     try:
         return client.post(url, headers=headers, json=body)
-    except httpx.TimeoutException:
-        raise LlmProviderTransportError("timeout") from None
+    except httpx.TimeoutException as exc:
+        raise LlmProviderTransportError("timeout", timeout_origin=_provider_timeout_origin(exc)) from None
+    except httpx.RequestError:
+        raise LlmProviderTransportError("transport") from None
+
+
+async def _provider_post_async(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: Mapping[str, str],
+    body: Mapping[str, Any],
+    timeout: float,
+) -> Any:
+    try:
+        return await client.post(
+            url,
+            headers=headers,
+            json=body,
+            timeout=timeout,
+        )
+    except httpx.TimeoutException as exc:
+        raise LlmProviderTransportError("timeout", timeout_origin=_provider_timeout_origin(exc)) from None
     except httpx.RequestError:
         raise LlmProviderTransportError("transport") from None
 
@@ -241,6 +465,9 @@ class LlmConfig:
     api_key: str
     model: str
     realtime_model: str | None = None
+    realtime_model_source: str | None = None
+    correction_model: str | None = None
+    correction_model_source: str | None = None
     timeout_seconds: float = 60.0
     provider_label: str = "openai_compatible_gateway"
     is_mock: bool = False
@@ -248,10 +475,37 @@ class LlmConfig:
     api_style: str = "chat_completions"
 
     def __post_init__(self) -> None:
+        realtime_model_was_explicit = bool(str(self.realtime_model or "").strip())
+        correction_model_was_explicit = bool(str(self.correction_model or "").strip())
         self.base_url = _validated_base_url(self.base_url)
         self.api_style = _validated_api_style(self.api_style)
         self.model = _validated_model_name(self.model)
         self.realtime_model = _validated_model_name(self.realtime_model or self.model)
+        source = str(self.realtime_model_source or "").strip() or (
+            REALTIME_MODEL_SOURCE_DIRECT
+            if realtime_model_was_explicit
+            else REALTIME_MODEL_SOURCE_FALLBACK
+        )
+        if source not in _REALTIME_MODEL_SOURCES:
+            raise ValueError("LLM realtime_model_source is unsupported")
+        if source == REALTIME_MODEL_SOURCE_FALLBACK:
+            self.realtime_model = self.model
+        elif not realtime_model_was_explicit:
+            raise ValueError("explicit LLM realtime model is missing")
+        self.realtime_model_source = source
+        self.correction_model = _validated_model_name(self.correction_model or self.model)
+        correction_source = str(self.correction_model_source or "").strip() or (
+            CORRECTION_MODEL_SOURCE_DIRECT
+            if correction_model_was_explicit
+            else CORRECTION_MODEL_SOURCE_FALLBACK
+        )
+        if correction_source not in _CORRECTION_MODEL_SOURCES:
+            raise ValueError("LLM correction_model_source is unsupported")
+        if correction_source == CORRECTION_MODEL_SOURCE_FALLBACK:
+            self.correction_model = self.model
+        elif not correction_model_was_explicit:
+            raise ValueError("explicit LLM correction model is missing")
+        self.correction_model_source = correction_source
 
     def __repr__(self) -> str:
         return (
@@ -260,6 +514,9 @@ class LlmConfig:
             "api_key='<redacted>', "
             f"model={self.model!r}, "
             f"realtime_model={self.realtime_model!r}, "
+            f"realtime_model_source={self.realtime_model_source!r}, "
+            f"correction_model={self.correction_model!r}, "
+            f"correction_model_source={self.correction_model_source!r}, "
             f"timeout_seconds={self.timeout_seconds!r}, "
             f"provider_label={self.provider_label!r}, "
             f"is_mock={self.is_mock!r}, "
@@ -285,11 +542,24 @@ class LlmConfig:
         if not base or not key:
             return None
         model = os.environ.get("LLM_GATEWAY_MODEL", "gpt-5.5")
+        realtime_model = os.environ.get(REALTIME_MODEL_ENV)
+        correction_model = os.environ.get(CORRECTION_MODEL_ENV)
         return cls(
             base_url=base.rstrip("/"),
             api_key=key,
             model=model,
-            realtime_model=os.environ.get("LLM_GATEWAY_REALTIME_MODEL") or model,
+            realtime_model=realtime_model,
+            realtime_model_source=(
+                REALTIME_MODEL_SOURCE_ENV
+                if str(realtime_model or "").strip()
+                else REALTIME_MODEL_SOURCE_FALLBACK
+            ),
+            correction_model=correction_model,
+            correction_model_source=(
+                CORRECTION_MODEL_SOURCE_ENV
+                if str(correction_model or "").strip()
+                else CORRECTION_MODEL_SOURCE_FALLBACK
+            ),
             timeout_seconds=float(os.environ.get("LLM_GATEWAY_TIMEOUT_SECONDS", "60")),
             provider_label=os.environ.get("LLM_GATEWAY_PROVIDER_LABEL", "openai_compatible_gateway"),
             is_mock=_env_bool(os.environ.get("LLM_GATEWAY_IS_MOCK"), default=False),
@@ -303,6 +573,9 @@ def configure_runtime(
     api_key: str,
     model: str,
     realtime_model: str | None = None,
+    realtime_model_source: str | None = None,
+    correction_model: str | None = None,
+    correction_model_source: str | None = None,
     provider_label: str = "openai_compatible_gateway",
     api_style: str = "chat_completions",
 ) -> dict[str, Any]:
@@ -312,6 +585,19 @@ def configure_runtime(
         api_key=api_key,
         model=model,
         realtime_model=realtime_model,
+        realtime_model_source=realtime_model_source
+        or (
+            REALTIME_MODEL_SOURCE_RUNTIME
+            if str(realtime_model or "").strip()
+            else REALTIME_MODEL_SOURCE_FALLBACK
+        ),
+        correction_model=correction_model,
+        correction_model_source=correction_model_source
+        or (
+            CORRECTION_MODEL_SOURCE_RUNTIME
+            if str(correction_model or "").strip()
+            else CORRECTION_MODEL_SOURCE_FALLBACK
+        ),
         provider_label=provider_label,
         is_mock=False,
         api_style=api_style,
@@ -321,6 +607,9 @@ def configure_runtime(
         "api_key": config.api_key,
         "model": config.model,
         "realtime_model": config.realtime_model,
+        "realtime_model_source": config.realtime_model_source,
+        "correction_model": config.correction_model,
+        "correction_model_source": config.correction_model_source,
         "timeout_seconds": config.timeout_seconds,
         "provider_label": config.provider_label,
         "is_mock": False,
@@ -365,14 +654,26 @@ def provider_metadata(config: LlmConfig | None) -> dict[str, Any]:
             "provider": "not_configured",
             "model": "not_called",
             "realtime_model": "not_called",
+            "realtime_model_source": "not_configured",
+            "realtime_model_explicit": False,
+            "realtime_model_warning": None,
+            "correction_model": "not_called",
+            "correction_model_source": "not_configured",
+            "correction_model_explicit": False,
+            "correction_model_warning": None,
             "is_mock": False,
             "configured_from_env": False,
             "api_style": "not_configured",
         }
+    provenance = realtime_model_provenance(config)
+    correction_provenance = correction_model_provenance(config)
     return {
         "provider": provider_identifier(config),
         "model": config.model,
         "realtime_model": config.realtime_model,
+        **provenance,
+        "correction_model": config.correction_model,
+        **correction_provenance,
         "is_mock": bool(config.is_mock),
         "configured_from_env": True,
         "api_style": config.api_style,
@@ -386,14 +687,79 @@ def provider_identifier(config: LlmConfig) -> str:
     return _gateway_host(config.base_url)
 
 
+def realtime_model_provenance(config: LlmConfig) -> dict[str, Any]:
+    """Describe realtime model selection without exposing credentials or content."""
+
+    source = str(config.realtime_model_source or REALTIME_MODEL_SOURCE_FALLBACK)
+    inherited = source == REALTIME_MODEL_SOURCE_FALLBACK
+    return {
+        "realtime_model_source": source,
+        "realtime_model_explicit": not inherited,
+        "realtime_model_warning": REALTIME_MODEL_INHERITED_WARNING if inherited else None,
+    }
+
+
+def _warn_if_realtime_model_is_inherited(config: LlmConfig) -> None:
+    provenance = realtime_model_provenance(config)
+    warning = provenance["realtime_model_warning"]
+    if warning is None:
+        return
+    fingerprint = (
+        runtime_config_generation(),
+        provider_identifier(config),
+        str(config.model),
+        str(config.api_style),
+    )
+    with _REALTIME_MODEL_WARNING_LOCK:
+        if fingerprint in _REALTIME_MODEL_WARNING_FINGERPRINTS:
+            return
+        _REALTIME_MODEL_WARNING_FINGERPRINTS.add(fingerprint)
+    _log.warning(
+        "llm.realtime_model.inherits_general_model",
+        diagnostic_code=warning,
+        provider=_safe_audit_value(provider_identifier(config), fallback="redacted_provider"),
+        selected_model=_safe_audit_value(config.model, fallback="redacted_model"),
+        realtime_model_source=provenance["realtime_model_source"],
+    )
+
+
 def realtime_config(config: LlmConfig) -> LlmConfig:
     """Return the same Provider credentials routed to the low-latency model."""
 
+    _warn_if_realtime_model_is_inherited(config)
     return replace(
         config,
         model=str(config.realtime_model or config.model),
         realtime_model=str(config.realtime_model or config.model),
     )
+
+
+def correction_config(config: LlmConfig) -> LlmConfig:
+    """Route correction to its explicit model namespace or the general model.
+
+    Correction deliberately does not inherit ``realtime_model``. This keeps a
+    low-latency Pi model choice from silently changing transcript refinement.
+    Credentials and upstream quota remain shared unless separately provisioned
+    outside this process.
+    """
+
+    return replace(
+        config,
+        model=str(config.correction_model or config.model),
+        correction_model=str(config.correction_model or config.model),
+    )
+
+
+def correction_model_provenance(config: LlmConfig) -> dict[str, Any]:
+    source = str(config.correction_model_source or CORRECTION_MODEL_SOURCE_FALLBACK)
+    inherited = source == CORRECTION_MODEL_SOURCE_FALLBACK
+    return {
+        "correction_model_source": source,
+        "correction_model_explicit": not inherited,
+        "correction_model_warning": (
+            CORRECTION_MODEL_INHERITED_WARNING if inherited else None
+        ),
+    }
 
 
 def gateway_base_url_kind(base_url: str | None) -> str:
@@ -406,12 +772,29 @@ def gateway_base_url_kind(base_url: str | None) -> str:
     return "remote"
 
 
-def provider_audit_metadata(config: LlmConfig, *, purpose: str) -> dict[str, str]:
-    return {
+def provider_audit_metadata(
+    config: LlmConfig,
+    *,
+    purpose: str,
+    provider_lane: str | None = None,
+    model_source: str | None = None,
+) -> dict[str, str]:
+    metadata = {
         "provider": _safe_audit_value(provider_identifier(config), fallback="redacted_provider"),
         "model": _safe_audit_value(config.model, fallback="redacted_model"),
         "purpose": _safe_audit_value(purpose, fallback="llm_request"),
     }
+    if provider_lane is not None:
+        metadata["provider_lane"] = _safe_audit_value(
+            provider_lane,
+            fallback="unclassified",
+        )
+    if model_source is not None:
+        metadata["model_source"] = _safe_audit_value(
+            model_source,
+            fallback="unknown_model_source",
+        )
+    return metadata
 
 
 def provider_error_payload(*, error_code: str, message: str) -> dict[str, str]:
@@ -421,14 +804,74 @@ def provider_error_payload(*, error_code: str, message: str) -> dict[str, str]:
     }
 
 
+def _probe_usage(usage: Any) -> dict[str, int]:
+    fields = ("prompt_tokens", "completion_tokens", "total_tokens")
+    if not isinstance(usage, dict) or not set(fields).issubset(usage):
+        raise ValueError("gateway response missing usage metadata")
+    counts = {field: usage[field] for field in fields}
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        raise ValueError("gateway response reported invalid token usage")
+    total = counts["total_tokens"]
+    if total <= 0 or total != counts["prompt_tokens"] + counts["completion_tokens"]:
+        raise ValueError("gateway response reported inconsistent token usage")
+    return counts
+
+
+def probe_text_gateway(config: LlmConfig) -> dict[str, Any]:
+    """Check the general model with synthetic text using its configured wire protocol."""
+    if config.is_mock:
+        raise ValueError("mock LLM provider cannot pass production verification")
+    started = time.monotonic_ns()
+    data = _configured_httpx_client(config).post_json(
+        f"{config.base_url}/v1/chat/completions",
+        {"Authorization": f"Bearer {config.api_key}", "Content-Type": "application/json"},
+        {
+            "model": config.model,
+            "messages": [{"role": "user", "content": "请回复 OK。"}],
+            **_reasoning_compatibility_parameters(config),
+            **_completion_token_parameter(config, 64),
+        },
+        min(float(config.timeout_seconds), _provider_probe_timeout_seconds()),
+    )
+    choices = data.get("choices")
+    first_choice = choices[0] if isinstance(choices, list) and choices else None
+    message = first_choice.get("message") if isinstance(first_choice, Mapping) else None
+    content = message.get("content") if isinstance(message, Mapping) else None
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("gateway returned no assistant text")
+    # Some compatible services omit usage. A real assistant response still
+    # demonstrates text capability. Only submit validated counts to billing.
+    try:
+        usage = _probe_usage(data.get("usage"))
+    except ValueError:
+        usage = None
+    return {
+        "operational": True,
+        "probe_kind": "text",
+        "model": config.model,
+        "api_style": config.api_style,
+        "probe_latency_ms": (time.monotonic_ns() - started + 999_999) // 1_000_000,
+        "usage": usage,
+    }
+
+
 def probe_gateway(
     config: LlmConfig,
     client: LlmClient | None = None,
 ) -> dict[str, Any]:
-    """Make one minimal production-shaped request to verify gateway operability."""
+    """Make one bounded required-tool request to verify Pi operability.
+
+    A connection test and the realtime readiness gate answer different
+    questions. The test must be allowed to finish after the realtime window so
+    the UI can distinguish "reachable but slow" from "unreachable". Readiness
+    is calculated from the measured latency by the route layer. A plain text
+    completion is deliberately insufficient: Pi requires the configured model
+    and API style to complete a function call.
+    """
     if config.is_mock:
         raise ValueError("mock LLM provider cannot pass production verification")
     client = client or _configured_httpx_client(config)
+    started_at_ns = time.monotonic_ns()
     data = client.post_json(
         f"{config.base_url}/v1/chat/completions",
         {
@@ -437,48 +880,113 @@ def probe_gateway(
         },
         {
             "model": config.model,
-            "messages": [{"role": "user", "content": "只回复 OK"}],
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "调用 confirm_pi_tool_call，status 必须为 ok；不要输出正文。",
+                }
+            ],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": _PROVIDER_PROBE_TOOL_NAME,
+                        "description": "确认模型能够完成 Pi 实时教练所需的工具调用。",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "status": {"type": "string", "enum": ["ok"]}
+                            },
+                            "required": ["status"],
+                            "additionalProperties": False,
+                        },
+                    },
+                }
+            ],
+            "tool_choice": {
+                "type": "function",
+                "function": {"name": _PROVIDER_PROBE_TOOL_NAME},
+            },
             "temperature": 0,
-            "reasoning_effort": "low",
-            "max_completion_tokens": 16,
+            "reasoning_effort": _provider_probe_reasoning_effort(config),
+            **_reasoning_compatibility_parameters(config),
+            **_completion_token_parameter(config, 64),
         },
-        min(float(config.timeout_seconds), 15.0),
+        min(float(config.timeout_seconds), _provider_probe_timeout_seconds()),
     )
     choices = data.get("choices") if isinstance(data, dict) else None
-    content = (
-        ((choices or [{}])[0].get("message") or {}).get("content")
+    message = (
+        (choices[0].get("message") or {})
         if isinstance(choices, list) and choices
-        else None
+        else {}
     )
-    if not isinstance(content, str) or not content.strip():
-        raise ValueError("gateway returned no assistant content")
-    usage = data.get("usage") if isinstance(data, dict) else None
-    if not isinstance(usage, dict) or not {
-        "prompt_tokens",
-        "completion_tokens",
-        "total_tokens",
-    }.issubset(usage):
-        raise ValueError("gateway response missing usage metadata")
-    raw_usage = (
-        usage.get("prompt_tokens"),
-        usage.get("completion_tokens"),
-        usage.get("total_tokens"),
+    tool_calls = message.get("tool_calls") if isinstance(message, Mapping) else None
+    if not isinstance(tool_calls, list):
+        raise ValueError("gateway did not return the required Pi tool call")
+    matched_call = next(
+        (
+            call
+            for call in tool_calls
+            if isinstance(call, Mapping)
+            and isinstance(call.get("function"), Mapping)
+            and str(call["function"].get("name") or "").strip()
+            == _PROVIDER_PROBE_TOOL_NAME
+        ),
+        None,
     )
-    if any(type(value) is not int or value < 0 for value in raw_usage):
-        raise ValueError("gateway response reported invalid token usage")
-    prompt_tokens, completion_tokens, total_tokens = raw_usage
-    if total_tokens <= 0 or total_tokens != prompt_tokens + completion_tokens:
-        raise ValueError("gateway response reported inconsistent token usage")
+    if matched_call is None:
+        raise ValueError("gateway returned the wrong Pi tool call")
+    raw_arguments = matched_call["function"].get("arguments")
+    try:
+        arguments = (
+            json.loads(raw_arguments)
+            if isinstance(raw_arguments, str)
+            else dict(raw_arguments)
+            if isinstance(raw_arguments, Mapping)
+            else None
+        )
+    except (TypeError, ValueError, json.JSONDecodeError):
+        arguments = None
+    if arguments != {"status": "ok"}:
+        raise ValueError("gateway returned invalid Pi tool arguments")
+    usage = _probe_usage(data.get("usage"))
+    elapsed_ns = max(0, time.monotonic_ns() - started_at_ns)
+    probe_latency_ms = (elapsed_ns + 999_999) // 1_000_000
     return {
         "operational": True,
+        "probe_kind": _PROVIDER_PROBE_KIND,
+        "tool_call_ready": True,
         "provider": provider_identifier(config),
         "model": config.model,
-        "usage": {
-            "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
-            "total_tokens": total_tokens,
-        },
+        "api_style": config.api_style,
+        "probe_latency_ms": probe_latency_ms,
+        "usage": usage,
     }
+
+
+def _provider_probe_timeout_seconds() -> float:
+    """Return the maximum wait for an explicit provider connection test.
+
+    Keep this separate from the realtime readiness cutoff. A relay that takes
+    four seconds should produce a visible "connected but slow" result rather
+    than an opaque timeout, while a broken relay must still fail promptly.
+    """
+
+    raw = str(os.environ.get("LLM_GATEWAY_PROBE_TIMEOUT_SECONDS") or "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return 10.0
+    return value if 1.0 <= value <= 30.0 else 10.0
+
+
+def _provider_probe_reasoning_effort(config: LlmConfig) -> str:
+    """Mirror Pi's lowest safe reasoning level for a terminal-only probe."""
+
+    model = str(config.model or "").strip().lower()
+    if model.startswith("gpt-5") and "codex-spark" not in model:
+        return "none"
+    return "low"
 
 
 def _safe_audit_value(value: Any, *, fallback: str) -> str:
@@ -518,7 +1026,19 @@ def _validated_base_url(value: str) -> str:
     except ValueError as exc:
         raise ValueError("LLM gateway base_url contains an invalid port") from exc
     normalized_path = parsed.path.rstrip("/")
+    if normalized_path == "/v1":
+        normalized_path = ""
     return urlunsplit((parsed.scheme, parsed.netloc, normalized_path, "", ""))
+
+
+def same_provider_origin(saved_base_url: str, requested_base_url: str) -> bool:
+    """Compare credential destinations using the provider transport's URL parser."""
+    try:
+        saved = httpx.URL(_validated_base_url(saved_base_url))
+        requested = httpx.URL(_validated_base_url(requested_base_url))
+    except (ValueError, httpx.InvalidURL):
+        return False
+    return (saved.scheme, saved.raw_host, saved.port) == (requested.scheme, requested.raw_host, requested.port)
 
 
 def _validated_api_style(value: str) -> str:
@@ -554,6 +1074,43 @@ def _gateway_host(base_url: str) -> str:
     except ValueError:
         port = None
     return f"{host}:{port}" if port is not None else host
+
+
+def _is_deepseek_provider(config: LlmConfig) -> bool:
+    """Return whether a config targets DeepSeek's OpenAI-compatible wire format.
+
+    DeepSeek's Chat Completions API uses ``max_tokens`` rather than the newer
+    OpenAI ``max_completion_tokens`` field.  The provider label is checked as
+    well as the hostname so a private relay can opt into the same contract
+    without exposing or rewriting its URL.
+    """
+
+    label = str(config.provider_label or "").strip().lower()
+    if label == "deepseek":
+        return True
+    host = str(urlsplit(config.base_url).hostname or "").strip().lower().rstrip(".")
+    return host == "deepseek.com" or host.endswith(".deepseek.com")
+
+
+def _completion_token_parameter(config: LlmConfig, limit: int) -> dict[str, int]:
+    """Build the provider-compatible output-token parameter for one request."""
+
+    field = "max_tokens" if _is_deepseek_provider(config) else "max_completion_tokens"
+    return {field: int(limit)}
+
+
+def _reasoning_compatibility_parameters(config: LlmConfig) -> dict[str, Any]:
+    """Disable DeepSeek V4's implicit reasoning for short JSON/text calls.
+
+    DeepSeek V4 enables thinking when this field is omitted. That is useful
+    for long-form reasoning, but it can consume a small realtime token budget
+    before any assistant content is emitted. Other OpenAI-compatible
+    gateways must not receive a provider-specific field.
+    """
+
+    if _is_deepseek_provider(config):
+        return {"thinking": {"type": "disabled"}}
+    return {}
 
 
 _SYSTEM_PROMPT = (
@@ -622,7 +1179,8 @@ def execute_candidate(
         ],
         "temperature": 0,
         "reasoning_effort": "low",
-        "max_completion_tokens": 512,
+        **_reasoning_compatibility_parameters(config),
+        **_completion_token_parameter(config, 512),
     }
     headers = {
         "Authorization": f"Bearer {config.api_key}",
@@ -807,6 +1365,8 @@ def build_approach_cards(
     transcript_text: str,
     config: LlmConfig,
     client: LlmClient | None = None,
+    *,
+    durable: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, int], bool]:
     """Ask the LLM to produce approach-consideration cards from the transcript.
 
@@ -824,7 +1384,8 @@ def build_approach_cards(
         ],
         "temperature": 0,
         "reasoning_effort": "low",
-        "max_completion_tokens": 768,
+        **_reasoning_compatibility_parameters(config),
+        **_completion_token_parameter(config, 768),
     }
     headers = {
         "Authorization": f"Bearer {config.api_key}",
@@ -833,11 +1394,14 @@ def build_approach_cards(
     url = f"{config.base_url}/v1/chat/completions"
     _log.info("approach.call.start", model=config.model)
     try:
-        data = _call_with_retry(client, url, headers, body, config.timeout_seconds)
+        data = _call_with_retry(client, url, headers, body, config.timeout_seconds,
+                                retries=0 if durable else config.max_retries)
         content = data["choices"][0]["message"]["content"]
         parsed = json.loads(_strip_json_fences(content))
         usage = data.get("usage", {})
     except Exception as exc:
+        if durable:
+            raise
         _log.error("approach.call.failed", error=str(exc), exc_info=True)
         return [], {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}, True
     usage_record = {
@@ -887,13 +1451,22 @@ def build_approach_cards(
 
 # ---------- Post-meeting minutes (Phase P1-3) ----------
 
-MINUTES_PROMPT_VERSION = "web_mvp.minutes.v1"
+MINUTES_PROMPT_VERSION = "web_mvp.minutes.v2"
 
 _MINUTES_SYSTEM_PROMPT = (
     "你是中文技术会议纪要生成器。基于转写，输出结构化纪要 JSON："
     "{\"background\": str, \"decisions\": [str], \"action_items\": [{\"item\":str,\"owner\":str,\"deadline\":str}], "
     "\"risks\": [str], \"open_questions\": [str], \"evidence_quotes\": [str]}。"
     "evidence_quotes 必须来自转写原文。输入可能包含 ASR 错字、同音字和断句错误；"
+    "按全文出现顺序核对同一对象、同一属性的问答。后续明确更正或澄清应更新对应事实，"
+    "替代此前的歧义；若紧接该明确命题的是明确肯定或否定短答，可确认或否定该命题，"
+    "但不能确认其他选项或扩大范围。"
+    "将已确认事实写入 background，不因前文曾以疑问形式提出就继续列为 open_questions；"
+    "evidence_quotes 应包含实际完成闭环的澄清或答复原话，不能只引用此前的歧义问题。"
+    "事实被确认不等于作出决策或行动承诺；仅明确作出的决策写入 decisions，"
+    "仅明确约定的行动写入 action_items，不将建议或待讨论方案写成承诺。"
+    "不同对象、含糊指代、无法确定短答归属或后续仍有矛盾时，"
+    "保留需要核实的具体问题，不用最近一句无条件覆盖前文，也不推断未说出的数值、单位或责任。"
     "如果负责人姓名只以孤立短句出现，或与相邻句语义断裂，不要猜测或直接确认为真实姓名，"
     "owner 填'待确认'，并在 open_questions 中说明需要核对原音。"
     "其他未确认信息也标'待确认'。禁止编造。无内容时返回空数组。"
@@ -993,6 +1566,8 @@ def build_minutes_json(
     transcript_text: str,
     config: LlmConfig,
     client: LlmClient | None = None,
+    *,
+    durable: bool = False,
 ) -> tuple[dict[str, Any], dict[str, int], bool]:
     """Generate structured minutes (parsed JSON dict) via LLM. Degrades gracefully.
     Returns (parsed_dict, usage_record, degraded)."""
@@ -1005,17 +1580,21 @@ def build_minutes_json(
         ],
         "temperature": 0,
         "reasoning_effort": "low",
-        "max_completion_tokens": 1_024,
+        **_reasoning_compatibility_parameters(config),
+        **_completion_token_parameter(config, 1_024),
     }
     headers = {"Authorization": f"Bearer {config.api_key}", "Content-Type": "application/json"}
     url = f"{config.base_url}/v1/chat/completions"
     _log.info("minutes.call.start", model=config.model)
     try:
-        data = _call_with_retry(client, url, headers, body, config.timeout_seconds)
+        data = _call_with_retry(client, url, headers, body, config.timeout_seconds,
+                                retries=0 if durable else config.max_retries)
         content = data["choices"][0]["message"]["content"]
         parsed = _normalize_minutes_payload(json.loads(_strip_json_fences(content)))
         usage = data.get("usage", {})
     except Exception as exc:
+        if durable:
+            raise
         _log.error("minutes.call.failed", error=str(exc), exc_info=True)
         return {}, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}, True
     usage_record = {
@@ -1045,9 +1624,11 @@ def build_minutes_artifact(
     transcript_text: str,
     config: LlmConfig,
     client: LlmClient | None = None,
+    *,
+    durable: bool = False,
 ) -> tuple[str, dict[str, Any], dict[str, int], bool]:
     """Generate one structured minutes artifact and its Markdown projection."""
-    parsed, usage, degraded = build_minutes_json(transcript_text, config, client)
+    parsed, usage, degraded = build_minutes_json(transcript_text, config, client, durable=durable)
     if degraded:
         return "", {}, usage, True
     return _minutes_to_markdown(parsed), parsed, usage, False

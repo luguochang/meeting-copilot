@@ -1,0 +1,293 @@
+/* ==========================================================================
+   Talktrace V4 — Apple Desktop Tool Design System Tokens & Base Primitives
+   Pure White (#FFFFFF) + Apple Cool Silver (#F5F5F7) + Obsidian (#1D1D1F)
+   + Apple Blue (#0071E3) — Zero beige, zero card-border soup.
+   ========================================================================== */
+
+:root {
+  --tt-bg: #ffffff;
+  --tt-sidebar: #f5f5f7;
+  --tt-surface: #ffffff;
+  --tt-surface-subtle: #f5f5f7;
+  --tt-surface-hover: #ebebef;
+  --tt-dark: #1d1d1f;
+  --tt-dark-2: #2c2c2e;
+
+  --tt-ink: #1d1d1f;
+  --tt-ink-secondary: #424245;
+  --tt-ink-muted: #6e6e73;
+  --tt-ink-subtle: #86868b;
+
+  --tt-line: rgb(0 0 0 / 8%);
+  --tt-line-soft: rgb(0 0 0 / 5%);
+  --tt-line-strong: rgb(0 0 0 / 14%);
+
+  --tt-accent: #0071e3;
+  --tt-accent-hover: #0077ed;
+  --tt-accent-soft: rgb(0 113 227 / 9%);
+  --tt-accent-border: rgb(0 113 227 / 24%);
+
+  --tt-success: #1d8348;
+  --tt-success-dot: #30d158;
+  --tt-success-soft: #eafaf1;
+  --tt-success-border: rgb(48 209 88 / 30%);
+
+  --tt-warning: #b25000;
+  --tt-warning-dot: #ff9f0a;
+  --tt-warning-soft: #fff7eb;
+  --tt-warning-border: rgb(255 159 10 / 32%);
+
+  --tt-danger: #ff3b30;
+  --tt-danger-hover: #e03126;
+  --tt-danger-soft: #fff2f1;
+  --tt-danger-border: rgb(255 59 48 / 28%);
+
+  --tt-radius-sm: 8px;
+  --tt-radius-md: 12px;
+  --tt-radius-lg: 16px;
+  --tt-radius-xl: 22px;
+  --tt-radius-pill: 980px;
+  --tt-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236e6e73' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+
+  --tt-shadow-xs: 0 1px 3px rgb(0 0 0 / 5%);
+  --tt-shadow-sm: 0 4px 14px rgb(0 0 0 / 6%);
+  --tt-shadow-md: 0 12px 32px rgb(0 0 0 / 11%);
+  --tt-shadow-lg: 0 24px 60px rgb(0 0 0 / 18%);
+
+  /* Harmonize legacy CSS custom properties */
+  --background: var(--tt-bg);
+  --surface: var(--tt-surface);
+  --surface-subtle: var(--tt-surface-subtle);
+  --surface-strong: var(--tt-surface-hover);
+  --text: var(--tt-ink);
+  --text-secondary: var(--tt-ink-secondary);
+  --text-muted: var(--tt-ink-muted);
+  --border: var(--tt-line);
+  --border-strong: var(--tt-line-strong);
+  --accent: var(--tt-accent);
+  --accent-strong: var(--tt-accent-hover);
+  --accent-soft: var(--tt-accent-soft);
+  --success: var(--tt-success);
+  --success-soft: var(--tt-success-soft);
+  --warning: var(--tt-warning);
+  --warning-soft: var(--tt-warning-soft);
+  --danger: var(--tt-danger);
+  --danger-strong: var(--tt-danger-hover);
+  --danger-soft: var(--tt-danger-soft);
+  --control-radius: 10px;
+  --panel-radius: var(--tt-radius-lg);
+  --focus-ring: #0071e3;
+
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Inter, sans-serif;
+}
+
+body {
+  background: var(--tt-bg);
+  color: var(--tt-ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+time,
+.elapsed-time,
+.live-telemetry__time,
+.history-row-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signature Apple Pill Buttons */
+.primary-button,
+.start-meeting-button,
+.start-recording-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-accent);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 550;
+  box-shadow: 0 1px 4px rgb(0 113 227 / 24%);
+  transition: background-color 140ms ease, transform 100ms ease, box-shadow 140ms ease;
+}
+
+.primary-button:hover:not(:disabled),
+.start-meeting-button:hover:not(:disabled),
+.start-recording-button:hover:not(:disabled) {
+  background: var(--tt-accent-hover);
+  box-shadow: 0 4px 12px rgb(0 113 227 / 28%);
+}
+
+.primary-button:active:not(:disabled),
+.start-meeting-button:active:not(:disabled),
+.start-recording-button:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  color: var(--tt-ink);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.secondary-button:hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+}
+
+.compact-button {
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.danger-button,
+.end-meeting-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-danger);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 550;
+  box-shadow: 0 1px 4px rgb(255 59 48 / 24%);
+  transition: background-color 140ms ease;
+}
+
+.danger-button:hover:not(:disabled),
+.end-meeting-button:hover:not(:disabled) {
+  background: var(--tt-danger-hover);
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  color: var(--tt-ink-secondary);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+  color: var(--tt-ink);
+}
+
+.icon-button--small {
+  width: 30px;
+  height: 30px;
+}
+
+input[type="text"],
+input[type="url"],
+input[type="password"],
+input[type="search"],
+input:not([type]),
+select,
+textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--tt-line-strong);
+  background-color: #ffffff;
+  color: var(--tt-ink);
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+/* Unified Apple-grade custom dropdown styling across every page */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 36px;
+  padding: 0 34px 0 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  background-color: #ffffff;
+  background-image: var(--tt-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 14px 14px;
+  cursor: pointer;
+}
+
+select:hover:not(:disabled) {
+  border-color: rgb(0 0 0 / 26%);
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--tt-accent);
+  box-shadow: 0 0 0 3px rgb(0 113 227 / 16%);
+}
+
+/* Ensure secondary buttons sitting inside silver #F5F5F7 surfaces stay crisp white */
+.preflight-recording-setup .secondary-button,
+.capabilities-import .secondary-button,
+.capabilities-overview .secondary-button,
+.provider-connection .secondary-button,
+.provider-features .secondary-button,
+.review-considerations .secondary-button,
+.review-action-callout .secondary-button {
+  background: #ffffff;
+  color: var(--tt-ink);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+}
+
+.preflight-recording-setup .secondary-button:hover:not(:disabled),
+.capabilities-import .secondary-button:hover:not(:disabled),
+.capabilities-overview .secondary-button:hover:not(:disabled),
+.provider-connection .secondary-button:hover:not(:disabled),
+.provider-features .secondary-button:hover:not(:disabled),
+.review-considerations .secondary-button:hover:not(:disabled),
+.review-action-callout .secondary-button:hover:not(:disabled) {
+  background: #f0f0f4;
+}
+
+.toast {
+  border-radius: 12px;
+  box-shadow: var(--tt-shadow-md);
+  font-size: 13px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(0 0 0 / 16%);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(0 0 0 / 30%);
+}

@@ -30,8 +30,8 @@ export function SiteHeader() {
             <Icon name="download" size={16} />
             下载 Windows 版
           </a>
-          <a className="button button--outline button--small desktop-action" href={site.demoUrl}>
-            产品界面
+          <a className="button button--outline button--small desktop-action" href={site.externalLinks.repository}>
+            GitHub
           </a>
           <button
             className="icon-button mobile-menu-trigger"
@@ -77,8 +77,8 @@ export function SiteHeader() {
               <Icon name="download" size={17} />
               下载 Windows 版
             </a>
-            <a className="button button--outline" href={site.demoUrl} onClick={() => closeDialog(menuRef.current)}>
-              查看产品界面
+            <a className="button button--outline" href="/#download" onClick={() => closeDialog(menuRef.current)}>
+              下载与校验
             </a>
           </div>
         </div>

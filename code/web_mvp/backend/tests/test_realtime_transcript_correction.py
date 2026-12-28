@@ -1,5 +1,6 @@
 from meeting_copilot_web_mvp import asr_correct
 from meeting_copilot_web_mvp import realtime_transcript_correction as correction
+import pytest
 
 
 def _final(segment_id: str, text: str, *, at_ms: int = 1_000) -> dict:
@@ -36,6 +37,86 @@ def test_policy_contract_constants_are_stable():
     assert correction.POLICY_VERSION == "realtime-transcript-correction.v1"
     assert correction.MIN_BATCH_CHARS == 80
     assert correction.MIN_INTERVAL_MS == 15_000
+
+
+@pytest.mark.parametrize(
+    ("original", "corrected", "reason"),
+    [
+        ("", "正文", "empty_text"),
+        ("先核对材料。", "先核对材料。", "text_unchanged"),
+        ("先核对材料", "先核对材料。", "format_only"),
+        ("先核对材料。", "<<<MC_SEGMENT:0001:x>>>", "batch_marker_in_text"),
+        ("先核对材料。", "新" * 100, "length_ratio_out_of_bounds"),
+        ("负责人是张三。", "负责人是李四。", "meeting_fact_changed"),
+        ("这次可能先安排演练。", "这次先安排演练。", "speech_mode_changed"),
+        ("如果预算足够，先开展演练。", "预算足够，先开展演练。", "speech_mode_changed"),
+        ("他问先安排演练吗。", "他问先安排演练。", "speech_mode_changed"),
+        ("他说先安排演练。", "我们先安排演练。", "speech_mode_changed"),
+        ("这次不考虑安排演练。", "这次考虑安排演练。", "speech_mode_changed"),
+    ],
+)
+def test_rejection_reasons_preserve_utterance_mode_without_storing_text(original, corrected, reason):
+    assert correction.correction_rejection_reason(original, corrected) == reason
+    assert correction.correction_is_safe(original, corrected) is False
+
+
+def test_safe_typo_correction_preserves_question_and_quoted_speech():
+    assert correction.correction_rejection_reason(
+        "他说：“这次可能先安排恢度演练吗？”",
+        "他说：“这次可能先安排灰度演练吗？”",
+    ) is None
+
+
+def test_readonly_context_uses_prior_corrected_evidence_and_excludes_targets_and_future():
+    prior = _final("prior", "讨论通用对话。")
+    revision = correction.build_revision_event(
+        session_id="corr_session", final_event=prior, corrected_text="讨论普通对话。",
+        source="fallback_batch", usage={},
+    )
+    record = _record(prior, _final("target", "待修正文。"), _final("later", "稍后才发生。"), revision)
+    assert correction.readonly_correction_context(record, ["target"]) == "讨论普通对话。"
+    assert correction.readonly_correction_context(record, ["missing"]) == ""
+
+
+def test_readonly_context_is_bounded_by_chars_and_segment_count():
+    record = _record(*[_final(str(i), str(i) * 300) for i in range(5)])
+    context = correction.readonly_correction_context(record, ["4"])
+    assert len(context) == correction.MAX_READONLY_CONTEXT_CHARS
+    assert "0" not in context
+    assert "4" not in context
+
+
+@pytest.mark.parametrize("reply", [
+    "<<<MC_SEGMENT:0001:other>>>\n先安排演练。\n<<<MC_END:0001>>>",
+    "先安排演练。\nMC_END:0001",
+    "MC_READONLY_CONTEXT：先安排演练。",
+    "MC_KEEP\n这次先安排演练。",
+    "MC_TARGET\n这次先安排演练。",
+    "这次先安排预演。",  # Near-identical prior utterance is still the wrong target.
+])
+def test_single_target_refuses_marker_fragments_and_context_echoes(reply):
+    target = _final("target", "这次先安排演练。")
+    assert correction.decode_indexed_batch(
+        reply, [target], read_only_context="这次先安排预演。",
+    ) is None
+
+
+def test_single_target_may_confirm_literal_markers_already_in_the_transcript():
+    text = "文档中的示例是 MC_END:0001。"
+    assert correction.decode_indexed_batch(text, [_final("doc", text)]) == [text]
+
+
+@pytest.mark.parametrize("variant", ["separated", "reordered", "incomplete", "duplicate", "unmarked"])
+def test_multi_target_requires_each_exact_block_even_when_the_texts_are_similar(variant):
+    events = [_final("left", "先安排演练。"), _final("right", "再安排演练。")]
+    first = "<<<MC_SEGMENT:0001:left>>>\n先安排演练。\n<<<MC_END:0001>>>"
+    second = "<<<MC_SEGMENT:0002:right>>>\n再安排演练。\n<<<MC_END:0002>>>"
+    reply = {
+        "separated": first + "\n\n" + second, "reordered": second + "\n" + first,
+        "incomplete": first, "duplicate": first + "\n" + first, "unmarked": "先安排演练。\n再安排演练。",
+    }[variant]
+    expected = ["先安排演练。", "再安排演练。"] if variant == "separated" else None
+    assert correction.decode_indexed_batch(reply, events) == expected
 
 
 def test_llm_correction_prompt_requires_index_markers_and_facts_to_survive():
@@ -365,6 +446,8 @@ def test_batch_audit_records_safe_provider_and_execution_metadata():
         "provider": "team_gateway",
         "model": "gpt-5.5",
         "purpose": "realtime_transcript_correction",
+        "provider_lane": "correction",
+        "model_source": "general_model_fallback",
         "degraded": True,
         "fallback": True,
         "retry": True,

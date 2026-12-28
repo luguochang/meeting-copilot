@@ -1,0 +1,1328 @@
+/* ==========================================================================
+   V4 Apple Desktop Tool — Dialogs, AI Settings, Capabilities, Notes & Knowledge
+   ========================================================================== */
+
+.drawer-scrim {
+  background: rgb(0 0 0 / 34%);
+  backdrop-filter: blur(4px);
+}
+
+.meeting-preflight-dialog,
+.provider-settings-dialog,
+.data-governance-dialog {
+  border-radius: 22px;
+  border: 1px solid var(--tt-line);
+  background: #ffffff;
+  box-shadow: var(--tt-shadow-lg);
+  overflow: hidden;
+  max-height: min(88dvh, 760px);
+  display: flex;
+  flex-direction: column;
+}
+
+.meeting-preflight-dialog .drawer-header,
+.provider-settings-dialog .drawer-header,
+.data-governance-dialog .drawer-header {
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--tt-line);
+  background: #ffffff;
+  flex-shrink: 0;
+}
+
+.meeting-preflight-dialog .drawer-header h2,
+.provider-settings-dialog .drawer-header h2,
+.data-governance-dialog .drawer-header h2 {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--tt-ink);
+}
+
+.meeting-preflight-body,
+.provider-settings-body,
+.data-governance-body {
+  padding: 18px 22px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+/* Preflight Microphone Surface */
+.preflight-recording-setup {
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: 18px;
+  padding: 16px 18px;
+  gap: 12px;
+}
+
+.preflight-input-meter-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 10%);
+}
+
+.preflight-input-meter-track > span {
+  border-radius: 999px;
+  background: #30d158;
+}
+
+.preflight-consent {
+  padding: 11px 14px;
+  background: #ffffff;
+  border: 0;
+  border-radius: 12px;
+  font-weight: 550;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
+}
+
+.preflight-optional-settings {
+  border: 0;
+  border-radius: 16px;
+  background: var(--tt-surface-subtle);
+  overflow: hidden;
+}
+
+.preflight-optional-settings > summary {
+  padding: 11px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tt-ink-secondary);
+  cursor: pointer;
+}
+
+.preflight-disclosure-body,
+.preflight-optional-settings__body {
+  padding: 12px 16px 14px;
+}
+
+/* Provider Settings */
+.provider-settings-trigger {
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: var(--tt-radius-pill);
+  border: 0;
+  background: var(--tt-surface-subtle);
+  color: var(--tt-ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  gap: 6px;
+}
+
+.provider-settings-trigger:hover {
+  background: var(--tt-surface-hover);
+}
+
+.provider-connection,
+.provider-features {
+  border-radius: 16px;
+  border: 0;
+  background: var(--tt-surface-subtle);
+  padding: 14px 16px;
+}
+
+.provider-boundary-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.provider-boundary-card {
+  padding: 11px 13px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--tt-surface-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.provider-boundary-card strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--tt-ink);
+  margin-bottom: 2px;
+}
+
+.provider-boundary-card span {
+  color: var(--tt-ink-muted);
+}
+
+/* Match the other drawers: one inset per header, body and action bar. */
+.provider-settings-dialog {
+  padding: 0;
+}
+
+.provider-settings-dialog:has(.provider-clear-confirm) .provider-diagnostics .danger-text-button {
+  display: none;
+}
+
+.provider-settings-dialog select,
+.meeting-preflight-dialog select {
+  appearance: none;
+  background-image: var(--tt-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 14px;
+  padding-inline-end: 34px;
+}
+
+.preflight-ai-context {
+  align-items: start;
+}
+
+.preflight-ai-context :is(select, input) {
+  min-height: 38px;
+}
+
+.preflight-system-audio-summary .preflight-field-group {
+  flex: 1;
+  min-width: 0;
+}
+
+.preflight-system-audio-summary .secondary-button,
+.data-governance-dialog .settings-discard-confirm .secondary-button {
+  background: var(--tt-surface);
+  box-shadow: var(--tt-shadow-xs);
+}
+
+.preflight-system-audio-summary .secondary-button:hover:not(:disabled),
+.data-governance-dialog .settings-discard-confirm .secondary-button:hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+}
+
+.preflight-source-segmented button:not(.is-selected):not(:disabled) {
+  color: var(--tt-ink);
+}
+
+.provider-connection > div > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.provider-settings-actions .provider-feedback {
+  min-width: 0;
+  max-height: 15dvh;
+  margin: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.provider-features > .provider-feature-row:only-child {
+  grid-column: 1 / -1;
+}
+
+.provider-feature-row > button {
+  margin-top: 8px;
+}
+
+/* Diagnostics has a different reading order from the optional model pair. */
+.provider-settings-body,
+.provider-diagnostics > .provider-advanced-fields {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.provider-settings-form .provider-advanced-fields > label:first-child {
+  grid-column: 1 / -1;
+}
+
+.provider-settings-form :is(label, input, select),
+.provider-diagnostics > .provider-advanced-fields > * {
+  min-width: 0;
+}
+
+.provider-diagnostics > .provider-advanced-fields {
+  gap: 14px;
+  padding: 2px 0 16px;
+}
+
+.provider-diagnostics [role="status"] {
+  padding: 10px 14px;
+  border-radius: var(--tt-radius-md);
+  background: var(--tt-warning-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.provider-diagnostics .provider-realtime-ready {
+  background: var(--tt-success-soft);
+}
+
+.provider-lane-status {
+  padding: 14px 16px 6px;
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: var(--tt-radius-lg);
+  font-size: 13px;
+}
+
+.provider-lane-status .provider-settings-note {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.provider-lane-status dl {
+  gap: 0;
+  margin-top: 10px;
+}
+
+.provider-lane-status dl > div {
+  grid-template-columns: 96px minmax(0, 1fr);
+  border-top: 1px solid var(--tt-line);
+  color: var(--tt-ink-secondary);
+}
+
+.provider-lane-status dd strong {
+  color: var(--tt-ink);
+  font-weight: 600;
+}
+
+.provider-usage-summary {
+  padding: 12px 14px;
+  border-radius: var(--tt-radius-md);
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.provider-usage-summary strong {
+  color: var(--tt-ink);
+  font-size: 13px;
+}
+
+.provider-diagnostics .danger-text-button {
+  min-height: 38px;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-danger-soft);
+  color: var(--danger-strong);
+  font-size: 13px;
+}
+
+.provider-diagnostics .danger-text-button:hover:not(:disabled) {
+  border-color: var(--tt-danger-border);
+}
+
+.provider-settings-actions :is(.provider-clear-confirm, .provider-close-confirm) {
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--tt-radius-md);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.provider-settings-actions :is(.provider-clear-confirm, .provider-close-confirm) button {
+  min-height: 34px;
+  padding-inline: 12px;
+  border-radius: var(--tt-radius-pill);
+  font-size: 12px;
+}
+
+.provider-settings-body :is(.provider-feedback, .inline-warning) {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the body as the sole scroll region while the footer stays reachable. */
+.meeting-preflight-body,
+.provider-settings-body,
+.data-governance-body,
+.import-recording-body {
+  min-width: 0;
+  min-height: 0;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.meeting-preflight-body .knowledge-scope-picker {
+  margin: 0;
+  border: 0;
+  padding: 4px 16px 16px;
+}
+
+.preflight-optional-settings > summary span {
+  flex: none;
+}
+
+.preflight-optional-settings > summary small {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.meeting-preflight-body :is(.preflight-status, .preflight-correction-result),
+.import-recording-body .import-file-summary strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.import-file-summary > svg {
+  flex-shrink: 0;
+}
+
+.import-file-readiness,
+.data-governance-dialog .deletion-warning {
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.import-file-readiness p {
+  margin: 0 0 8px;
+}
+
+.import-recording-dialog {
+  overflow: hidden;
+}
+
+.import-recording-dialog .import-recording-actions {
+  flex-shrink: 0;
+}
+
+@media (min-width: 761px) {
+  .provider-settings-dialog,
+  .meeting-preflight-dialog {
+    height: min(88dvh, 700px);
+  }
+
+  .data-governance-dialog .settings-discard-confirm {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 600px) {
+  .provider-features {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .provider-lane-status dl > div {
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .provider-settings-actions :is(.provider-clear-confirm, .provider-close-confirm) span {
+    flex-basis: 100%;
+  }
+
+  .import-recording-actions {
+    flex-wrap: wrap;
+  }
+
+  .meeting-preflight-body,
+  .provider-settings-body,
+  .import-recording-body,
+  .data-governance-body {
+    padding: 14px 16px;
+  }
+}
+
+/* ==========================================================================
+   Local Capabilities — macOS System Settings Style (Full-Width Scroll!)
+   ========================================================================== */
+.capabilities-shell {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  height: 100dvh;
+  overflow-y: auto;
+  padding: 28px clamp(24px, 3.2vw, 48px) 48px;
+  background: var(--tt-bg);
+}
+
+.capabilities-shell > * {
+  width: min(1180px, 100%);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.capabilities-header {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--tt-line);
+}
+
+.capabilities-header .eyebrow {
+  display: none;
+}
+
+.capabilities-header h1 {
+  margin: 0 0 6px;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--tt-ink);
+}
+
+.capabilities-header p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--tt-ink-muted);
+}
+
+.model-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-block: 18px;
+}
+
+.model-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+  padding: 18px 22px;
+  border-radius: 20px;
+  color: var(--tt-ink-muted);
+  background: var(--tt-surface-subtle);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.model-card-heading,
+.model-card-content,
+.model-location-form,
+.model-card .model-alert {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.model-card-heading > svg {
+  color: var(--tt-accent);
+}
+
+.model-card-heading h2 {
+  margin: 0 auto 0 0;
+  color: var(--tt-ink);
+  font-size: 17px;
+  line-height: 30px;
+  letter-spacing: -0.02em;
+}
+
+.model-card .secondary-button {
+  color: var(--tt-ink);
+  background: var(--tt-surface);
+  box-shadow: var(--tt-shadow-xs);
+}
+
+.model-card-content {
+  gap: 12px;
+  flex: 1;
+}
+
+.model-card-content > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.model-card-content strong,
+.model-path {
+  color: var(--tt-ink);
+  font-size: 14px;
+}
+
+.model-card p {
+  margin: 0;
+}
+
+.model-card-content p {
+  margin-top: 5px;
+}
+
+.model-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.model-card .model-success,
+.model-state[data-state="ready"] {
+  color: var(--tt-success);
+}
+
+.model-card .model-alert,
+.model-state[data-state="failed"] {
+  color: var(--danger-strong);
+}
+
+.model-alert .secondary-button {
+  margin-left: auto;
+}
+
+.model-transfer progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 8px;
+  accent-color: var(--tt-accent);
+}
+
+.model-transfer p {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.model-install-controls,
+.model-install-controls label {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.model-install-controls label {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  color: var(--tt-ink);
+  font-weight: 550;
+}
+
+.model-install-controls select {
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  font-weight: 400;
+  font-size: 13px;
+}
+
+.model-install-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.model-install-actions button {
+  flex: 1 1 auto;
+}
+
+.model-manual {
+  min-width: 0;
+  font-size: 12px;
+}
+
+.model-manual summary {
+  width: fit-content;
+  color: var(--tt-accent);
+  cursor: pointer;
+}
+
+.model-manual > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  margin-block: 10px;
+}
+
+.model-manual a {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  color: var(--tt-ink-secondary);
+  user-select: all;
+}
+
+.model-manual a:hover {
+  color: var(--tt-accent);
+}
+
+@media (max-width: 520px) {
+  .model-install-controls label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+
+  .model-install-controls select,
+  .model-install-actions button {
+    font-size: 12px;
+    padding-left: 8px;
+  }
+}
+
+.model-location-form input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--tt-line-strong);
+  border-radius: 10px;
+  color: var(--tt-ink);
+  background: var(--tt-surface);
+}
+
+.model-location-form input:focus-visible {
+  border-color: var(--tt-accent);
+  outline: 3px solid var(--tt-accent-soft);
+}
+
+@media (max-width: 1080px) {
+  .model-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .model-card {
+    padding: 16px;
+  }
+}
+
+.capabilities-overview,
+.capabilities-import {
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: 20px;
+  padding: 20px 24px;
+  margin-top: 18px;
+  box-shadow: none;
+}
+
+.capability-rows article {
+  border-radius: 14px;
+  border: 0;
+  background: #ffffff;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 4%);
+}
+
+.capabilities-profile-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.capabilities-profile-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1.5px solid transparent;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.capabilities-profile-card.is-active {
+  border-color: var(--tt-accent);
+  box-shadow: 0 2px 10px rgb(0 113 227 / 10%);
+}
+
+.capabilities-profile-card strong {
+  font-size: 13.5px;
+  color: var(--tt-ink);
+}
+
+.capabilities-profile-card span {
+  font-size: 12.5px;
+  color: var(--tt-ink-muted);
+}
+
+.capabilities-command-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #1d1d1f;
+  color: #f5f5f7;
+  font-size: 12.5px;
+}
+
+.capabilities-command-box code {
+  color: #f5f5f7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  line-height: 1.5;
+}
+
+.capabilities-import label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--tt-ink);
+  margin: 4px 0 8px;
+}
+
+.capabilities-import label select {
+  min-width: 220px;
+}
+
+/* ==========================================================================
+   Notes Center — Clean 3-Column Apple Notes Polish (Zero Double Borders!)
+   ========================================================================== */
+.product-app--notes .notes-shell {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  background: var(--tt-bg);
+}
+
+.product-app--notes .notes-header {
+  padding: 20px 28px 16px;
+  border-bottom: 1px solid var(--tt-line);
+  background: #ffffff;
+}
+
+.product-app--notes .notes-header .eyebrow {
+  display: none;
+}
+
+.product-app--notes .notes-header h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.product-app--notes .notes-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--tt-radius-pill);
+  border: 1px solid transparent;
+  background: var(--tt-surface-subtle);
+}
+
+.product-app--notes .notes-search:focus-within {
+  background: #ffffff;
+  border-color: var(--tt-accent);
+  box-shadow: 0 0 0 3px rgb(0 113 227 / 14%);
+}
+
+.product-app--notes .notes-search input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+}
+
+.product-app--notes .notes-search input:focus-visible {
+  border: 0;
+  box-shadow: none;
+}
+
+.product-app--notes .notes-index-controls {
+  padding: 16px;
+  gap: 10px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--tt-line);
+}
+
+.product-app--notes .notes-index-controls select {
+  width: 100%;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 34px 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--tt-line-strong);
+  background-color: #ffffff;
+  background-image: var(--tt-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 14px 14px;
+  color: var(--tt-ink);
+  font-size: 13px;
+}
+
+.product-app--notes .notes-status-switch {
+  padding: 3px;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  border: 0;
+}
+
+.product-app--notes .notes-status-switch button {
+  height: 30px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: transparent;
+  color: var(--tt-ink-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.product-app--notes .notes-status-switch button[aria-pressed="true"] {
+  background: #ffffff;
+  color: var(--tt-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+}
+
+.product-app--notes .note-title-input {
+  width: auto;
+  min-width: 0;
+  margin-inline: 32px;
+  padding: 18px 2px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--tt-line);
+  border-radius: 0;
+  background-color: transparent;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--tt-ink);
+}
+
+.product-app--notes .note-title-input:focus-visible {
+  border-bottom-color: var(--tt-accent);
+  box-shadow: none;
+}
+
+.product-app--notes .note-body-input {
+  width: auto;
+  min-width: 0;
+  margin-inline: 32px;
+  border: 0;
+  border-radius: 0;
+  padding: 16px 2px;
+  background-color: transparent;
+  font-size: 14.5px;
+  line-height: 1.8;
+  color: var(--tt-ink-secondary);
+}
+
+.product-app--notes .note-body-input:focus-visible {
+  box-shadow: none;
+}
+
+/* ==========================================================================
+   Knowledge Library — Aligned Full-Height 3-Column Apple Desktop Workspace
+   High specificity (.product-app--knowledge) overrides feature-level legacy CSS
+   ========================================================================== */
+.product-app--knowledge .knowledge-shell {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  height: 100dvh;
+  padding: 24px clamp(20px, 2.8vw, 40px) 36px;
+  background: var(--tt-bg);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.product-app--knowledge .knowledge-header {
+  width: min(1440px, 100%);
+  margin: 0 auto 14px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--tt-line);
+}
+
+.product-app--knowledge .knowledge-header .eyebrow {
+  display: none;
+}
+
+.product-app--knowledge .knowledge-header h1 {
+  margin: 0 0 4px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--tt-ink);
+}
+
+.product-app--knowledge .knowledge-header p {
+  margin: 0;
+  color: var(--tt-ink-muted);
+  font-size: 13.5px;
+}
+
+.product-app--knowledge .knowledge-header > button {
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-accent);
+  color: #ffffff;
+  padding: 0 18px;
+  min-height: 36px;
+  font-size: 13px;
+  font-weight: 550;
+  box-shadow: 0 1px 4px rgb(0 113 227 / 24%);
+}
+
+.product-app--knowledge .knowledge-header > button:hover:not(:disabled) {
+  background: var(--tt-accent-hover);
+}
+
+.product-app--knowledge .knowledge-view-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  width: fit-content;
+  padding: 3px;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  gap: 2px;
+  margin: 0 0 16px;
+}
+
+.product-app--knowledge .knowledge-shell > .knowledge-view-tabs,
+.product-app--knowledge .knowledge-shell > .knowledge-alert,
+.product-app--knowledge .knowledge-shell > .knowledge-notice {
+  margin-left: max(0px, calc((100% - 1440px) / 2));
+}
+
+.product-app--knowledge .knowledge-view-tabs button {
+  font-weight: 600;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: transparent;
+  color: var(--tt-ink-muted);
+  padding: 6px 16px;
+  min-height: 32px;
+  font-size: 13px;
+}
+
+.product-app--knowledge .knowledge-view-tabs button[aria-pressed="true"] {
+  background: #ffffff;
+  color: var(--tt-ink);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 8%);
+}
+
+/* Aligned 3-column stretch grid — NO floating jagged mismatched cards! */
+.product-app--knowledge .knowledge-layout {
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 248px 308px minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+  min-height: 580px;
+}
+
+.product-app--knowledge .knowledge-tree,
+.product-app--knowledge .knowledge-index {
+  background: var(--tt-surface-subtle);
+  border: 0;
+  border-radius: 18px;
+  padding: 18px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.product-app--knowledge .knowledge-editor {
+  background: #ffffff;
+  border: 1px solid var(--tt-line);
+  border-radius: 18px;
+  padding: 22px 24px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.product-app--knowledge .knowledge-shell select,
+.knowledge-modal select,
+.knowledge-scope-picker select,
+.review-project-actions select,
+.product-app--knowledge .memory-panel select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 0 34px 0 12px;
+  border: 1px solid var(--tt-line-strong);
+  border-radius: 10px;
+  background-color: #ffffff;
+  background-image: var(--tt-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 14px 14px;
+  font-size: 13px;
+  color: var(--tt-ink);
+}
+
+.product-app--knowledge .knowledge-index input,
+.product-app--knowledge .memory-panel input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--tt-line-strong);
+  border-radius: 10px;
+  background-color: #ffffff;
+  font-size: 13px;
+}
+
+.product-app--knowledge .knowledge-index input {
+  margin-top: 8px;
+}
+
+.product-app--knowledge .knowledge-list-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.product-app--knowledge .knowledge-list-controls h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.product-app--knowledge .knowledge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.product-app--knowledge .knowledge-shell :where(button:not(.knowledge-primary):not(.knowledge-folder):not(.knowledge-document)) {
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: #ffffff;
+  color: var(--tt-ink);
+  padding: 6px 14px;
+  min-height: 32px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 7%);
+}
+
+.product-app--knowledge .knowledge-shell .knowledge-editor :where(button:not(.knowledge-primary)),
+.product-app--knowledge .knowledge-shell .project-workspace :where(button:not(.knowledge-primary)),
+.product-app--knowledge .knowledge-shell .memory-panel :where(button:not(.knowledge-primary)) {
+  background: var(--tt-surface-subtle);
+  color: var(--tt-ink);
+  box-shadow: none;
+}
+
+.product-app--knowledge .knowledge-shell .knowledge-editor :where(button:not(.knowledge-primary)):hover:not(:disabled),
+.product-app--knowledge .knowledge-shell .project-workspace :where(button:not(.knowledge-primary)):hover:not(:disabled),
+.product-app--knowledge .knowledge-shell .memory-panel :where(button:not(.knowledge-primary)):hover:not(:disabled) {
+  background: var(--tt-surface-hover);
+}
+
+.product-app--knowledge .knowledge-shell .knowledge-header > button,
+.product-app--knowledge .knowledge-shell button.knowledge-primary,
+.knowledge-modal button.knowledge-primary {
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-accent);
+  color: #ffffff;
+  padding: 6px 18px;
+  min-height: 36px;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 1px 4px rgb(0 113 227 / 24%);
+}
+
+.product-app--knowledge .knowledge-shell .knowledge-header > button:hover:not(:disabled),
+.product-app--knowledge .knowledge-shell button.knowledge-primary:hover:not(:disabled),
+.knowledge-modal button.knowledge-primary:hover:not(:disabled) {
+  background: var(--tt-accent-hover);
+}
+
+.product-app--knowledge .knowledge-tree .knowledge-folder {
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  padding: 8px 10px;
+  color: var(--tt-ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.product-app--knowledge .knowledge-tree .knowledge-folder:hover {
+  background: rgb(0 0 0 / 5%);
+  color: var(--tt-ink);
+}
+
+.product-app--knowledge .knowledge-tree .knowledge-folder.is-selected {
+  background: #ffffff;
+  color: var(--tt-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 7%);
+}
+
+.product-app--knowledge .knowledge-document-list {
+  flex: 1 1 auto;
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.product-app--knowledge .knowledge-index .knowledge-document {
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 72%);
+  padding: 12px 13px;
+  margin: 0;
+  box-shadow: none;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.product-app--knowledge .knowledge-index .knowledge-document:hover {
+  background: #ffffff;
+}
+
+.product-app--knowledge .knowledge-index .knowledge-document.is-selected {
+  background: #ffffff;
+  border-color: var(--tt-accent);
+  box-shadow: 0 2px 10px rgb(0 113 227 / 10%);
+}
+
+.product-app--knowledge .knowledge-pagination {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--tt-line);
+}
+
+.product-app--knowledge .knowledge-editor-heading {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--tt-line);
+  margin-bottom: 12px;
+}
+
+.product-app--knowledge .knowledge-editor-heading h2 {
+  font-size: 18px;
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+
+.product-app--knowledge .knowledge-editor > textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 280px;
+  padding: 16px 18px;
+  border: 1px solid var(--tt-line-strong);
+  border-radius: 14px;
+  background: var(--tt-surface-subtle);
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.product-app--knowledge .knowledge-editor > textarea:focus-visible {
+  background: #ffffff;
+}
+
+.product-app--knowledge .knowledge-reuse-next {
+  border: 0;
+  border-radius: 14px;
+  background: var(--tt-surface-subtle);
+  padding: 12px 16px;
+  margin: 14px 0;
+}
+
+.product-app--knowledge .project-workspace,
+.product-app--knowledge .memory-panel {
+  grid-column: 2 / -1;
+  background: #ffffff;
+  border: 1px solid var(--tt-line);
+  border-radius: 18px;
+  padding: 22px 24px;
+  margin: 0;
+  min-width: 0;
+}
+
+.product-app--knowledge .project-workspace nav {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  margin: 14px 0 16px;
+}
+
+.product-app--knowledge .project-workspace nav button {
+  font-weight: 600;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: transparent;
+  color: var(--tt-ink-muted);
+  padding: 6px 14px;
+  min-height: 30px;
+}
+
+.product-app--knowledge .project-workspace nav button[aria-pressed="true"] {
+  background: #ffffff;
+  color: var(--tt-ink);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+}
+
+.product-app--knowledge .project-item,
+.product-app--knowledge .memory-reconcile {
+  border: 0;
+  border-radius: 14px;
+  background: var(--tt-surface-subtle);
+  padding: 14px 16px;
+}
+
+.product-app--knowledge .knowledge-shell .project-item :where(button:not(.knowledge-primary)),
+.product-app--knowledge .knowledge-shell .memory-reconcile :where(button:not(.knowledge-primary)),
+.product-app--knowledge .knowledge-shell .knowledge-reuse-next :where(button:not(.knowledge-primary)) {
+  background: #ffffff;
+  color: var(--tt-ink);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+}
+
+.product-app--knowledge .knowledge-shell .project-item :where(button:not(.knowledge-primary)):hover:not(:disabled),
+.product-app--knowledge .knowledge-shell .memory-reconcile :where(button:not(.knowledge-primary)):hover:not(:disabled),
+.product-app--knowledge .knowledge-shell .knowledge-reuse-next :where(button:not(.knowledge-primary)):hover:not(:disabled) {
+  background: #fafafa;
+}
+
+.product-app--knowledge .memory-controls {
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.product-app--knowledge .memory-controls > label {
+  min-width: 160px;
+}
+
+.product-app--knowledge .memory-panel textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--tt-line-strong);
+  border-radius: 12px;
+  background-color: #ffffff;
+}
+
+@media (max-width: 1180px) {
+  .product-app--knowledge .knowledge-layout {
+    grid-template-columns: 220px 260px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+  .product-app--knowledge .knowledge-layout {
+    grid-template-columns: 210px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .provider-boundary-strip,
+  .capabilities-profile-cards {
+    grid-template-columns: 1fr;
+  }
+
+  .capabilities-shell,
+  .product-app--knowledge .knowledge-shell {
+    padding: 16px 14px 28px;
+  }
+}

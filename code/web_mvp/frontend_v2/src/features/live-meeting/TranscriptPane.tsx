@@ -7,15 +7,20 @@ import type {
   SemanticParagraph,
   TranscriptSegment,
 } from "../../domain/events";
+import { isCompletePartialText, isPartialCoveredBySegment, isPartialTextTruncated } from "../../domain/events";
 import { segmentDomId } from "./domIds";
+import { formatTranscriptOffset as formatOffset } from "../../domain/formatTranscriptOffset";
+import { isUncorrectedRecovery } from "../../domain/transcriptRecovery";
 
 interface TranscriptPaneProps {
   segments: TranscriptSegment[];
+  evidenceSegmentId?: string | null;
   semanticParagraphs?: SemanticParagraph[];
   archivedTranscript: string;
   archivedSegmentCount: number;
   activePartial: ActivePartial | null;
   connection: string;
+  recordingOnly?: boolean;
   aiIndicator?: RuntimeIndicator;
   mergeSegments?: boolean;
   liveMode?: boolean;
@@ -40,14 +45,6 @@ interface SelectionToolbarPosition {
   placement: "above" | "below";
 }
 
-function formatOffset(milliseconds: number | null): string {
-  if (milliseconds === null) return "";
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1_000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-}
-
 interface DisplayParagraph {
   id: string;
   text: string;
@@ -59,6 +56,7 @@ interface DisplayParagraph {
   speakerLabel: string | null;
   speakerConfidence: number | null;
   correctionStatus?: string;
+  recoveryRaw?: boolean;
   corrections: Array<{ before: string; after: string }>;
   runs: DisplayRun[];
 }
@@ -146,7 +144,10 @@ function buildDisplayRuns(segments: TranscriptSegment[], fallbackText = ""): Dis
 }
 
 function assembleDisplayParagraphs(segments: TranscriptSegment[]): DisplayParagraph[] {
-  const ordered = [...segments].sort((a, b) => a.transcriptSeq - b.transcriptSeq);
+  const recovered = segments.some((segment) => Boolean(segment.recoveryProvenance));
+  const ordered = [...segments].sort((a, b) => recovered
+    ? (a.startedAtMs ?? Infinity) - (b.startedAtMs ?? Infinity) || a.transcriptSeq - b.transcriptSeq
+    : a.transcriptSeq - b.transcriptSeq);
   const paragraphs: DisplayParagraph[] = [];
   let previousSegment: TranscriptSegment | undefined;
   for (const segment of ordered) {
@@ -181,6 +182,7 @@ function assembleDisplayParagraphs(segments: TranscriptSegment[]): DisplayParagr
       ["microphone", "system_audio"].includes(segment.sourceTrack),
     );
     const canJoin = Boolean(previous) &&
+      !(previousSegment?.recoveryProvenance?.jobId || segment.recoveryProvenance?.jobId) &&
       gap < FALLBACK_PARAGRAPH_GAP_MS &&
       !previousReadable &&
       !previousReachedHardLimit &&
@@ -221,6 +223,7 @@ function assembleDisplayParagraphs(segments: TranscriptSegment[]): DisplayParagr
       revised: segment.correctionStatus === "changed" ||
         (segment.correctionStatus === undefined && segment.revision > 1),
       correctionStatus: segment.correctionStatus,
+      recoveryRaw: isUncorrectedRecovery(segment),
       corrections: correctionDetails([segment]),
       runs: buildDisplayRuns([segment], text),
     });
@@ -250,7 +253,7 @@ function mergeCorrectionStatus(current: string | undefined, incoming: string | u
 function correctionDetails(segments: TranscriptSegment[]): Array<{ before: string; after: string }> {
   return segments.flatMap((segment) => {
     if (segment.correctionStatus !== "changed") return [];
-    const before = segment.correctionBeforeText?.trim();
+    const before = segment.correctionBeforeText?.trim() || segment.text.trim();
     const after = segment.correctionAfterText?.trim() || segment.normalizedText.trim();
     return before && after && before !== after ? [{ before, after }] : [];
   });
@@ -259,17 +262,15 @@ function correctionDetails(segments: TranscriptSegment[]): Array<{ before: strin
 function correctionLabel(
   status: string | undefined,
   revised: boolean,
-  aiIndicator: RuntimeIndicator | undefined,
+  recoveryRaw = false,
 ): string | null {
-  if (status === "processing") return "AI 校对中";
-  if (status === "no_change") return "无需校对";
+  if (recoveryRaw) return "补识别原文，未做AI校对";
+  if (status === "processing") return "识别原文 · 校对中";
+  if (status === "failed_preserved_original") return revised ? "部分已校对，仍有原文" : "已保留原文";
+  if (status === "pending" && revised) return "部分已校对，仍有原文";
+  if (status === "no_change") return "校对未改字";
   if (status === "changed" || revised) return "已校对";
-  if (status === "failed_preserved_original") return "已保留原文";
-  if (status === "pending") {
-    return aiIndicator?.state === "paused" || aiIndicator?.state === "offline" || aiIndicator?.state === "error"
-      ? "识别原文"
-      : "等待校对";
-  }
+  if (status === "pending") return "识别原文";
   return null;
 }
 
@@ -279,12 +280,21 @@ function displaySemanticParagraphs(
 ): DisplayParagraph[] {
   const segmentsById = new Map(segments.map((segment) => [segment.segmentId, segment]));
   return paragraphs.flatMap((paragraph) => {
-    const text = paragraph.text.trim();
-    if (!text) return [];
     const checkpoints = paragraph.checkpointIds.flatMap((checkpointId) => {
       const segment = segmentsById.get(checkpointId);
       return segment ? [segment] : [];
     });
+    // Use the same corrected text for reading, searching and text selection.
+    // A paginated transcript may not yet contain all paragraph checkpoints.
+    const complete = checkpoints.length > 0 && checkpoints.length === paragraph.checkpointIds.length;
+    const runs = buildDisplayRuns(complete ? checkpoints : [], paragraph.text.trim());
+    const hasNewerCorrection = checkpoints.some((segment) => segment.normalizedText !== segment.text && (
+      segment.correctionUpdatedAtMs !== undefined && segment.correctionUpdatedAtMs !== null
+        ? segment.correctionUpdatedAtMs >= paragraph.updatedAtMs
+        : (segment.updatedAtMs ?? 0) > paragraph.updatedAtMs
+    ));
+    const text = complete && hasNewerCorrection ? runs.map((run) => run.text).join("\n").trim() : paragraph.text.trim();
+    if (!text) return [];
     const revisedSpeaker = semanticParagraphSpeaker(paragraph, checkpoints);
     return [{
       id: paragraph.paragraphId,
@@ -305,7 +315,8 @@ function displaySemanticParagraphs(
         .map((checkpointId) => segmentsById.get(checkpointId)?.correctionStatus)
         .reduce(mergeCorrectionStatus, undefined),
       corrections: correctionDetails(checkpoints),
-      runs: buildDisplayRuns(checkpoints, text),
+      recoveryRaw: checkpoints.some(isUncorrectedRecovery),
+      runs,
     }];
   });
 }
@@ -388,12 +399,13 @@ function resolveDisplayRuns(
 
 export function TranscriptPane({
   segments,
+  evidenceSegmentId,
   semanticParagraphs = [],
   archivedTranscript,
   archivedSegmentCount,
   activePartial,
   connection,
-  aiIndicator,
+  recordingOnly,
   mergeSegments = true,
   liveMode = true,
   speakers = [],
@@ -422,8 +434,11 @@ export function TranscriptPane({
   );
   const hasExperimentalSpeakers = speakers.some((speaker) => speaker.labelSource !== "user");
   const paragraphs = useMemo(
-    () => semanticParagraphs.length
-      ? displaySemanticParagraphs(semanticParagraphs, segments)
+    () => { const semanticRows = displaySemanticParagraphs(semanticParagraphs, segments);
+      const coveredIds = new Set(semanticRows.flatMap((paragraph) => paragraph.segmentIds));
+      const rows = semanticParagraphs.length
+      ? [...semanticRows,
+        ...assembleDisplayParagraphs(segments.filter((segment) => !coveredIds.has(segment.segmentId)))]
       : mergeSegments
         ? assembleDisplayParagraphs(segments)
         : segments.map((segment) => ({
@@ -438,20 +453,29 @@ export function TranscriptPane({
         revised: segment.correctionStatus === "changed" ||
           (segment.correctionStatus === undefined && segment.revision > 1),
         correctionStatus: segment.correctionStatus,
+        recoveryRaw: isUncorrectedRecovery(segment),
         corrections: correctionDetails([segment]),
         runs: buildDisplayRuns([segment], segment.normalizedText.trim() || segment.text.trim()),
-      })),
+      }));
+      return segments.some((segment) => Boolean(segment.recoveryProvenance))
+        ? rows.sort((a, b) => (a.startedAtMs ?? Infinity) - (b.startedAtMs ?? Infinity) || a.id.localeCompare(b.id))
+        : rows;
+    },
     [mergeSegments, segments, semanticParagraphs],
   );
   const visibleActivePartial = useMemo(() => {
     if (!activePartial) return null;
-    const committedSegmentIds = new Set(segments.map((segment) => segment.segmentId));
     const activeText = activePartial.text.trim();
+    // Display paragraphs combine checkpoints: only canonical segments own their spans.
     const coveredByDurableProjection = paragraphs.some((paragraph) =>
-      paragraph.segmentIds.includes(activePartial.segmentId) ||
-      (activeText.length > 0 && paragraph.text.trim() === activeText),
+      (paragraph.segmentIds.includes(activePartial.segmentId)
+        && activePartial.endedAtMs == null && !isPartialTextTruncated(activePartial))
+      || (isCompletePartialText(activePartial)
+        && (paragraph.segmentIds.includes(activePartial.segmentId)
+          ? paragraph.text.trim().includes(activeText)
+          : paragraph.text.trim() === activeText)),
     );
-    return committedSegmentIds.has(activePartial.segmentId) || coveredByDurableProjection
+    return segments.some((segment) => isPartialCoveredBySegment(activePartial, segment)) || coveredByDurableProjection
       ? null
       : activePartial;
   }, [activePartial, paragraphs, segments]);
@@ -460,10 +484,15 @@ export function TranscriptPane({
   const filteredParagraphs = normalizedSearchQuery
     ? paragraphs.filter((paragraph) => paragraph.text.toLocaleLowerCase().includes(normalizedSearchQuery))
     : paragraphs;
-  const foldedParagraphCount = Math.max(0, filteredParagraphs.length - MAX_RENDERED_PARAGRAPHS);
-  const renderedParagraphs = foldedParagraphCount
-    ? filteredParagraphs.slice(-MAX_RENDERED_PARAGRAPHS)
+  const visibleStart = Math.max(0, filteredParagraphs.length - MAX_RENDERED_PARAGRAPHS);
+  const citedParagraph = visibleStart && evidenceSegmentId
+    ? filteredParagraphs.slice(0, visibleStart).find((paragraph) => paragraph.segmentIds.includes(evidenceSegmentId))
+    : undefined;
+  const latestParagraphs = visibleStart
+    ? filteredParagraphs.slice(visibleStart)
     : filteredParagraphs;
+  const renderedParagraphs = citedParagraph ? [citedParagraph, ...latestParagraphs.slice(1)] : latestParagraphs;
+  const foldedParagraphCount = filteredParagraphs.length - renderedParagraphs.length;
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -561,6 +590,21 @@ export function TranscriptPane({
     };
   }, [scheduleSelectionCapture]);
 
+  useEffect(() => {
+    if (!selection) return undefined;
+    const dismissSelectionToolbar = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      setSelection(null);
+      setSelectionToolbarPosition(null);
+      onSelectionChange?.(null);
+      document.getElementById(segmentDomId(selection.segmentIds[0]))?.focus({ preventScroll: true });
+    };
+    document.addEventListener("keydown", dismissSelectionToolbar);
+    return () => document.removeEventListener("keydown", dismissSelectionToolbar);
+  }, [onSelectionChange, selection]);
+
   const returnToLatest = () => {
     setFollowingLatest(true);
     setNewParagraphCount(0);
@@ -627,7 +671,7 @@ export function TranscriptPane({
           ) : null}
           <div className="confirmed-count" title="已写入会议记录的文字段落">
             <Check size={14} />
-            {archivedSegmentCount + paragraphs.length} 段已确认
+            {archivedSegmentCount + paragraphs.length} 段已保存
           </div>
           <label className="transcript-search">
             <Search size={13} aria-hidden="true" />
@@ -653,8 +697,8 @@ export function TranscriptPane({
         {!hasTranscript ? (
           <div className="transcript-empty">
             {connection === "connecting" || connection === "reconnecting" ? <LoaderCircle className="spin" size={22} /> : <Sparkles size={22} />}
-            <p>{connection === "offline" ? "会议连接暂时中断" : "等待会议文字"}</p>
-            <span>{connection === "offline" ? "恢复连接后会继续追加已确认内容" : "识别后的内容会按发言顺序连续出现"}</span>
+            <p>{recordingOnly ? "实时转写暂不可用" : connection === "offline" ? "会议连接暂时中断" : "等待会议文字"}</p>
+            <span>{recordingOnly ? "结束后可从保存的录音恢复文字" : connection === "offline" ? "恢复连接后会继续追加已保存内容" : "识别后的内容会按发言顺序连续出现"}</span>
           </div>
         ) : null}
 
@@ -712,12 +756,12 @@ export function TranscriptPane({
                       {formatRange(paragraph.startedAtMs, paragraph.endedAtMs)}
                     </button>
                   ) : <time>{formatRange(paragraph.startedAtMs, paragraph.endedAtMs)}</time>}
-                  {correctionLabel(paragraph.correctionStatus, paragraph.revised, aiIndicator) ? (
+                  {correctionLabel(paragraph.correctionStatus, paragraph.revised, paragraph.recoveryRaw) ? (
                     <span
                       className={`correction-mark correction-mark--${paragraph.correctionStatus ?? "changed"}`}
-                      title={paragraph.correctionStatus === "changed" && paragraph.revised ? "文字已发生真实修正，可在复盘中查看原文与最终版本" : undefined}
+                      title={paragraph.correctionStatus === "changed" && paragraph.revised ? "文字已发生真实修正，可在复盘中查看原文与最终版本" : paragraph.correctionStatus === "pending" ? "AI 校对尚未完成，已保存识别原文，可先阅读或提问。" : undefined}
                     >
-                      <Sparkles size={12} />{correctionLabel(paragraph.correctionStatus, paragraph.revised, aiIndicator)}
+                      {paragraph.recoveryRaw ? <ScanText size={12} /> : <Sparkles size={12} />}{correctionLabel(paragraph.correctionStatus, paragraph.revised, paragraph.recoveryRaw)}
                     </span>
                   ) : null}
                 </div>
@@ -800,10 +844,10 @@ export function TranscriptPane({
                   ) : <p>{paragraph.text}</p>}
                   {paragraph.corrections.length ? (
                     <details className="transcript-correction-detail">
-                      <summary>查看校对稿</summary>
+                      <summary>查看识别原文</summary>
                       <div className="transcript-correction-diff">
-                        <span>校对稿</span>
-                        <p>{paragraph.text}</p>
+                        <span>识别原文（正文已展示校对稿）</span>
+                        {paragraph.corrections.map((correction, index) => <p key={index}>{correction.before}</p>)}
                       </div>
                     </details>
                   ) : null}
@@ -812,17 +856,6 @@ export function TranscriptPane({
             );
           })}
         </div>
-
-        {liveMode ? (
-          <div className="active-partial-slot" data-active={Boolean(visibleActivePartial)}>
-            {visibleActivePartial ? (
-              <div className="active-partial" aria-label="正在识别">
-                <span className="listening-pulse" aria-hidden="true" />
-                <p>{visibleActivePartial.text}</p>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
 
         {selection && selectionToolbarPosition && (onAskSelection || onSaveSelection) ? (
           <div
@@ -856,6 +889,14 @@ export function TranscriptPane({
           </div>
         ) : null}
       </div>
+      {liveMode && visibleActivePartial ? (
+        <div className="active-partial-slot" data-active="true">
+          <div className="active-partial" aria-label="未确认识别草稿" title="尚未写入正文，不作为实时建议或会后结论的依据">
+            <small>正在识别<br />临时草稿</small>
+            <p>{visibleActivePartial.text}</p>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

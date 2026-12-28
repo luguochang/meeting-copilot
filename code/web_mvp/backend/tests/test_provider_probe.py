@@ -1,5 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from threading import Event, Thread
 import time
 
 import pytest
@@ -10,6 +12,75 @@ from meeting_copilot_web_mvp.app import create_app
 
 
 PROBE_HEADERS = {"X-Meeting-Copilot-Verification": "1"}
+
+
+@pytest.mark.parametrize("style", ["chat_completions", "responses"])
+def test_text_connection_uses_general_model_without_pi_tools_or_realtime_gate(monkeypatch, tmp_path, style):
+    requests = []
+    class TextOnlyGateway(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            requests.append((self.path, body))
+            if "tools" in body or "tool_choice" in body:
+                status, result = 400, {"error": {"message": "tools unavailable"}}
+            elif style == "responses":
+                status, result = 200, {"output_text": "OK", "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3}}
+            else:
+                status, result = 200, {"choices": [{"message": {"content": "OK"}}],
+                                       "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3}}
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(json.dumps(result).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TextOnlyGateway)
+    thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+    thread.start()
+    config = llm_service.LlmConfig(base_url=f"http://127.0.0.1:{server.server_port}", api_key="fixture", model="general",
+                                   realtime_model="pi", api_style=style,
+                                   provider_label="deepseek" if style == "chat_completions" else "gateway")
+    monkeypatch.setattr(llm_service.LlmConfig, "from_env", classmethod(lambda _cls: config))
+    monkeypatch.delenv("LLM_GATEWAY_PROXY_URL", raising=False)
+    app = create_app(data_dir=tmp_path)
+    client = TestClient(app)
+    try:
+        basic = client.post("/providers/llm/probe?scope=text", headers=PROBE_HEADERS)
+        assert basic.status_code == 200 and basic.json()["probe_kind"] == "text"
+        assert basic.json()["model"] == "general" and basic.json().get("realtime_ready") is None
+        again = client.post("/providers/llm/probe?scope=text", headers=PROBE_HEADERS)
+        assert again.json()["cached"] is True
+        assert client.post("/providers/llm/probe", headers=PROBE_HEADERS).status_code == 502
+        state = client.get("/providers/status").json()
+        assert state["text_probe_status"] == "succeeded" and state["probe_status"] == "failed"
+        assert client.get("/providers/health").json()["llm"]["text_probe_status"] == "succeeded"
+        assert [body["model"] for _, body in requests] == ["general", "pi"]
+        assert all(url.endswith("/responses" if style == "responses" else "/chat/completions") for url, _ in requests)
+        if style == "chat_completions":
+            assert requests[0][1]["thinking"] == {"type": "disabled"}
+            assert requests[0][1]["max_tokens"] == 64
+        assert basic.json()["usage"]["total_tokens"] == 3
+    finally:
+        app.state.v2_persistence.close()
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _tool_probe_response(usage=None):
+    payload = {
+        "choices": [{"message": {"tool_calls": [{
+            "type": "function",
+            "function": {
+                "name": "confirm_pi_tool_call",
+                "arguments": '{"status":"ok"}',
+            },
+        }]}}],
+    }
+    if usage is not None:
+        payload["usage"] = usage
+    return payload
 
 
 def test_llm_provider_probe_fails_closed_when_not_configured(monkeypatch):
@@ -23,40 +94,51 @@ def test_llm_provider_probe_fails_closed_when_not_configured(monkeypatch):
     assert response.json()["detail"]["error"] == "llm_not_configured"
 
 
-def test_llm_provider_probe_uses_running_service_configuration(monkeypatch):
+def test_llm_provider_probe_uses_running_service_configuration(monkeypatch, tmp_path):
     calls = []
 
     class Client:
         def post_json(self, url, headers, body, timeout):
             calls.append((url, headers, body, timeout))
-            return {
-                "choices": [{"message": {"content": "OK"}}],
-                "usage": {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9},
-            }
+            return _tool_probe_response(
+                {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}
+            )
 
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-probe-secret")
     monkeypatch.setenv("LLM_GATEWAY_MODEL", "probe-model")
     monkeypatch.setenv("LLM_GATEWAY_REALTIME_MODEL", "probe-fast-model")
+    monkeypatch.setenv("LLM_GATEWAY_API_STYLE", "chat_completions")
     monkeypatch.delenv("LLM_GATEWAY_IS_MOCK", raising=False)
     monkeypatch.setattr(llm_service, "HttpxLlmClient", lambda: Client())
 
-    client = TestClient(create_app())
+    client = TestClient(create_app(data_dir=tmp_path))
     response = client.post("/providers/llm/probe", headers=PROBE_HEADERS)
 
     assert response.status_code == 200
     assert response.json() == {
         "ok": True,
         "operational": True,
+        "probe_kind": "pi_tool_call",
+        "tool_call_ready": True,
         "provider": "openai_compatible_gateway",
         "model": "probe-fast-model",
+        "api_style": "chat_completions",
+        "realtime_ready": True,
+        "probe_latency_ms": 1,
+        "realtime_cutoff_ms": 2500,
         "usage": {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9},
     }
     assert calls[0][0] == "https://gateway.example/v1/chat/completions"
     assert calls[0][2]["model"] == "probe-fast-model"
     assert calls[0][2]["reasoning_effort"] == "low"
-    assert calls[0][2]["max_completion_tokens"] == 16
+    assert calls[0][2]["max_completion_tokens"] == 64
     assert "max_tokens" not in calls[0][2]
+    assert "thinking" not in calls[0][2]
+    assert calls[0][2]["tool_choice"] == {
+        "type": "function",
+        "function": {"name": "confirm_pi_tool_call"},
+    }
     assert b"sk-probe-secret" not in response.content
     stats = client.get("/settings/cost-stats").json()
     assert any(item["purpose"] == "provider_probe" for item in stats["breakdown"])
@@ -108,7 +190,7 @@ def test_llm_provider_probe_returns_safe_gateway_failure(monkeypatch):
 def test_llm_provider_probe_fails_closed_when_usage_metadata_is_missing(monkeypatch):
     class MissingUsageClient:
         def post_json(self, *_args, **_kwargs):
-            return {"choices": [{"message": {"content": "OK"}}]}
+            return _tool_probe_response()
 
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-probe-secret")
@@ -124,13 +206,33 @@ def test_llm_provider_probe_fails_closed_when_usage_metadata_is_missing(monkeypa
     assert client.get("/settings/cost-stats").json()["breakdown"] == []
 
 
+def test_retryable_probe_failure_opens_shared_realtime_circuit(monkeypatch):
+    class FailingClient:
+        def post_json(self, *_args, **_kwargs):
+            raise llm_service.LlmProviderTransportError("timeout")
+
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-probe-secret")
+    monkeypatch.setenv("LLM_GATEWAY_MODEL", "probe-model")
+    monkeypatch.delenv("LLM_GATEWAY_IS_MOCK", raising=False)
+    monkeypatch.setattr(llm_service, "HttpxLlmClient", lambda: FailingClient())
+    client = TestClient(create_app())
+
+    response = client.post("/providers/llm/probe", headers=PROBE_HEADERS)
+    circuit = client.get("/providers/health").json()["realtime_circuit"]
+
+    assert response.status_code == 502
+    assert circuit["state"] == "open"
+    assert circuit["failure_count"] == 2
+    assert circuit["last_failure_class"] == "timeout"
+
+
 def test_llm_provider_probe_rejects_inconsistent_usage_metadata(monkeypatch):
     class InconsistentUsageClient:
         def post_json(self, *_args, **_kwargs):
-            return {
-                "choices": [{"message": {"content": "OK"}}],
-                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 1},
-            }
+            return _tool_probe_response(
+                {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 1}
+            )
 
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-probe-secret")
@@ -177,10 +279,9 @@ def test_llm_provider_probe_reuses_short_lived_success_without_second_paid_call(
         def post_json(self, *_args, **_kwargs):
             nonlocal calls
             calls += 1
-            return {
-                "choices": [{"message": {"content": "OK"}}],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            }
+            return _tool_probe_response(
+                {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+            )
 
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-probe-secret")
@@ -205,10 +306,9 @@ def test_llm_provider_probe_checks_budget_before_warm_success_cache(monkeypatch)
         def post_json(self, *_args, **_kwargs):
             nonlocal calls
             calls += 1
-            return {
-                "choices": [{"message": {"content": "OK"}}],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            }
+            return _tool_probe_response(
+                {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+            )
 
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://warm-cache-budget.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-probe-secret")
@@ -249,14 +349,9 @@ def test_llm_provider_probe_route_single_flight_is_not_masked_by_success_cache(m
             calls += 1
             provider_entered.set()
             assert release_provider.wait(timeout=3)
-            return {
-                "choices": [{"message": {"content": "OK"}}],
-                "usage": {
-                    "prompt_tokens": 1,
-                    "completion_tokens": 1,
-                    "total_tokens": 2,
-                },
-            }
+            return _tool_probe_response(
+                {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+            )
 
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "sk-probe-secret")

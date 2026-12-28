@@ -1,396 +1,75 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  BookOpenText,
-  Check,
-  CheckCircle2,
-  ExternalLink,
-  Github,
-  HeartHandshake,
-  KeyRound,
-  LoaderCircle,
-  Settings,
-  Trash2,
-  X,
-} from "lucide-react";
-import { type FormEvent, type MouseEvent, useCallback, useEffect, useState } from "react";
-import { fetchProviderStatus } from "../../api/client";
-import {
-  reconcileProviderStatus,
-  type ProviderProbeStatus,
-  type ProviderStatus,
-} from "../../api/schema";
-import { resolveTauriInvoke } from "../../desktop/tauri";
+import { AlertTriangle, CheckCircle2, LoaderCircle, Settings, X } from "lucide-react";
+import { type ReactNode, type Ref, useCallback, useEffect, useId, useState } from "react";
+import { createPortal } from "react-dom";
+import { requestJson, type ProviderConnectionState } from "./providerSettingsApi";
+import { ProviderConnectionForm } from "./ProviderConnectionForm";
+import { ProviderDiagnostics } from "./ProviderDiagnostics";
+import { useProviderSettings, type ProviderPanel } from "./useProviderSettings";
 
-type ProviderApiStyle = "chat_completions" | "responses";
-
-interface ProviderConfigResponse {
-  command_status: "ok" | "error";
-  configured: boolean;
-  api_key_present: boolean;
-  base_url: string | null;
-  model: string | null;
-  realtime_model: string | null;
-  api_style: ProviderApiStyle | null;
-  provider_label: string;
-  runtime_synced: boolean;
-  probe_status?: ProviderProbeStatus;
-  errors: string[];
-}
-
-interface CostBreakdown {
-  tokens?: number;
-  total_tokens?: number;
-}
-
-interface CostStatsResponse {
-  currentSession?: number | null;
-  today?: number | null;
-  month?: number | null;
-  breakdown?: CostBreakdown[];
-  currency?: string;
-  costStatus?: string;
-  estimated?: boolean;
-  currentSessionTokens?: number | null;
-  todayTokens?: number | null;
-  current_session_tokens?: number | null;
-  today_tokens?: number | null;
-}
-
-type ProviderPhase = "loading" | "unavailable" | "unconfigured" | "saved" | "configured" | "error";
-
-const DEFAULT_BASE_URL = "https://codexai.club";
-const BASE_URL_PLACEHOLDER = "https://api.example.com/v1";
-const DEFAULT_MODEL = "gpt-5.5";
-const SPONSOR_URL = "https://codexai.club/";
-const REPOSITORY_URL = "https://github.com/luguochang/meeting-copilot";
-const BLOG_URL = "https://blog.csdn.net/luguochang";
-
-const emptyResponse: ProviderConfigResponse = {
-  command_status: "ok",
-  configured: false,
-  api_key_present: false,
-  base_url: null,
-  model: null,
-  realtime_model: null,
-  api_style: null,
-  provider_label: "openai_compatible_gateway",
-  runtime_synced: false,
-  errors: [],
-};
-
-const emptyProviderStatus: ProviderStatus = {
-  configured: false,
-  runtime_synced: false,
-  probe_status: "not_run",
-  model: null,
-  realtime_model: null,
-};
-
-function phaseFor(response: ProviderConfigResponse, status: ProviderStatus): ProviderPhase {
-  if (response.command_status !== "ok") return "error";
-  if (!status.configured) return "unconfigured";
-  return status.runtime_synced ? "configured" : "saved";
-}
-
-function responseError(response: ProviderConfigResponse, fallback: string): Error {
-  return new Error(response.errors.filter(Boolean).join("；") || fallback);
-}
-
-async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-  });
-  const body = await response.json().catch(() => null) as { detail?: { message?: unknown } } | null;
-  if (!response.ok) {
-    const detailMessage = typeof body?.detail?.message === "string" ? body.detail.message : null;
-    throw new Error(detailMessage ?? `请求失败（${response.status}）`);
-  }
-  return body as T;
-}
-
-async function requestWebProviderConfig(
-  method: "GET" | "PUT" | "DELETE",
-  payload?: Record<string, unknown>,
-): Promise<ProviderConfigResponse> {
-  const response = await fetch("/providers/config", {
-    method,
-    headers: {
-      Accept: "application/json",
-      ...(payload ? { "Content-Type": "application/json" } : {}),
-    },
-    ...(payload ? { body: JSON.stringify(payload) } : {}),
-  });
-  const body = await response.json().catch(() => null) as ProviderConfigResponse & {
-    detail?: { message?: unknown };
-  } | null;
-  if (!response.ok) {
-    const detailMessage = typeof body?.detail?.message === "string" ? body.detail.message : null;
-    throw new Error(detailMessage ?? `请求失败（${response.status}）`);
-  }
-  return body as ProviderConfigResponse;
-}
-
-function formatTokenCount(value: number): string {
-  return new Intl.NumberFormat("zh-CN").format(value);
-}
-
-async function verifyProviderConnection(): Promise<void> {
-  const response = await fetch("/providers/llm/probe", {
-    method: "POST",
-    headers: { "X-Meeting-Copilot-Verification": "1" },
-  });
-  const body = await response.json().catch(() => null) as { detail?: { message?: string } } | null;
-  if (!response.ok) throw new Error(body?.detail?.message ?? `连接测试失败（${response.status}）`);
-}
-
-function formatCost(value: number, currency: string): string {
-  if (currency === "CNY") return `¥${value.toFixed(2)}`;
-  return `${value.toFixed(4)} ${currency}`;
-}
-
-function monthlyTokenCount(stats: CostStatsResponse | null): number | null {
-  if (!stats?.breakdown?.length) return null;
-  return stats.breakdown.reduce((total, item) => total + (item.tokens ?? item.total_tokens ?? 0), 0);
-}
-
-function periodTokenCount(stats: CostStatsResponse | null, period: "currentSession" | "today"): number | null {
-  if (!stats) return null;
-  const value = period === "currentSession"
-    ? stats.currentSessionTokens ?? stats.current_session_tokens
-    : stats.todayTokens ?? stats.today_tokens;
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function costDisplay(
-  stats: CostStatsResponse | null,
-  period: "currentSession" | "today",
-  label: string,
-): string {
-  if (!stats) return "读取中...";
-  const value = stats[period];
-  if (
-    typeof value === "number"
-    && Number.isFinite(value)
-    && (stats.costStatus === "estimated" || stats.estimated === true)
-  ) {
-    return `${label}估算费用 ${formatCost(value, stats.currency ?? "CNY")}`;
-  }
-  const tokens = periodTokenCount(stats, period);
-  if (tokens !== null) return `${label}已记录 ${formatTokenCount(tokens)} token`;
-  if (stats.costStatus === "unavailable") return "已记录 token，未配置单价，无法估算";
-  return `${label}暂无记录`;
-}
-
-function hasUsageData(stats: CostStatsResponse | null): boolean {
-  if (!stats) return false;
-  return [
-    stats.currentSession,
-    stats.today,
-    periodTokenCount(stats, "currentSession"),
-    periodTokenCount(stats, "today"),
-    monthlyTokenCount(stats),
-  ].some((value) => typeof value === "number" && Number.isFinite(value) && value > 0);
-}
-
-export function ProviderSettingsControl() {
-  const [open, setOpen] = useState(false);
-  const [phase, setPhase] = useState<ProviderPhase>("loading");
-  const [config, setConfig] = useState<ProviderConfigResponse>(emptyResponse);
-  const [providerStatus, setProviderStatus] = useState<ProviderStatus>(emptyProviderStatus);
-  const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
-  const [model, setModel] = useState(DEFAULT_MODEL);
-  const [realtimeModel, setRealtimeModel] = useState("");
-  const [apiStyle, setApiStyle] = useState<ProviderApiStyle>("chat_completions");
-  const [apiKey, setApiKey] = useState("");
-  const [busy, setBusy] = useState<"save" | "probe" | "clear" | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+function AiFeatureSwitch({ endpoint, label, description, onChange, children }: {
+  endpoint: string;
+  label: string;
+  description: string;
+  onChange: () => void;
+  children?: ReactNode;
+}) {
+  const descriptionId = useId();
+  const [value, setValue] = useState<{ enabled: boolean; available?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [costStats, setCostStats] = useState<CostStatsResponse | null>(null);
-  const [confirmingClear, setConfirmingClear] = useState(false);
-  const [dirty, setDirty] = useState(false);
 
-  const refresh = useCallback(async () => {
-    const invoke = resolveTauriInvoke();
+  const load = useCallback(async () => {
+    setError(null);
     try {
-      const [response, runtimeStatus] = invoke
-        ? await Promise.all([
-          invoke<ProviderConfigResponse>("provider_config_status"),
-          fetchProviderStatus().catch(() => null),
-        ])
-        : await Promise.all([
-          requestWebProviderConfig("GET"),
-          fetchProviderStatus().catch(() => null),
-        ]);
-      const status = reconcileProviderStatus(response, runtimeStatus);
-      setConfig(response);
-      setProviderStatus(status);
-      setBaseUrl(response.base_url ?? DEFAULT_BASE_URL);
-      setModel(response.model ?? DEFAULT_MODEL);
-      setRealtimeModel(response.realtime_model ?? response.model ?? "");
-      setApiStyle(response.api_style ?? "chat_completions");
-      setPhase(phaseFor(response, status));
-      setError(response.command_status === "ok" ? null : response.errors.join("；"));
-      setDirty(false);
-    } catch (statusError) {
-      setPhase("error");
-      setError(statusError instanceof Error ? statusError.message : "AI 配置状态读取失败");
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const loadUsage = useCallback(async () => {
-    try {
-      setCostStats(await getJson<CostStatsResponse>("/settings/cost-stats"));
+      setValue(await requestJson<{ enabled: boolean; available?: boolean }>(endpoint));
     } catch {
-      setCostStats(null);
+      setError("读取失败");
     }
-  }, []);
+  }, [endpoint]);
 
-  useEffect(() => {
-    if (open) void loadUsage();
-  }, [loadUsage, open]);
+  useEffect(() => { void load(); }, [load]);
 
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    const invoke = resolveTauriInvoke();
-    if (busy) return;
-    setBusy("save");
+  const save = async (enabled: boolean) => {
+    setBusy(true);
     setError(null);
-    setMessage(null);
     try {
-      const response = invoke
-        ? await invoke<ProviderConfigResponse>("provider_config_save", {
-          baseUrl: baseUrl.trim(),
-          apiKey,
-          model: model.trim(),
-          realtimeModel: realtimeModel.trim() || null,
-          apiStyle,
-        })
-        : await requestWebProviderConfig("PUT", {
-          base_url: baseUrl.trim(),
-          api_key: apiKey.trim() || null,
-          model: model.trim(),
-          realtime_model: realtimeModel.trim() || null,
-          api_style: apiStyle,
-        });
-      if (response.command_status !== "ok") throw responseError(response, "AI 配置保存失败");
-      const synced = response.runtime_synced
-        ? response
-        : invoke
-          ? await invoke<ProviderConfigResponse>("provider_config_sync")
-          : await requestWebProviderConfig("GET");
-      if (synced.command_status !== "ok" || !synced.runtime_synced) {
-        throw responseError(synced, "AI 配置连接失败");
-      }
-      await verifyProviderConnection();
-      const connectedStatus: ProviderStatus = {
-        configured: true,
-        runtime_synced: true,
-        probe_status: "succeeded",
-        model: synced.model,
-        realtime_model: synced.realtime_model ?? synced.model,
-      };
-      setConfig(synced);
-      setProviderStatus(connectedStatus);
-      setPhase("configured");
-      setApiKey("");
-      setMessage("连接正常，配置已保存");
-      setConfirmingClear(false);
-      setDirty(false);
-      await loadUsage();
-    } catch (saveError) {
-      setPhase("error");
-      setError(saveError instanceof Error ? saveError.message : "AI 配置保存失败");
+      setValue(await requestJson<{ enabled: boolean; available?: boolean }>(endpoint, { enabled }));
+      onChange();
+    } catch {
+      setError("保存失败，请重试");
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
-  const probe = async () => {
-    if (busy || !config.configured) return;
-    setBusy("probe");
-    setError(null);
-    setMessage(null);
-    let activeModel = config.model;
-    try {
-      if (!providerStatus.runtime_synced) {
-        const invoke = resolveTauriInvoke();
-        const synced = invoke
-          ? await invoke<ProviderConfigResponse>("provider_config_sync")
-          : await requestWebProviderConfig("GET");
-        if (synced.command_status !== "ok" || !synced.runtime_synced) {
-          throw responseError(synced, "AI 配置连接失败");
-        }
-        setConfig(synced);
-        activeModel = synced.model;
-        const syncedStatus: ProviderStatus = {
-          configured: true,
-          runtime_synced: true,
-          probe_status: "not_run",
-          model: synced.model,
-          realtime_model: synced.realtime_model ?? synced.model,
-        };
-        setProviderStatus(syncedStatus);
-        setPhase(phaseFor(synced, syncedStatus));
-      }
-      await verifyProviderConnection();
-      setProviderStatus({
-        configured: true,
-        runtime_synced: true,
-        probe_status: "succeeded",
-        model: activeModel,
-        realtime_model: config.realtime_model ?? activeModel,
-      });
-      setPhase("configured");
-      setMessage("连接正常");
-      await loadUsage();
-    } catch (probeError) {
-      setProviderStatus((current) => current.runtime_synced
-        ? { ...current, probe_status: "failed" }
-        : current);
-      setError(probeError instanceof Error ? probeError.message : "连接测试失败");
-    } finally {
-      setBusy(null);
-    }
-  };
+  return <div className="provider-feature-row">
+    <label className="provider-feature-toggle">
+      <span>{label}</span>
+      <input type="checkbox" role="switch" aria-describedby={descriptionId} checked={value?.enabled ?? false}
+        disabled={!value || value.available === false || busy}
+        onChange={(event) => void save(event.currentTarget.checked)} />
+    </label>
+    <p id={descriptionId}>{description}</p>
+    {value?.enabled && value.available !== false ? children : null}
+    {value?.available === false ? <small>当前服务不可用</small> : null}
+    {error ? <small role="status">{error}{!value ? (
+      <> <button type="button" className="secondary-button" onClick={() => void load()}>重试</button></>
+    ) : null}</small> : null}
+  </div>;
+}
 
-  const clear = async () => {
-    const invoke = resolveTauriInvoke();
-    if (busy) return;
-    setBusy("clear");
-    setError(null);
-    setMessage(null);
-    try {
-      const response = invoke
-        ? await invoke<ProviderConfigResponse>("provider_config_clear")
-        : await requestWebProviderConfig("DELETE");
-      if (response.command_status !== "ok") throw responseError(response, "AI 配置移除失败");
-      setConfig(response);
-      setProviderStatus(emptyProviderStatus);
-      setPhase("unconfigured");
-      setBaseUrl(DEFAULT_BASE_URL);
-      setModel(DEFAULT_MODEL);
-      setRealtimeModel("");
-      setApiStyle("chat_completions");
-      setApiKey("");
-      setMessage("AI 配置已移除");
-      setConfirmingClear(false);
-      setDirty(false);
-    } catch (clearError) {
-      setError(clearError instanceof Error ? clearError.message : "AI 配置移除失败");
-    } finally {
-      setBusy(null);
-    }
-  };
+type PanelProps = { panel: ProviderPanel };
 
+function connectionLabels(panel: ProviderPanel) {
+  const { config, phase, busy, providerStatus, draft: { model } } = panel;
+  const textStatus = providerStatus.text_probe_status;
+  const connectionState: ProviderConnectionState = busy === "save" || busy === "probe" ? "testing"
+    : textStatus === "succeeded" ? "connected" : textStatus === "failed" ? "failed"
+    : config.configured ? "untested" : "unconfigured";
   const triggerLabel = phase === "configured"
-    ? (providerStatus.probe_status === "succeeded"
+    ? (connectionState === "connected"
       ? `AI 已连接 · ${providerStatus.model ?? config.model ?? model}`
-      : providerStatus.probe_status === "failed"
+      : connectionState === "failed"
         ? `AI 连接失败 · ${providerStatus.model ?? config.model ?? model}`
         : "AI 已配置")
     : phase === "saved"
@@ -401,52 +80,157 @@ export function ProviderSettingsControl() {
           ? "读取 AI 配置"
           : "配置 AI";
 
-  const connectionState = busy === "save" || busy === "probe"
-    ? "testing"
-    : providerStatus.probe_status === "succeeded"
-      ? "connected"
-      : providerStatus.probe_status === "failed" || phase === "error"
-        ? "failed"
-        : config.configured
-          ? "untested"
-          : "unconfigured";
-
   const connectionLabel = connectionState === "testing"
-    ? "正在测试连接"
+    ? "正在测试通用模型"
     : connectionState === "connected"
-      ? "连接正常"
-      : connectionState === "failed"
-        ? "连接失败"
+      ? "通用模型文字响应正常"
+      : connectionState === "failed" ? "连接失败"
         : connectionState === "untested"
-          ? "待测试"
+          ? config.config_source === "environment" ? "环境变量已启用，待测试" : "已保存，待测试"
           : "尚未配置";
+  return { connectionState, triggerLabel, connectionLabel };
+}
 
-  const markConfigChanged = () => {
-    setDirty(true);
-    setMessage(null);
-    setError(null);
-    setProviderStatus((current) => current.probe_status === "succeeded"
-      ? { ...current, probe_status: "not_run" }
-      : current);
-  };
+function ConnectionStatus({ panel }: PanelProps) {
+  const { connectionLabel, connectionState } = connectionLabels(panel);
+  const { config, busy, dirty, phase, draft: { model }, editingConnection,
+    showConnectionForm, setEditingConnection } = panel;
+  return (
+    <section className={`provider-connection provider-connection--${connectionState}`} aria-label="AI 连接状态">
+      <span className="provider-connection-icon" aria-hidden="true">
+        {connectionState === "testing"
+          ? <LoaderCircle className="spin" size={18} />
+          : connectionState === "connected"
+            ? <CheckCircle2 size={18} />
+            : connectionState === "failed"
+              ? <AlertTriangle size={18} />
+              : <Settings size={18} />}
+      </span>
+      <div>
+        <strong>{connectionLabel}</strong>
+        <span>
+          {config.configured
+            ? `${config.model ?? model}${dirty ? " · 配置有修改" : ""}`
+            : dirty ? "配置有修改，尚未保存" : "未配置，不影响本地转写"}
+        </span>
+      </div>
+      {config.configured && phase !== "unavailable" ? (
+        <button className="secondary-button provider-edit-connection" type="button"
+          aria-expanded={showConnectionForm} aria-controls={showConnectionForm ? "provider-config-panel" : undefined}
+          disabled={Boolean(busy) || dirty} onClick={() => setEditingConnection(!editingConnection)}>
+          {showConnectionForm ? "收起连接设置" : "编辑连接"}
+        </button>
+      ) : null}
+    </section>
+  );
+}
 
-  const openExternalLink = async (event: MouseEvent<HTMLAnchorElement>, url: string) => {
-    if (!resolveTauriInvoke()) return;
-    event.preventDefault();
-    try {
-      await openUrl(url);
-    } catch {
-      setError(`无法打开链接，请在浏览器访问 ${url}`);
-    }
-  };
+function ProviderActions({ panel }: PanelProps) {
+  const { busy, dirty, config, message, error, confirmingClose, setConfirmingClose, confirmingClear,
+    setConfirmingClear, discardChangesAndClose, clear, probe, showConnectionForm, missingRequiredKey } = panel;
+  const { connectionState } = connectionLabels(panel);
+  return (
+    <footer className="provider-settings-actions">
+      {error ? <p className="inline-error provider-feedback" role="alert">{error}</p> : null}
+      {message ? <p className="inline-success provider-feedback" role="status">{message}</p> : null}
+      {confirmingClose ? (
+        <div className="provider-close-confirm" role="alert">
+          <span>当前配置尚未保存，确定关闭吗？</span>
+          <button type="button" onClick={() => setConfirmingClose(false)}>继续编辑</button>
+          <button className="is-danger" type="button" onClick={discardChangesAndClose}>放弃修改</button>
+        </div>
+      ) : null}
+      {confirmingClear ? (
+        <div className="provider-clear-confirm" role="alert">
+          <span>确定移除已保存的 AI 配置？</span>
+          <button type="button" onClick={() => setConfirmingClear(false)} disabled={Boolean(busy)}>取消</button>
+          <button className="is-danger" type="button" onClick={() => void clear()} disabled={Boolean(busy)}>
+            {busy === "clear" ? <LoaderCircle className="spin" size={14} /> : null}
+            确认移除
+          </button>
+        </div>
+      ) : null}
+      <div className="provider-settings-action-row">
+        <div className="provider-settings-primary-actions">
+          <button
+            className={`secondary-button provider-test-button provider-test-button--${connectionState}`}
+            type="button"
+            onClick={() => void probe()}
+            disabled={Boolean(busy) || dirty || !config.configured}
+            title={dirty ? "请先保存修改，再测试连接" : undefined}
+          >
+            {busy === "probe" ? <LoaderCircle className="spin" size={15} /> : null}
+            {busy === "probe" ? "测试中" : "测试连接"}
+          </button>
+          {showConnectionForm ? <button className="primary-button" type="submit" form="provider-config-panel" disabled={Boolean(busy) || missingRequiredKey}>
+            {busy === "save" ? <LoaderCircle className="spin" size={15} /> : null}
+            {busy === "save" ? "正在保存" : "保存配置"}
+          </button> : null}
+        </div>
+      </div>
+    </footer>
+  );
+}
 
+function ProviderBody({ panel }: PanelProps) {
+  const { busy, config, dirty, refreshFeatureStatus, probe } = panel;
+  return (
+    <div className="provider-settings-body">
+      <ConnectionStatus panel={panel} />
+      <div className="provider-boundary-strip" aria-label="本地与远程能力分工">
+        <div className="provider-boundary-card">
+          <strong>本地语音识别（免费）</strong>
+          <span>录音与实时转文字在本机运行，不依赖 API Key。</span>
+        </div>
+        <div className="provider-boundary-card">
+          <strong>远程文本 AI（可选）</strong>
+          <span>用于纪要、问答与校对；支持 DeepSeek 与 OpenAI 中转。</span>
+        </div>
+      </div>
+
+      <section className="provider-features" aria-label="AI 功能开关">
+        <AiFeatureSwitch endpoint="/settings/llm-correction" label="大模型校对" description="用 AI 校对转写文字" onChange={refreshFeatureStatus} />
+        {panel.showExperimentalPi && (
+          <AiFeatureSwitch endpoint="/settings/pi-coach" label="Pi 教练" description="会中主动给建议，关闭后仍可手动问答" onChange={refreshFeatureStatus}>
+            <button type="button" className="secondary-button compact-button" disabled={Boolean(busy) || dirty || !config.configured}
+              onClick={() => void probe("pi_tool_call")}>{busy === "piProbe" ? "正在测试 Pi…" : "测试 Pi 工具调用"}</button>
+          </AiFeatureSwitch>
+        )}
+      </section>
+      <ProviderConnectionForm panel={panel} />
+      {config.config_source === "environment" && config.configured ? (
+        <p className="provider-feedback">当前使用环境变量配置的模型：{config.model}</p>
+      ) : null}
+      <ProviderDiagnostics panel={panel} />
+    </div>
+  );
+}
+
+interface ControlProps {
+  onFeatureChanged?: () => void;
+  onConfigured?: (configured: boolean) => void;
+  triggerRef?: Ref<HTMLButtonElement>;
+}
+
+export function ProviderSettingsControl({ onFeatureChanged, onConfigured, triggerRef }: ControlProps) {
+  const panel = useProviderSettings(onFeatureChanged);
+  const { open, setOpen, phase, busy, dialogRef, requestClose, setConfirmingClear,
+    setConfirmingClose, setDiagnosticsOpen, setEditingConnection } = panel;
+  const { triggerLabel } = connectionLabels(panel);
+  useEffect(() => {
+    if (phase !== "loading") onConfigured?.(panel.config.configured);
+  }, [onConfigured, panel.config.configured, phase]);
   return (
     <>
       <button
+        ref={triggerRef}
         className={`provider-settings-trigger provider-settings-trigger--${phase}`}
         type="button"
         onClick={() => {
           setConfirmingClear(false);
+          setConfirmingClose(false);
+          setDiagnosticsOpen(false);
+          setEditingConnection(false);
           setOpen(true);
         }}
         aria-label="打开 AI 设置"
@@ -456,231 +240,21 @@ export function ProviderSettingsControl() {
         <span>{triggerLabel}</span>
       </button>
 
-      {open ? (
+      {open ? createPortal(
         <div className="drawer-layer" role="presentation">
-          <button className="drawer-scrim" aria-label="关闭 AI 设置" onClick={() => setOpen(false)} />
-          <section className="provider-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="provider-settings-title">
+          <button className="drawer-scrim" aria-label="关闭 AI 设置" onClick={requestClose} disabled={Boolean(busy)} />
+          <section ref={dialogRef} tabIndex={-1} className="provider-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="provider-settings-title">
             <header className="drawer-header">
               <h2 id="provider-settings-title">AI 设置</h2>
-              <button className="icon-button" type="button" onClick={() => setOpen(false)} aria-label="关闭 AI 设置" title="关闭">
+              <button className="icon-button" type="button" onClick={requestClose} disabled={Boolean(busy)} aria-label="关闭 AI 设置" title="关闭">
                 <X size={18} />
               </button>
             </header>
-
-            <div className="provider-settings-body">
-              <section className={`provider-connection provider-connection--${connectionState}`} aria-label="AI 连接状态">
-                <span className="provider-connection-icon" aria-hidden="true">
-                  {connectionState === "testing"
-                    ? <LoaderCircle className="spin" size={18} />
-                    : connectionState === "connected"
-                      ? <CheckCircle2 size={18} />
-                      : <Settings size={18} />}
-                </span>
-                <div>
-                  <strong>{connectionLabel}</strong>
-                  <span>
-                    {config.configured
-                      ? `${config.model ?? model}${dirty ? " · 配置有修改" : ""}`
-                      : "未配置，不影响本地转写"}
-                  </span>
-                </div>
-                {config.configured ? (
-                  <button
-                    className={`provider-test-button provider-test-button--${connectionState}`}
-                    type="button"
-                    onClick={() => void probe()}
-                    disabled={Boolean(busy) || dirty}
-                  >
-                    {connectionState === "connected" ? <Check size={15} /> : null}
-                    {busy === "probe" ? "测试中" : dirty ? "先保存修改" : "测试连接"}
-                  </button>
-                ) : null}
-              </section>
-
-              <section className="provider-sponsor-card" aria-label="AI 赞助商 codexai.club">
-                <span className="provider-sponsor-icon" aria-hidden="true">
-                  <HeartHandshake size={18} />
-                </span>
-                <div>
-                  <span>AI 赞助商</span>
-                  <strong>codexai.club</strong>
-                </div>
-                <a
-                  href={SPONSOR_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={(event) => void openExternalLink(event, SPONSOR_URL)}
-                  aria-label="访问 AI 赞助商 codexai.club"
-                >
-                  访问服务 <ExternalLink size={13} />
-                </a>
-              </section>
-
-              {phase === "unavailable" ? (
-                <div className="provider-desktop-only" role="status">
-                  <Settings size={20} />
-                  <p>请在桌面客户端中配置 AI。</p>
-                </div>
-              ) : (
-                <form className="provider-settings-form" id="provider-config-panel" onSubmit={(event) => void save(event)}>
-                  <div className="provider-form-heading">
-                    <strong>OpenAI-compatible 服务</strong>
-                    <span>可选</span>
-                  </div>
-                  <label>
-                    <span>服务地址（Base URL）</span>
-                    <input
-                      type="url"
-                      value={baseUrl}
-                      onChange={(event) => {
-                        setBaseUrl(event.target.value);
-                        markConfigChanged();
-                      }}
-                      placeholder={BASE_URL_PLACEHOLDER}
-                      autoComplete="url"
-                      required
-                      disabled={Boolean(busy)}
-                    />
-                  </label>
-                  <label>
-                    <span>模型</span>
-                    <input
-                      aria-label="模型"
-                      value={model}
-                      onChange={(event) => {
-                        setModel(event.target.value);
-                        markConfigChanged();
-                      }}
-                      placeholder={DEFAULT_MODEL}
-                      autoComplete="off"
-                      required
-                      disabled={Boolean(busy)}
-                    />
-                  </label>
-
-                  <label>
-                    <span>API Key</span>
-                    <input
-                      type="password"
-                      value={apiKey}
-                      onChange={(event) => {
-                        setApiKey(event.target.value);
-                        markConfigChanged();
-                      }}
-                      placeholder={config.api_key_present ? "留空以继续使用已保存密钥" : "输入 API Key"}
-                      autoComplete="new-password"
-                      required={!config.api_key_present}
-                      disabled={Boolean(busy)}
-                    />
-                  </label>
-                  <div className="credential-status">
-                    {config.api_key_present ? <Check size={15} /> : <KeyRound size={15} />}
-                    <span>{config.api_key_present ? "API Key 已安全保存" : "API Key 尚未保存"}</span>
-                  </div>
-
-                  <details className="provider-advanced">
-                    <summary>高级设置</summary>
-                    <div className="provider-advanced-fields">
-                      <label>
-                        <span>接口协议</span>
-                        <select
-                          value={apiStyle}
-                          onChange={(event) => {
-                            setApiStyle(event.target.value as ProviderApiStyle);
-                            markConfigChanged();
-                          }}
-                          disabled={Boolean(busy)}
-                        >
-                          <option value="chat_completions">Chat Completions</option>
-                          <option value="responses">Responses</option>
-                        </select>
-                      </label>
-                      <label>
-                        <span>实时模型（可选）</span>
-                        <input
-                          value={realtimeModel}
-                          onChange={(event) => {
-                            setRealtimeModel(event.target.value);
-                            markConfigChanged();
-                          }}
-                          placeholder="留空则使用上方模型"
-                          autoComplete="off"
-                          disabled={Boolean(busy)}
-                        />
-                      </label>
-                    </div>
-                  </details>
-
-                  <p className="provider-settings-note">AI 仅接收会议文字，不上传录音。测试连接会发送一次最小请求，可能产生少量费用。</p>
-                  {error ? <p className="inline-error" role="alert">{error}</p> : null}
-                  {message ? <p className="inline-success" role="status">{message}</p> : null}
-
-                  {hasUsageData(costStats) ? (
-                    <div className="provider-usage-summary" aria-label="AI 用量">
-                      <strong>用量</strong>
-                      {periodTokenCount(costStats, "currentSession") !== null || typeof costStats?.currentSession === "number"
-                        ? <span>{costDisplay(costStats, "currentSession", "本次")}</span>
-                        : null}
-                      {periodTokenCount(costStats, "today") !== null || typeof costStats?.today === "number"
-                        ? <span>{costDisplay(costStats, "today", "今日")}</span>
-                        : null}
-                      {monthlyTokenCount(costStats) ? <span>本月 {formatTokenCount(monthlyTokenCount(costStats) ?? 0)} token</span> : null}
-                    </div>
-                  ) : null}
-
-                </form>
-              )}
-
-              <nav className="provider-project-links" aria-label="项目链接">
-                <span>项目链接</span>
-                <div>
-                  <a
-                    href={REPOSITORY_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(event) => void openExternalLink(event, REPOSITORY_URL)}
-                  >
-                    <Github size={14} /> GitHub 仓库 <ExternalLink size={12} />
-                  </a>
-                  <a
-                    href={BLOG_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(event) => void openExternalLink(event, BLOG_URL)}
-                  >
-                    <BookOpenText size={14} /> CSDN 博客 <ExternalLink size={12} />
-                  </a>
-                </div>
-              </nav>
-            </div>
-
-            {phase !== "unavailable" ? (
-              <footer className="provider-settings-actions">
-                {confirmingClear ? (
-                  <div className="provider-clear-confirm" role="alert">
-                    <span>确定移除已保存的 AI 配置？</span>
-                    <button type="button" onClick={() => setConfirmingClear(false)} disabled={Boolean(busy)}>取消</button>
-                    <button className="is-danger" type="button" onClick={() => void clear()} disabled={Boolean(busy)}>
-                      {busy === "clear" ? <LoaderCircle className="spin" size={14} /> : null}
-                      确认移除
-                    </button>
-                  </div>
-                ) : null}
-                <div className="provider-settings-action-row">
-                  {config.configured ? (
-                    <button className="danger-text-button" type="button" onClick={() => setConfirmingClear(true)} disabled={Boolean(busy) || confirmingClear}>
-                      <Trash2 size={15} />移除配置
-                    </button>
-                  ) : <span />}
-                  <button className="primary-button" type="submit" form="provider-config-panel" disabled={Boolean(busy)}>
-                    {busy === "save" ? <LoaderCircle className="spin" size={15} /> : null}
-                    {busy === "save" ? "正在测试" : "保存并测试"}
-                  </button>
-                </div>
-              </footer>
-            ) : null}
+            <ProviderBody panel={panel} />
+            {phase !== "unavailable" ? <ProviderActions panel={panel} /> : null}
           </section>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </>
   );

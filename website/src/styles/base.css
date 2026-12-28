@@ -4,7 +4,7 @@
 
 html {
   scroll-behavior: smooth;
-  scroll-padding-top: calc(var(--header-height) + 24px);
+  scroll-padding-top: calc(var(--header-height) + 16px);
 }
 
 body {
@@ -89,10 +89,6 @@ p {
   outline-offset: 3px;
 }
 
-[id] {
-  scroll-margin-top: calc(var(--header-height) + 24px);
-}
-
 #root {
   min-height: 100vh;
 }
@@ -119,7 +115,7 @@ p {
 }
 
 .section {
-  padding-block: 112px;
+  padding-block: 88px;
 }
 
 .section-heading {

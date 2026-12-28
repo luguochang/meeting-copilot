@@ -1,0 +1,61 @@
+.docs-guide .docs-content {
+  overflow-wrap: anywhere;
+}
+
+.docs-guide .docs-content a {
+  color: var(--color-primary-strong);
+  text-underline-offset: 3px;
+}
+
+.docs-guide .code-block code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.docs-guide .docs-steps p,
+.docs-guide .boundary-grid p,
+.docs-guide .faq-list details p {
+  font-size: 14px;
+}
+
+@media (max-width: 640px) {
+  .docs-guide .subpage-hero {
+    padding-block: 46px 38px;
+  }
+
+  .docs-guide .subpage-hero__actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .docs-guide .subpage-hero__actions .button {
+    padding-inline: 6px;
+    font-size: 14px;
+    gap: 5px;
+  }
+
+  .docs-guide .docs-layout {
+    gap: 38px;
+    padding-top: 32px;
+  }
+
+  .docs-guide .docs-sidebar__status {
+    display: none;
+  }
+
+  .docs-guide .code-block pre {
+    padding: 14px;
+  }
+
+  .docs-guide .docs-content h2 {
+    text-wrap: balance;
+  }
+}
+
+@media (max-width: 365px) {
+  .docs-guide .subpage-hero__actions {
+    grid-template-columns: 1fr;
+  }
+}

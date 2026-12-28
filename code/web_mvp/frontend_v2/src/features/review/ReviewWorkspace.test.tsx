@@ -1,10 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { MeetingAudioWithTracks } from "../../api/schema";
 import { createInitialMeetingState } from "../../domain/reducer";
 import type { MeetingViewState, ReviewJobStatus, TranscriptSegment } from "../../domain/events";
 import { ReviewWorkspace } from "./ReviewWorkspace";
 import { segmentDomId } from "../live-meeting/domIds";
+import baseStyles from "../../styles.css?raw";
+import reviewStyles from "../../styles/review-workspace.css?raw";
 
 function segment(sequence: number): TranscriptSegment {
   return {
@@ -45,6 +47,59 @@ async function openActions(state: MeetingViewState) {
 }
 
 describe("ReviewWorkspace", () => {
+  it("keeps the export menu aligned to the end of a wrapped row and the announcement one pixel wide", () => {
+    const styles = document.createElement("style");
+    styles.textContent = baseStyles + "\n" + reviewStyles;
+    document.head.append(styles);
+    try {
+      const { container } = render(
+        <ReviewWorkspace
+          state={endedState()}
+          onReloadTranscript={vi.fn()}
+          onReloadAudio={vi.fn()}
+          onExport={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+      const trigger = screen.getByRole("button", { name: "导出会议" });
+      fireEvent.click(trigger);
+      const menu = screen.getByRole("menu", { name: "导出格式" });
+      const anchor = trigger.parentElement!;
+      expect(anchor).toContainElement(menu);
+      expect(within(menu).getAllByRole("menuitem")).toHaveLength(3);
+      expect(getComputedStyle(anchor.parentElement!).flexWrap).toBe("wrap");
+      expect.soft(getComputedStyle(anchor).marginInlineStart).toBe("auto");
+
+      const announcement = container.querySelector<HTMLElement>('.sr-live[aria-live="polite"]')!;
+      expect(announcement).toHaveTextContent("没有可复盘的会议文字");
+      expect.soft(getComputedStyle(announcement).width).toBe("1px");
+    } finally {
+      styles.remove();
+    }
+  });
+
+  it("closes the export menu with Escape or an outside click and restores trigger focus", async () => {
+    const user = userEvent.setup();
+    render(
+      <ReviewWorkspace
+        state={endedState()}
+        onReloadTranscript={vi.fn()}
+        onReloadAudio={vi.fn()}
+        onExport={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "导出会议" });
+    await user.click(trigger);
+    expect(screen.getByRole("menu", { name: "导出格式" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "导出格式" })).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    await user.click(document.body);
+    expect(screen.queryByRole("menu", { name: "导出格式" })).toBeNull();
+  });
+
   it("falls back to an authenticated blob when direct audio metadata cannot load", async () => {
     const state = endedState();
     state.audioDetail = {
@@ -229,7 +284,8 @@ describe("ReviewWorkspace", () => {
     const panel = screen.getByRole("tabpanel");
     expect(panel).toHaveClass("review-tab-panel--transcript");
     expect(screen.getByText("2 个语义段落 · 3 条识别片段")).toBeVisible();
-    expect(screen.getAllByText("2 段已确认")).not.toHaveLength(0);
+    expect(screen.getByText("2 段已保存")).toBeVisible();
+    expect(screen.queryByText("2 段已确认")).not.toBeInTheDocument();
     expect(panel.querySelectorAll(".transcript-segment")).toHaveLength(2);
     expect(screen.getByText("已确认会议内容 1，已确认会议内容 2。")).toBeVisible();
     expect(screen.getByText("已确认会议内容 3。")).toBeVisible();
@@ -346,7 +402,7 @@ describe("ReviewWorkspace", () => {
 
   it.each([
     ["running", false, "会议纪要正在生成，完成后显示决策与行动项。"],
-    ["failed", false, "会议纪要生成失败，未能提取决策与行动项。"],
+    ["failed", false, "决策与行动项暂未生成，请从页面顶部重试会议纪要。"],
     ["failed", true, "识别语义质量不足，决策与行动项提取已暂停。"],
   ] as Array<[ReviewJobStatus, boolean, string]>) (
     "shows the actual %s minutes state in the actions tab",
@@ -380,7 +436,7 @@ describe("ReviewWorkspace", () => {
 
   it("distinguishes an unconfigured AI provider from an active retry", async () => {
     const state = endedState();
-    state.fullTranscript = [segment(1)];
+    state.fullTranscript = [{ ...segment(1), normalizedText: "" }];
     state.fullTranscriptState = "ready";
     state.reviewJobs = {
       minutes: {
@@ -414,10 +470,17 @@ describe("ReviewWorkspace", () => {
     await user.click(screen.getByRole("tab", { name: "复盘" }));
 
     expect(screen.getByText("会议纪要：等待配置 AI")).toBeVisible();
-    expect(screen.getByText("AI 尚未配置，会议文字和录音已保存；配置 AI 后会自动继续生成会后产物。")).toBeVisible();
-    expect(screen.getByText("AI 尚未配置，会议文字和录音已保存；配置 AI 后可重新生成会议纪要。")).toBeVisible();
-    expect(screen.getByText("AI 尚未配置，会议文字和录音已保存；配置 AI 后可重新生成分析建议。")).toBeVisible();
+    expect(screen.getByText("AI 尚未配置。配置 AI 后会继续生成会后产物。")).toBeVisible();
+    expect(screen.getByText("会议纪要尚未生成。")).toBeVisible();
+    expect(screen.getByText("分析建议尚未生成。")).toBeVisible();
     expect(screen.queryByText("会议纪要：正在重试")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "会议文字" }));
+    const transcriptHeading = screen.getByRole("heading", { name: "完整会议文字" });
+    expect(within(transcriptHeading.parentElement!).getByText("1 段已保存")).toBeVisible();
+    expect(screen.queryByText("1 段已确认")).not.toBeInTheDocument();
+    expect(screen.getByText("原始会议内容 1")).toBeVisible();
+    expect(document.getElementById(segmentDomId("segment-1"))).not.toBeNull();
   });
 
   it("does not claim review jobs are generating when no final transcript exists", () => {
@@ -448,4 +511,55 @@ describe("ReviewWorkspace", () => {
     expect(screen.getByText("本次没有形成可确认的会议文字，暂时没有可生成的分析建议。")).toBeVisible();
     expect(screen.queryByText("会议纪要正在生成，完成后会自动出现在这里。")).not.toBeInTheDocument();
   });
+});
+
+describe("delivery P0 review", () => {
+  it("shows only saved audio when zero words coexist with obsolete jobs", () => {
+    const state = endedState();
+    state.audio = { ...state.audio, status: "saved", durationMs: 1200 };
+    state.reviewJobs.index = { id: "old", meetingId: state.meetingId, kind: "index", status: "succeeded",
+      attempts: 1, maxAttempts: 3, errorClass: null, output: null, updatedAtMs: 1, completedAtMs: 1 };
+    render(<ReviewWorkspace state={state} onReloadTranscript={vi.fn()} onReloadAudio={vi.fn()} onExport={vi.fn()} />);
+    expect(screen.getByText("已保存录音，未识别到有效发言")).toBeVisible();
+    expect(screen.queryByText(/等待开始|^20%$|^处理中$/)).toBeNull();
+    expect(screen.getByRole("button", { name: "回放录音" })).toBeEnabled();
+  });
+
+  it("blocks source-ineligible retry and offers transcript verification", () => {
+    const state = endedState();
+    state.fullTranscript = [segment(1)];
+    state.reviewJobs.minutes = { id: "old", meetingId: state.meetingId, kind: "minutes", status: "failed",
+      attempts: 1, maxAttempts: 3, errorClass: "post_meeting_source_ineligible", retryable: false,
+      output: null, updatedAtMs: 1, completedAtMs: 1 };
+    render(<ReviewWorkspace state={state} onRetryReviewJob={vi.fn()} onReloadTranscript={vi.fn()}
+      onReloadAudio={vi.fn()} onExport={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /重试会议纪要|手动重新生成会议纪要/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "核对会议文字" }));
+    expect(screen.getByRole("tab", { name: /会议文字/ })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+it("delivery P0 retains a server recording gap when opening review in a new tab", () => {
+  const state = endedState();
+  state.audio = { ...state.audio, status: "partial_failure", durationMs: 6600 };
+  state.diagnostics = { recording_integrity: { confirmed_duration_ms: 6600, gaps: [{ start_ms: 6600, end_ms: 12520 }] } };
+  render(<ReviewWorkspace state={state} onReloadTranscript={vi.fn()} onReloadAudio={vi.fn()} onExport={vi.fn()} />);
+  expect(screen.getByText(/已确认保存时长：00:06.600.*00:06.600–00:12.520/)).toBeVisible();
+  expect(screen.queryByText(/录音已保存|^20%$/)).toBeNull();
+});
+
+it.each(["周五发布", "  "])("delivery P0 uses saved human text instead of a stale ASR blocker (%s)", (text) => {
+  const state = endedState();
+  state.fullTranscript = [segment(1)];
+  state.audio = { ...state.audio, status: "saved", durationMs: 1100 };
+  state.diagnostics = { formal_derivation_status: "suppressed_by_asr_semantic_quality" };
+  state.documents = { transcript: {
+    documentId: "draft", meetingId: state.meetingId, kind: "transcript", revision: 4, sourceRevision: 3,
+    contentJson: { segments: [{ text }] }, aiVersion: 1, userVersion: 1, source: "user_final",
+    dirtyState: "saved", updatedAtMs: 2,
+  } };
+  render(<ReviewWorkspace state={state} onRetryReviewJob={vi.fn()} onReloadTranscript={vi.fn()}
+    onReloadAudio={vi.fn()} onExport={vi.fn()} />);
+  if (text.trim()) expect(screen.getByRole("button", { name: "重新生成会议纪要" })).toBeEnabled();
+  else expect(screen.getByText("已保存录音，未识别到有效发言")).toBeVisible();
 });

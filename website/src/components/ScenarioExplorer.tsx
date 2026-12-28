@@ -1,78 +1,43 @@
 import { useState } from 'react'
-import { scenarios, type Scenario } from '../content/site'
+import { scenarios } from '../content/site'
 import { Icon } from './Icon'
+import { PreviewTabs } from './PreviewTabs'
 
 export function ScenarioExplorer() {
-  const [activeId, setActiveId] = useState<Scenario['id']>('architecture')
-  const activeScenario = scenarios.find((scenario) => scenario.id === activeId) || scenarios[0]
+  const [index, setIndex] = useState(0)
+  const scenario = scenarios[index]
 
   return (
-    <div className="scenario-explorer" data-reveal>
-      <div className="scenario-tabs" role="tablist" aria-label="技术会议场景">
-        {scenarios.map((scenario) => (
-          <button
-            key={scenario.id}
-            id={`scenario-tab-${scenario.id}`}
-            role="tab"
-            type="button"
-            aria-selected={activeId === scenario.id}
-            aria-controls="scenario-panel"
-            className={activeId === scenario.id ? 'is-active' : ''}
-            onClick={() => setActiveId(scenario.id)}
-          >
-            {scenario.label}
-          </button>
-        ))}
-      </div>
-
-      <div
-        className="scenario-panel"
-        id="scenario-panel"
-        role="tabpanel"
-        aria-labelledby={`scenario-tab-${activeScenario.id}`}
-      >
+    <div className="scenario-explorer">
+      <PreviewTabs name="scenario" className="scenario-tabs" label="会议场景"
+        items={scenarios} active={index} onSelect={setIndex} />
+      <div className="scenario-panel" id="scenario-panel" role="tabpanel" tabIndex={0}
+        aria-labelledby={`scenario-tab-${scenario.id}`}>
         <div className="scenario-panel__copy">
-          <span className="eyebrow">{activeScenario.label}</span>
-          <h3>{activeScenario.title}</h3>
-          <p>{activeScenario.description}</p>
+          <h3>{scenario.title}</h3>
+          <p>{scenario.description}</p>
           <ul>
-            {activeScenario.gaps.map((gap) => (
-              <li key={gap}>
-                <Icon name="circle-check" size={17} />
-                <span>{gap}</span>
-              </li>
+            {scenario.steps.map((step) => (
+              <li key={step}><Icon name="circle-check" size={17} />{step}</li>
             ))}
           </ul>
         </div>
-
-        <div className="scenario-evidence" key={activeScenario.id}>
+        <div className="scenario-evidence" key={scenario.id}>
           <div className="scenario-evidence__top">
-            <span>
-              <i /> 录音中
-            </span>
+            <span><Icon name="message-square-more" size={17} /> 询问 AI</span>
             <div className="mini-wave" aria-hidden="true">
-              {Array.from({ length: 18 }, (_, index) => (
-                <i key={index} />
-              ))}
+              {Array.from({ length: 18 }, (_, i) => <i key={i} />)}
             </div>
-            <time>00:42:16</time>
+            <span>对话示例</span>
           </div>
           <div className="scenario-evidence__question">
-            <span>现在最值得追问</span>
-            <strong>{activeScenario.question}</strong>
+            <span>回答</span>
+            <strong>{scenario.answer}</strong>
           </div>
-          <div className="scenario-evidence__source">
-            <Icon name="scan-search" size={18} />
-            <p>
-              <span>关联依据</span>
-              {activeScenario.evidence}
-            </p>
-          </div>
-          <div className="scenario-evidence__actions">
-            <button type="button">查看依据</button>
-            <button type="button">保留</button>
-            <button type="button">忽略</button>
-          </div>
+          <details className="scenario-evidence__source" open>
+            <summary><Icon name="scan-search" size={17} />{scenario.source}</summary>
+            <p>{scenario.evidence}</p>
+          </details>
         </div>
       </div>
     </div>

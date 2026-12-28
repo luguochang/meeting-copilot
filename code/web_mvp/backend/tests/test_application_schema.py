@@ -21,6 +21,25 @@ def _version(path: Path) -> int:
         return int(connection.execute("PRAGMA user_version").fetchone()[0])
 
 
+def test_memory_jobs_migration_preserves_v21_manual_memory_and_exclusion(tmp_path: Path) -> None:
+    from meeting_copilot_web_mvp.sqlite_schema import migrate_sqlite_schema
+    database = tmp_path / "memory-v21.db"
+    migrate_sqlite_schema(database, application_schema.APPLICATION_SCHEMA_MIGRATIONS[:21], current_version=21, max_supported_version=21)
+    with sqlite3.connect(database) as connection:
+        connection.execute("INSERT INTO user_memories(id,scope,scope_id,kind,memory_key,value,status,origin,fingerprint,created_at_ms,updated_at_ms) "
+                           "VALUES('manual','global','','preference','response_length','brief','active','user','original-hash',1,1)")
+        connection.execute("INSERT INTO memory_exclusions VALUES('deleted-original-hash',1)")
+        fingerprints = connection.execute("SELECT version,fingerprint FROM meeting_copilot_schema_migrations ORDER BY version").fetchall()
+    result = migrate_sqlite_schema(database, application_schema.APPLICATION_SCHEMA_MIGRATIONS[:22], current_version=22, max_supported_version=22)
+    assert result.applied_versions == (22,)
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT value,status,revision,reconciliation_job_id FROM user_memories WHERE id='manual'").fetchone() == ("brief", "active", 1, None)
+        assert connection.execute("SELECT fingerprint FROM memory_exclusions").fetchone()[0] == "deleted-original-hash"
+        assert connection.execute("SELECT version,fingerprint FROM meeting_copilot_schema_migrations WHERE version<=21 ORDER BY version").fetchall() == fingerprints
+        assert connection.execute("SELECT COUNT(*) FROM memory_reconcile_jobs").fetchone()[0] == 0
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def _objects(path: Path, object_type: str) -> set[str]:
     with sqlite3.connect(path) as connection:
         return {
@@ -39,7 +58,7 @@ def test_fresh_database_bootstraps_legacy_and_v2_schema(tmp_path: Path) -> None:
 
     assert result.source_version == 0
     assert result.final_version == APPLICATION_SCHEMA_VERSION
-    assert result.applied_versions == (1, 2, 3, 4, 5, 6)
+    assert result.applied_versions == tuple(range(1, APPLICATION_SCHEMA_VERSION + 1))
     assert result.backup_path is None
     assert _version(database_path) == APPLICATION_SCHEMA_VERSION
     assert {
@@ -64,6 +83,9 @@ def test_fresh_database_bootstraps_legacy_and_v2_schema(tmp_path: Path) -> None:
             "ask_messages",
             "meeting_notes",
             "meeting_note_evidence",
+            "intelligence_input_coverage",
+            "agent_work_items",
+            "agent_work_item_evidence",
     }.issubset(_objects(database_path, "table"))
     assert {
         "idx_llm_usage_timestamp",
@@ -73,9 +95,28 @@ def test_fresh_database_bootstraps_legacy_and_v2_schema(tmp_path: Path) -> None:
         "idx_recording_import_jobs_claim",
         "idx_recording_import_jobs_expired_lease",
         "idx_deletion_jobs_idempotency",
+            "idx_intelligence_input_coverage_status",
+            "idx_agent_work_items_state",
+            "idx_agent_work_items_decision",
+            "idx_agent_work_item_evidence_meeting",
     }.issubset(_objects(database_path, "index"))
     with sqlite3.connect(database_path) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert {"request_context_json"}.issubset(
+            {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
+        )
+        assert {"context_json", "input_context_json"}.issubset(
+            {row[1] for row in connection.execute("PRAGMA table_info(agent_work_items)")}
+        )
+        assert {"set_id", "active_version_id", "enabled"}.issubset(
+            {row[1] for row in connection.execute("PRAGMA table_info(meeting_attachments)")}
+        )
+        assert {
+            "material_sets", "meeting_attachments", "meeting_attachment_versions",
+            "meeting_attachment_spans", "meeting_attachment_jobs", "meeting_attachment_search",
+        }.issubset({row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )})
         migration_history = connection.execute(
             "SELECT version, name FROM meeting_copilot_schema_migrations ORDER BY version"
         ).fetchall()
@@ -83,10 +124,54 @@ def test_fresh_database_bootstraps_legacy_and_v2_schema(tmp_path: Path) -> None:
         (1, "create_legacy_repository_schema"),
         (2, "create_v2_application_schema"),
         (3, "add_native_pcm_source_ranges"),
-        (4, "add_meeting_ask_ai_workspace"),
-        (5, "add_meeting_notes"),
-        (6, "version_semantic_reading_blocks"),
+            (4, "add_meeting_ask_ai_workspace"),
+            (5, "add_meeting_notes"),
+            (6, "version_semantic_reading_blocks"),
+            (7, "add_realtime_intelligence_timing_chain"),
+            (8, "add_realtime_provider_circuit_state"),
+        (9, "add_intelligence_trigger_contract"),
+            (10, "add_intelligence_input_coverage"),
+            (11, "add_durable_pi_work_items"),
+            (12, "add_realtime_answer_copilot_fields"),
+        (13, "bind_answer_context_evidence_versions"),
+        (14, "add_local_project_knowledge_library"),
+        (15, "add_durable_knowledge_jobs"),
+        (16, "add_confirmed_project_outcomes"),
+        (17, "bind_live_document_evidence"),
+        (18, "allow_user_entities_before_audio"),
+        (19, "add_controlled_user_memory"),
+        (20, "link_versioned_notes_and_human_finals"),
+        (21, "add_explicit_project_reconciliation_jobs"),
+        (22, "add_source_bound_memory_reconciliation"),
+        (23, "add_explicit_project_preparation"),
+        (24, "add_explicit_historical_transcript_recovery"),
+        (25, "add_realtime_participation_context"),
+        (26, "add_meeting_material_sets"),
     ]
+
+
+def test_pre_audio_entity_migration_preserves_existing_facts_and_rejects_negative_sequence(tmp_path: Path) -> None:
+    from meeting_copilot_web_mvp.sqlite_schema import migrate_sqlite_schema
+
+    database = tmp_path / "before-audio.db"
+    migrate_sqlite_schema(database, application_schema.APPLICATION_SCHEMA_MIGRATIONS[:17], current_version=17, max_supported_version=17)
+    original = ("meeting", "fact", "decision_candidate", "confirmed", "原有决定", 0.91,
+                '{"segment_id":"segment"}', '["segment"]', "张先生", "下周", "措施", 1234, 4, 3, 8)
+    with sqlite3.connect(database) as connection:
+        connection.execute("INSERT INTO meeting_entities VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", original)
+    result = bootstrap_application_schema(database)
+    assert result.backup_path is not None
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT * FROM meeting_entities WHERE entity_id='fact'").fetchone() == original
+        connection.execute("INSERT INTO meeting_entities VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                           ("meeting", "before", "decision_candidate", "candidate", "资料事实", 1,
+                            "{}", "[]", None, None, None, 2345, 1, 0, 0))
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute("UPDATE meeting_entities SET first_seen_seq=-1 WHERE entity_id='before'")
+        assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    with sqlite3.connect(result.backup_path) as backup:
+        assert backup.execute("SELECT * FROM meeting_entities WHERE entity_id='fact'").fetchone() == original
 
 
 def test_existing_legacy_v1_database_is_backed_up_and_upgraded_without_data_loss(
@@ -105,7 +190,7 @@ def test_existing_legacy_v1_database_is_backed_up_and_upgraded_without_data_loss
 
     assert result.source_version == 1
     assert result.final_version == APPLICATION_SCHEMA_VERSION
-    assert result.applied_versions == (2, 3, 4, 5, 6)
+    assert result.applied_versions == tuple(range(2, APPLICATION_SCHEMA_VERSION + 1))
     assert result.backup_path is not None
     backup_stat = result.backup_path.stat()
     assert stat.S_ISREG(backup_stat.st_mode)
@@ -123,15 +208,50 @@ def test_existing_legacy_v1_database_is_backed_up_and_upgraded_without_data_loss
             '{"session_id":"preserve-me"}',
         )
         assert connection.execute("SELECT 1 FROM meeting_events").fetchone() is None
+        assert {"request_context_json"}.issubset(
+            {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
+        )
+        assert {"context_json", "input_context_json"}.issubset(
+            {row[1] for row in connection.execute("PRAGMA table_info(agent_work_items)")}
+        )
+        assert {"set_id", "active_version_id", "enabled"}.issubset(
+            {row[1] for row in connection.execute("PRAGMA table_info(meeting_attachments)")}
+        )
+        assert {
+            "material_sets", "meeting_attachments", "meeting_attachment_versions",
+            "meeting_attachment_spans", "meeting_attachment_jobs", "meeting_attachment_search",
+        }.issubset({row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )})
         assert connection.execute(
             "SELECT version, name FROM meeting_copilot_schema_migrations ORDER BY version"
         ).fetchall() == [
             (2, "create_v2_application_schema"),
                 (3, "add_native_pcm_source_ranges"),
-                (4, "add_meeting_ask_ai_workspace"),
-                (5, "add_meeting_notes"),
-                (6, "version_semantic_reading_blocks"),
-            ]
+                    (4, "add_meeting_ask_ai_workspace"),
+                    (5, "add_meeting_notes"),
+                    (6, "version_semantic_reading_blocks"),
+                    (7, "add_realtime_intelligence_timing_chain"),
+                    (8, "add_realtime_provider_circuit_state"),
+                    (9, "add_intelligence_trigger_contract"),
+                            (10, "add_intelligence_input_coverage"),
+                            (11, "add_durable_pi_work_items"),
+                            (12, "add_realtime_answer_copilot_fields"),
+            (13, "bind_answer_context_evidence_versions"),
+            (14, "add_local_project_knowledge_library"),
+            (15, "add_durable_knowledge_jobs"),
+            (16, "add_confirmed_project_outcomes"),
+            (17, "bind_live_document_evidence"),
+            (18, "allow_user_entities_before_audio"),
+            (19, "add_controlled_user_memory"),
+            (20, "link_versioned_notes_and_human_finals"),
+            (21, "add_explicit_project_reconciliation_jobs"),
+            (22, "add_source_bound_memory_reconciliation"),
+            (23, "add_explicit_project_preparation"),
+            (24, "add_explicit_historical_transcript_recovery"),
+            (25, "add_realtime_participation_context"),
+            (26, "add_meeting_material_sets"),
+                ]
 
 
 def test_failed_v2_migration_rolls_back_v1_database_and_retains_verified_backup(
@@ -203,7 +323,7 @@ def test_old_v2_partial_schema_at_version_zero_is_completed_and_preserved(tmp_pa
     result = bootstrap_application_schema(database_path)
 
     assert result.source_version == 0
-    assert result.applied_versions == (1, 2, 3, 4, 5, 6)
+    assert result.applied_versions == tuple(range(1, APPLICATION_SCHEMA_VERSION + 1))
     with sqlite3.connect(database_path) as connection:
         meeting_columns = {row[1] for row in connection.execute("PRAGMA table_info(meetings)").fetchall()}
         entity_columns = {row[1] for row in connection.execute("PRAGMA table_info(meeting_entities)").fetchall()}
@@ -281,7 +401,7 @@ def test_safe_schema_migration_report_excludes_database_and_backup_paths(tmp_pat
         "storage": "sqlite",
         "source_version": 1,
         "final_version": APPLICATION_SCHEMA_VERSION,
-        "applied_versions": [2, 3, 4, 5, 6],
+        "applied_versions": list(range(2, APPLICATION_SCHEMA_VERSION + 1)),
         "migrated": True,
         "backup_created": True,
     }
@@ -406,7 +526,7 @@ def test_concurrent_bootstrap_is_serialized_and_idempotent(tmp_path: Path) -> No
     with ThreadPoolExecutor(max_workers=6) as executor:
         results = list(executor.map(lambda _: bootstrap(), range(6)))
 
-    assert results.count((APPLICATION_SCHEMA_VERSION, (1, 2, 3, 4, 5, 6))) == 1
+    assert results.count((APPLICATION_SCHEMA_VERSION, tuple(range(1, APPLICATION_SCHEMA_VERSION + 1)))) == 1
     assert results.count((APPLICATION_SCHEMA_VERSION, ())) == 5
     with sqlite3.connect(database_path) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
@@ -448,7 +568,7 @@ def test_v3_migration_preserves_v2_audio_chunks_and_adds_nullable_source_ranges(
     result = bootstrap_application_schema(database_path)
 
     assert result.source_version == 2
-    assert result.applied_versions == (3, 4, 5, 6)
+    assert result.applied_versions == tuple(range(3, APPLICATION_SCHEMA_VERSION + 1))
     with sqlite3.connect(database_path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(audio_chunks)")}
         assert {
@@ -463,3 +583,117 @@ def test_v3_migration_preserves_v2_audio_chunks_and_adds_nullable_source_ranges(
             "FROM audio_chunks WHERE meeting_id = ?",
             ("legacy-browser-audio",),
         ).fetchone() == (None, None, None, None)
+
+
+def test_v7_migration_preserves_existing_jobs_and_leaves_new_timing_nullable(
+    tmp_path: Path,
+) -> None:
+    """Upgrade a real v6 database without fabricating timing provenance."""
+
+    database_path = tmp_path / "v6-with-job.db"
+    application_schema.migrate_sqlite_schema(
+        database_path,
+        application_schema.APPLICATION_SCHEMA_MIGRATIONS[:6],
+        current_version=6,
+        max_supported_version=6,
+    )
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            "INSERT INTO meetings ("
+            "id, state, title, started_at_ms, latest_seq, revision, created_at_ms, updated_at_ms"
+            ") VALUES (?, 'live', ?, ?, ?, ?, ?, ?)",
+            ("legacy-timing-meeting", "Keep this meeting", 100, 1, 1, 100, 100),
+        )
+        connection.execute(
+            "INSERT INTO transcript_segments ("
+            "meeting_id, segment_id, final_id, transcript_seq, text, normalized_text, "
+            "evidence_hash, created_at_ms, updated_at_ms"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "legacy-timing-meeting",
+                "legacy-timing-segment",
+                "legacy-timing-final",
+                1,
+                "旧版本已持久化的文字",
+                "旧版本已持久化的文字",
+                "legacy-evidence-hash",
+                100,
+                100,
+            ),
+        )
+        connection.execute(
+            "INSERT INTO jobs ("
+            "id, meeting_id, kind, status, priority, input_transcript_seq, input_version, "
+            "evidence_segment_id, evidence_hash, idempotency_key, attempts, max_attempts, "
+            "next_attempt_at_ms, created_at_ms, updated_at_ms"
+            ") VALUES (?, ?, 'intelligence', 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "legacy-timing-job",
+                "legacy-timing-meeting",
+                90,
+                1,
+                1,
+                "legacy-timing-segment",
+                "legacy-evidence-hash",
+                "legacy-timing-idempotency",
+                0,
+                3,
+                500,
+                100,
+                100,
+            ),
+        )
+        assert connection.execute("PRAGMA user_version").fetchone() == (6,)
+        assert {
+            row[1] for row in connection.execute("PRAGMA table_info(jobs)").fetchall()
+        }.isdisjoint(
+            {
+                "final_committed_at_ms",
+                "job_started_at_ms",
+                "decision_completed_at_ms",
+                "projected_at_ms",
+            }
+        )
+
+    result = bootstrap_application_schema(database_path)
+
+    assert result.source_version == 6
+    assert result.final_version == APPLICATION_SCHEMA_VERSION
+    assert result.applied_versions == tuple(range(7, APPLICATION_SCHEMA_VERSION + 1))
+    with sqlite3.connect(database_path) as connection:
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(jobs)").fetchall()
+        }
+        assert {
+            "final_committed_at_ms",
+            "job_started_at_ms",
+            "decision_completed_at_ms",
+            "projected_at_ms",
+        } <= columns
+        assert connection.execute(
+            "SELECT meeting_id, kind, status, priority, input_transcript_seq, input_version, "
+            "evidence_segment_id, evidence_hash, idempotency_key, attempts, max_attempts, "
+            "next_attempt_at_ms, created_at_ms, updated_at_ms, final_committed_at_ms, "
+            "job_started_at_ms, decision_completed_at_ms, projected_at_ms "
+            "FROM jobs WHERE id = ?",
+            ("legacy-timing-job",),
+        ).fetchone() == (
+            "legacy-timing-meeting",
+            "intelligence",
+            "pending",
+            90,
+            1,
+            1,
+            "legacy-timing-segment",
+            "legacy-evidence-hash",
+            "legacy-timing-idempotency",
+            0,
+            3,
+            500,
+            100,
+            100,
+            None,
+            None,
+            None,
+            None,
+        )
