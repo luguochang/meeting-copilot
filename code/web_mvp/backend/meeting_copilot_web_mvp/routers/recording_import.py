@@ -9,13 +9,30 @@ from fastapi.responses import FileResponse
 
 from meeting_copilot_web_mvp import asr_refiner, asr_resource_guard, batch_transcribe
 
+from ..services import file_asr_profile, sherpa_batch_transcribe
+
+
+def _light_readiness(batch: dict, suffix: str) -> dict[str, str]:
+    provider = batch["provider"]
+    if not batch["available"]:
+        return {"state": "unavailable", "provider": provider, "reason": batch["status"],
+                "message": sherpa_batch_transcribe.MISSING_MODEL_MESSAGE}
+    if not batch["formats"][suffix]["available"]:
+        return {"state": "unavailable", "provider": provider, "reason": "converter_missing",
+                "message": f"本机缺少转换 {suffix.upper()} 文件所需的 FFmpeg。"}
+    return {"state": "ready", "provider": provider, "reason": "file_asr_ready",
+            "message": "本地轻量语音模型已就绪，可导入录音。"}
+
 
 class RecordingImportMixin:
     def get_recording_import_readiness(self, extension: str) -> dict[str, str]:
         suffix = extension.lower().removeprefix(".")
         if suffix not in {"wav", "mp3", "m4a", "aac", "flac", "mp4", "mov"}:
             raise HTTPException(status_code=422, detail="不支持此导入格式。")
-        batch = batch_transcribe.capability_status()
+        with file_asr_profile.workspace(self.data_dir_path):
+            batch = batch_transcribe.capability_status()
+        if batch.get("provider") == sherpa_batch_transcribe.PROVIDER:
+            return _light_readiness(batch, suffix)
         warm = False
         if not batch["available"]:
             if asr_refiner.refinement_capability().get("status") != "ready":

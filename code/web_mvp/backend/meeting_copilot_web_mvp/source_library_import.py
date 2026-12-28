@@ -66,9 +66,11 @@ class SourceLibraryImporter:
             document = library.get_document(binding[0])
             if document["status"] in {"deleted", "disabled"}:
                 raise LibrarySourceError("linked_document_unavailable")
-            existing = library._conn.execute("SELECT library_version_id FROM knowledge_source_versions WHERE document_id=? "
-                                             "AND source_kind=? AND source_id=? AND source_version=? AND source_hash=? "
-                                             "ORDER BY created_at_ms,library_version_id LIMIT 1",
+            # Later manual edits inherit the original source timestamp. Prefer its earliest library copy.
+            existing = library._conn.execute("SELECT s.library_version_id FROM knowledge_source_versions s "
+                                             "JOIN knowledge_versions v ON v.id=s.library_version_id WHERE s.document_id=? "
+                                             "AND s.source_kind=? AND s.source_id=? AND s.source_version=? AND s.source_hash=? "
+                                             "ORDER BY v.number LIMIT 1",
                                              (document["id"], kind, source_id, snapshot["source_version"], snapshot["source_hash"])).fetchone()
             if existing is not None:
                 return {"document": document, "version": library.get_version(document["id"], existing[0]),

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
+import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -74,12 +77,109 @@ DEFAULT_SHERPA_MODEL = ASR_RUNTIME_DIR / "models" / "sherpa-onnx"
 ONLINE_MODEL_NAME = "speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-online"
 
 
-def sherpa_xasr_paths() -> tuple[Path, Path, Path]:
-    """Explicit source installation, independent of evaluation artifacts."""
+SHERPA_MODEL_FOLDER = "sherpa-xasr-960"
+SHERPA_MODEL_ENV = "MEETING_COPILOT_SHERPA_MODEL_DIR"
+_LAUNCH_DEFAULT = "MEETING_COPILOT_SHERPA_LAUNCH_DEFAULT"
+
+
+def runtime_config_path(data_dir: Path | None = None, *, environ=None) -> Path:
+    env = os.environ if environ is None else environ
+    explicit = env.get("MEETING_COPILOT_RUNTIME_CONFIG", "").strip()
+    data = data_dir or resolve_data_root(environ=env)
+    path = Path(explicit) if explicit else Path(data) / "runtime_config.json"
+    return path.expanduser().absolute()
+
+
+def read_runtime_config(data_dir: Path | None = None, *, environ=None) -> dict:
+    path = runtime_config_path(data_dir, environ=environ)
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("本地运行配置无法解析，请检查 runtime_config.json。") from exc
+    if not isinstance(settings, dict) or not isinstance(settings.get("models_dir", ""), str):
+        raise ValueError("本地运行配置格式错误，请检查模型目录设置。")
+    return settings
+
+
+def write_runtime_config(data_dir: Path, models_dir: Path) -> dict:
+    """Preserve unrelated runtime settings and never expose a partial JSON file."""
+    path = runtime_config_path(data_dir)
+    if path.is_symlink():
+        raise ValueError("运行配置不能是符号链接。")
+    settings = read_runtime_config(data_dir)
+    settings.update(models_dir=str(Path(models_dir).expanduser().resolve()), updated_at_ms=time.time_ns() // 1_000_000)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".runtime-", delete=False) as tmp:
+        temporary = Path(tmp.name)
+    try:
+        with temporary.open("w", encoding="utf-8") as output:
+            json.dump(settings, output, ensure_ascii=False, indent=2)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return settings
+
+
+def sherpa_dir_locked(*, environ=None) -> bool:
+    env = os.environ if environ is None else environ
+    path = env.get(SHERPA_MODEL_ENV, "").strip()
+    return bool(path and path != env.get(_LAUNCH_DEFAULT))
+
+
+def sherpa_model_path(data_dir: Path | None = None, *, environ=None) -> Path:
+    env = os.environ if environ is None else environ
+    if sherpa_dir_locked(environ=env):
+        return Path(env[SHERPA_MODEL_ENV].strip()).expanduser().absolute()
+    try:
+        root = read_runtime_config(data_dir, environ=env).get("models_dir", "").strip()
+        if root and Path(root).expanduser().is_absolute():
+            return Path(root).expanduser().resolve() / SHERPA_MODEL_FOLDER
+    except (ValueError, OSError, RuntimeError):
+        # Broken settings must not take down health or history. The settings API
+        # reads the config strictly before allowing any installation or write.
+        pass
+    if env.get(_LAUNCH_DEFAULT):
+        return Path(env[_LAUNCH_DEFAULT])
+    return DEFAULT_WEB_MODEL_ROOT / SHERPA_MODEL_FOLDER
+
+
+def apply_sherpa_launch_default(env: dict[str, str], model_root: Path) -> None:
+    """Distinguish a launcher hint from a user override in the child process."""
+    if not env.get(SHERPA_MODEL_ENV, "").strip():
+        default = str(model_root / SHERPA_MODEL_FOLDER)
+        env[SHERPA_MODEL_ENV] = env[_LAUNCH_DEFAULT] = default
+
+
+def profile_model_path(model_root: Path, data_dir: Path, name: str) -> Path:
+    """CLI verification and the worker must inspect the same installation."""
+    if name != SHERPA_MODEL_FOLDER:
+        return model_root / name
+    env = dict(os.environ)
+    apply_sherpa_launch_default(env, model_root)
+    return sherpa_model_path(data_dir, environ=env)
+
+
+def frontend_dist() -> Path:
+    source = Path(__file__).resolve().parents[2] / "frontend_v2" / "dist"
+    return configured_local_path("MEETING_COPILOT_FRONTEND_DIST", source)
+
+
+def sherpa_python(default: Path | None = None) -> Path:
+    source = default or venv_python_path(ASR_RUNTIME_DIR / ".venv-sherpa")
+    return configured_local_path("MEETING_COPILOT_SHERPA_PYTHON", source)
+
+
+def sherpa_xasr_paths(data_dir: Path | None = None) -> tuple[Path, Path, Path]:
+    """Source defaults or the portable launcher's explicitly paired interpreter and worker."""
+    worker = ASR_RUNTIME_DIR / "scripts" / "sherpa_onnx_stream_worker.py"
     return (
-        configured_local_path("MEETING_COPILOT_SHERPA_PYTHON", venv_python_path(ASR_RUNTIME_DIR / ".venv-sherpa")),
-        ASR_RUNTIME_DIR / "scripts" / "sherpa_onnx_stream_worker.py",
-        configured_local_path("MEETING_COPILOT_SHERPA_MODEL_DIR", DEFAULT_WEB_MODEL_ROOT / "sherpa-xasr-960"),
+        sherpa_python(),
+        configured_local_path("MEETING_COPILOT_SHERPA_WORKER", worker),
+        sherpa_model_path(data_dir),
     )
 
 
@@ -211,6 +311,8 @@ __all__ = [
     "ONLINE_MODEL_NAME",
     "source_online_model",
     "configured_local_path",
+    "frontend_dist",
+    "sherpa_python",
     "workbench_data_root",
     "staged_model_root",
     "ModelDirectories",

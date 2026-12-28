@@ -10,8 +10,14 @@ from .model_verification import FUNASR_ONLINE_FILES, SHERPA_XASR_FILES, verify_m
 from .runtime_config import _funasr_process_environment, _funasr_worker_command, _resolve_funasr_runtime
 
 SHERPA = "sherpa_xasr_960"
+SHERPA_XASR_VERSION = "x-asr-960ms-int8-2026-06-05"
 FUNASR = "funasr_pytorch"
 ENGINES = (SHERPA, FUNASR)
+
+
+def legacy_funasr_visible(environ=None) -> bool:
+    env = os.environ if environ is None else environ
+    return env.get("MEETING_COPILOT_ENABLE_LEGACY_FUNASR") == "1"
 
 
 class EngineError(RuntimeError):
@@ -77,9 +83,9 @@ def _funasr_config():
     return runtime
 
 
-def engine_spec(name: str) -> EngineSpec:
+def engine_spec(name: str, data_dir: Path | None = None) -> EngineSpec:
     if name == SHERPA:
-        return EngineSpec(name, SHERPA, "x-asr-960ms-int8-2026-06-05", *sherpa_xasr_paths(),
+        return EngineSpec(name, SHERPA, SHERPA_XASR_VERSION, *sherpa_xasr_paths(data_dir),
                           SHERPA_XASR_FILES, supports_punctuation=True, supports_hotwords=False)
     if name == FUNASR:
         runtime = _funasr_config()

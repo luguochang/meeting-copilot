@@ -333,6 +333,7 @@ class IntelligenceEvidenceMixin:
                 document_query,
                 memory_scene=run.evidence.preparation.preset_id if run.evidence.preparation is not None else "general",
                 include_attachments=True,
+                include_fallback=False,
             )
             if self.knowledge_repository is not None
             else []

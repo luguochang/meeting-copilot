@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { KnowledgeCitationBadges, CitationQuote } from "./KnowledgeCitationBadges";
 import type { KnowledgeApi } from "../../api/knowledge";
 import { isTranscriptEvidence } from "../../api/sourceEvidence";
 import { formatTranscriptOffset } from "../../domain/formatTranscriptOffset";
@@ -9,9 +10,9 @@ function historicalAttachmentNotice(reason?: string): string {
   if (reason === "attachment_scope_or_version_changed") return "这一版附件的使用范围或版本已变化；当前打开的是历史原文，仅供核对，不作为当前建议的依据。";
   return "这一版附件已不用于当前建议；正在打开历史原文供核对。";
 }
-export function SourceEvidenceList({ evidence, api, meetingId, onTranscript, onDocument, stale = false }: {
+export function SourceEvidenceList({ evidence, api, meetingId, onTranscript, onDocument, stale = false, showBadges = false }: {
   evidence: AskAiEvidence[]; api?: KnowledgeApi; meetingId: string; onTranscript: (segmentId: string) => void;
-  onDocument?: (value: DocumentSourceEvidence, sourceMeetingId?: string) => void; stale?: boolean;
+  onDocument?: (value: DocumentSourceEvidence, sourceMeetingId?: string) => void; stale?: boolean; showBadges?: boolean;
 }) {
   const [error, setError] = useState<string | null>(null); const [checking, setChecking] = useState<string | null>(null);
   const open = async (value: DocumentSourceEvidence) => {
@@ -36,7 +37,29 @@ export function SourceEvidenceList({ evidence, api, meetingId, onTranscript, onD
     finally { setChecking(null); }
   };
   if (!evidence.length) return null;
-  return <section className="typed-source-list" aria-label="回答来源"><details><summary>查看全部依据 · {evidence.length} 条</summary>{evidence.map((item, index) => isTranscriptEvidence(item)
-    ? <button type="button" key={`transcript:${item.segmentId}:${index}`} title={item.quote} onClick={() => onTranscript(item.segmentId)}>会议原话 {index + 1}{item.startMs !== null ? ` · ${formatTranscriptOffset(item.startMs)}` : ""}{item.revision ? ` · 第 ${item.revision} 版` : ""}<small>{item.quote}</small></button>
-    : <button type="button" key={`${item.sourceType}:${item.sourceId}:${index}`} title={item.quote} disabled={checking !== null} onClick={() => void open(item)}>{checking === item.sourceId ? "正在核对来源…" : `${item.sourceType === "meeting_attachment" ? "本场附件" : "资料"} · ${item.title} · 第 ${item.version} 版 · ${locatorLabel(item.locator)}`}<small>{item.quote}</small></button>)}</details>{error ? <p role="alert" className="inline-error">{error}</p> : null}</section>;
+  return <section className="typed-source-list" aria-label="回答来源">
+    {showBadges && <KnowledgeCitationBadges evidence={evidence} stale={stale} />}
+    <details>
+      <summary>查看全部依据 · {evidence.length} 条</summary>
+      {evidence.map((item, index) => {
+        if (isTranscriptEvidence(item)) return (
+          <button type="button" key={`transcript:${item.segmentId}:${index}`} title={item.quote} onClick={() => onTranscript(item.segmentId)}>
+            会议原话 {index + 1}{item.startMs !== null ? ` · ${formatTranscriptOffset(item.startMs)}` : ""}{item.revision ? ` · 第 ${item.revision} 版` : ""}
+            <small>{item.quote}</small>
+          </button>
+        );
+        const key = `${item.sourceType}:${item.sourceId}:${index}`;
+        if (item.sourceType === "project_state" || (item.sourceType === "document" &&
+            (item.retrievalMode === "document_summary" || item.locator.type === "document_summary"))) {
+          return <div className="knowledge-citation-quote" key={key}><CitationQuote item={item} stale={stale} /></div>;
+        }
+        const kind = item.sourceType === "meeting_attachment" ? "本场附件" : "资料";
+        return <button type="button" key={key} title={item.quote} disabled={checking !== null} onClick={() => void open(item)}>
+          {checking === item.sourceId ? "正在核对来源…" : `${kind} · ${item.title} · 第 ${item.version} 版 · ${locatorLabel(item.locator)}`}
+          <small>{item.quote}</small>
+        </button>;
+      })}
+    </details>
+    {error ? <p role="alert" className="inline-error">{error}</p> : null}
+  </section>;
 }

@@ -404,6 +404,15 @@
   overflow-wrap: anywhere;
 }
 
+/* The library places memory in its second column. The live rail has only one. */
+.meeting-context-panel > .memory-panel {
+  grid-column: 1;
+}
+
+.meeting-context-panel > * {
+  min-width: 0;
+}
+
 .meeting-context-panel .knowledge-scope-documents label {
   display: flex;
   align-items: flex-start;
@@ -622,5 +631,153 @@
 
   .capture-health-summary small {
     display: none;
+  }
+}
+/* A local project snapshot in both the setup dialog and the live context rail. */
+.project-briefing-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  min-width: 0;
+  padding: 14px;
+  background: var(--tt-surface-subtle);
+  border-radius: 14px;
+  color: var(--tt-ink-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.preflight-optional-settings .project-briefing-card {
+  margin-block: 12px;
+  background: #fff;
+}
+
+.project-briefing-card h4,
+.project-briefing-card strong {
+  color: var(--tt-ink);
+  font-weight: 600;
+}
+
+.project-briefing-card h4 {
+  font-size: 15px;
+  margin: 0;
+}
+
+.project-briefing-card .briefing-last-meeting p {
+  margin: 4px 0 0;
+  color: var(--tt-ink-secondary);
+  font: inherit;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.project-briefing-card ul {
+  display: grid;
+  margin: 4px 0 0;
+  padding-left: 18px;
+  gap: 6px;
+}
+
+.project-briefing-card li::marker {
+  color: var(--tt-accent);
+}
+
+.project-briefing-card small {
+  display: block;
+  color: var(--tt-ink-muted);
+  font-size: 12px;
+}
+
+.project-briefing-card .briefing-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  border-top: 1px solid var(--tt-line);
+  padding-top: 8px;
+}
+
+.project-briefing-card .briefing-counts span + span {
+  color: var(--tt-warning);
+}
+
+.project-briefing-card button {
+  color: var(--tt-accent);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* Each badge can occupy a whole row. A long title never squeezes its neighbor. */
+.knowledge-citation-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+.typed-source-list .knowledge-citation-badges button {
+  flex: none;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  padding: 5px 10px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  color: #005fbe;
+  background: var(--tt-accent-soft);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.45;
+}
+
+.typed-source-list .knowledge-citation-badges button:hover {
+  border-color: var(--tt-accent-border);
+}
+
+.typed-source-list .knowledge-citation-badges button[aria-expanded="true"] {
+  background: var(--tt-accent);
+  color: var(--tt-bg);
+}
+
+.typed-source-list .knowledge-citation-quote {
+  background: var(--tt-surface-subtle);
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  margin-block: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+
+.knowledge-citation-quote blockquote {
+  margin: 4px 0 0;
+  max-height: 12em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 600px) {
+  .ask-ai-panel .ask-ai-input-row textarea:not(:focus):placeholder-shown {
+    height: 42px;
+    min-height: 42px;
+  }
+
+  .ask-ai-panel .recent-context-strip:has(.recent-context-strip__empty) {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .ask-ai-panel .recent-context-strip:has(.recent-context-strip__empty) > button {
+    width: auto;
+    gap: 4px;
   }
 }

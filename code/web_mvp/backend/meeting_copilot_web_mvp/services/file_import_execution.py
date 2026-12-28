@@ -15,6 +15,7 @@ from meeting_copilot_web_mvp.asr_semantic_quality import (
 )
 from meeting_copilot_web_mvp.transcript_normalizer import normalize as _normalize_text
 
+from . import file_asr_profile, sherpa_batch_transcribe
 from .live_history import _post_meeting_asr_profile
 
 
@@ -92,6 +93,10 @@ class FileImportExecutionMixin:
         return normalized_text, provider, live_events
 
     async def _execute_recording_import_job(self, job: dict[str, Any]) -> None:
+        with file_asr_profile.workspace(self.data_dir_path):
+            await self._execute_in_workspace(job)
+
+    async def _execute_in_workspace(self, job: dict[str, Any]) -> None:
         if self.v2_persistence is None or self.data_dir_path is None:
             raise RuntimeError("recording import runtime requires persistent storage")
         job_id = str(job["id"])
@@ -116,7 +121,7 @@ class FileImportExecutionMixin:
                 canonical_path = await self._normalize_missing_import_wav(job_id, source_path)
             managed_root = self.data_dir_path.resolve()
             canonical_path = canonical_path.resolve()
-            audio_asset = await self._register_imported_wav_and_transcript(
+            segments = await self._register_imported_wav_and_transcript(
                 managed_root,
                 canonical_path,
                 meeting_id,
@@ -125,7 +130,7 @@ class FileImportExecutionMixin:
                 asr_report,
             )
 
-            await self._commit_and_complete_file_import(job_id, normalized_text, audio_asset, meeting_id)
+            await self._commit_and_complete_file_import(job_id, segments, meeting_id)
         finally:
             playback_path = audio_assets.safe_audio_path(
                 self.data_dir_path,
@@ -143,9 +148,10 @@ class FileImportExecutionMixin:
         source_size = await asyncio.to_thread(lambda: source_path.stat().st_size)
         if source_size <= 0 or source_size != int(job["file_size_bytes"]):
             raise ValueError("managed import source is missing, empty, or incomplete")
-        batch_available = batch_transcribe.is_available()
-        refiner_available = asr_refiner.refinement_capability().get("status") == "ready"
-        if not batch_available and not refiner_available:
+        batch_available, provider = await asyncio.to_thread(batch_transcribe.inspect_file_asr, self.data_dir_path)
+        if not batch_available and (
+            provider == sherpa_batch_transcribe.PROVIDER or asr_refiner.refinement_capability().get("status") != "ready"
+        ):
             raise self._FileAsrComponentMissing("local file ASR component is unavailable")
 
         await self._update_recording_import_stage(
@@ -261,27 +267,36 @@ class FileImportExecutionMixin:
             started_at_ms=int(meeting.get("started_at_ms") or time.time_ns() // 1_000_000),
             now_ms=time.time_ns() // 1_000_000,
         )
+        segments = self._timed_segments(asr_report, normalized_text, int(audio_asset["duration_ms"] or 0))
         await asyncio.to_thread(
             self._upsert_import_asr_live_record,
             meeting_id=meeting_id,
-            transcript_segments=self._split_import_transcript_segments(
-                normalized_text,
-                duration_ms=int(audio_asset["duration_ms"] or 0),
-            ),
+            transcript_segments=segments,
             asr_report=asr_report,
             audio_asset=audio_asset,
         )
-        return audio_asset
+        return segments
 
-    async def _commit_and_complete_file_import(self, job_id, normalized_text, audio_asset, meeting_id):
+    def _timed_segments(self, report, text, duration_ms):
+        if report.get("provider") != sherpa_batch_transcribe.PROVIDER:
+            return self._split_import_transcript_segments(text, duration_ms=duration_ms)
+        result = []
+        for block in report["segments"]:
+            start = block["start_ms"]
+            for part in self._split_import_transcript_segments(
+                _normalize_text(block["text"]), duration_ms=block["end_ms"] - start,
+            ):
+                part["segment_id"] = f"import_seg_{len(result) + 1:04d}"
+                part["start_ms"] += start
+                part["end_ms"] += start
+                result.append(part)
+        return result
+
+    async def _commit_and_complete_file_import(self, job_id, transcript_segments, meeting_id):
         await self._update_recording_import_stage(
             job_id=job_id,
             stage="correcting",
             progress=70,
-        )
-        transcript_segments = self._split_import_transcript_segments(
-            normalized_text,
-            duration_ms=int(audio_asset["duration_ms"] or 0),
         )
         for transcript_segment in transcript_segments:
             self._commit_v2_final(

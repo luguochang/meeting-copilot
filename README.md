@@ -1,289 +1,134 @@
-# 言迹 Talktrace · 让你更有准备地参与讨论
+# 言迹 Talktrace · Windows v1.1.0
 
-**本地实时转写 + Pi 参会教练 + 可复用的会议资料。**
+**本地免费实时转写 · 录音导入 · 可选 AI 校对与纪要 · 轻量 SQLite 项目资料库闭环**
 
-开会时听到了问题，却一时想不到该问什么？言迹把正在讨论的内容与本次授权资料放在一起，帮助你找到值得追问的条件、可比较的方案，以及适合当场说出口的回应。会议结束后，再把核对过的文稿、决策和资料留给下一次讨论。
+[官网](https://talktrace.codexai.club/) · [使用指南](https://talktrace.codexai.club/docs) · [更新日志](https://talktrace.codexai.club/changelog) · [GitHub](https://github.com/luguochang/meeting-copilot) · [反馈问题](https://github.com/luguochang/meeting-copilot/issues)
 
-> **这是 `feat/pi-realtime-coach-agent-loop` 分支的说明。** Pi 教练、资料复用和新版网页流程在本分支继续迭代，尚未合并到 [main](https://github.com/luguochang/meeting-copilot/tree/main)。当前使用 **Windows 本机单用户网页版**；浏览器即可操作，暂不提供这一版的客户端安装包。
+- **约 74 MB** · Windows x64 便携 ZIP，内置运行环境，解压即用，无需 PyTorch、Node.js 或向量数据库。
+- **约 128 MB** · 按需安装免费本地语音模型 `X-ASR 960ms INT8`，实时转写与 WAV / MP3 / M4A 导入共用。
+- **闲置 < 100 MB** · 会中约 600 MB，会后自动释放语音模型，8 GB 内存轻薄本可用。
+- **默认 100% 本地** · 录音、转写和项目资料留在自己的电脑。本地转写无需密钥。
 
-[能帮你做什么](#features) · [一场会议怎么用](#workflow) · [Pi 如何工作](#pi-agent) · [Windows 快速启动](#windows-快速启动) · [配置与机器要求](#configuration) · [常见问题](#faq)
+## Windows 3 分钟上手（下载即用）
 
-![言迹会议工作台：会议列表与主要入口](docs/assets/web-delivery-20261011/overview.jpg)
+[**下载 Windows 便携版 ZIP · v1.1.0**](https://github.com/luguochang/meeting-copilot/releases/download/v1.1.0/talktrace-web-v1.1.0-win-x64.zip)　[下载校验文件 .sha256](https://github.com/luguochang/meeting-copilot/releases/download/v1.1.0/talktrace-web-v1.1.0-win-x64.zip.sha256)
 
-*本页截图使用隔离的公开演示资料，展示真实界面与入口，不代表真实收音或建议质量验收通过。*
-
-<a id="features"></a>
-## 能帮你做什么
-
-### 在会上，不只记下内容，还能参与讨论
-
-左侧保留会议正文，右侧给你三个直接可用的参与入口：
-
-| 你此刻的需要 | 使用入口 | 帮助方向 |
-| --- | --- | --- |
-| 不知道接下来该问什么 | **我可以问什么** | 寻找待确认条件、遗漏的约束和验收边界 |
-| 大家很快同意了一个方案 | **还有什么方案** | 比较替代路径、成本与取舍，补充专业视角 |
-| 有想法，但不知道怎么表达 | **帮我组织回应** | 把当前讨论与想法整理成适合当场说的话 |
-| 有明确的问题或想核对资料 | **自己提问 / 询问 AI** | 针对所选文字、近期讨论、整场会议或本场资料提问 |
-
-例如，在需求评审中讨论「通知失败就自动重试」时，有价值的追问可能是：
-
-> 如果权益已经发放、通知却失败，重试会不会再次发放权益？我们要不要把这两件事的幂等和补偿边界分开？
-
-这是用途示意，不是承诺模型每次都生成同一句话。产品关注的是让建议影响当前取舍、风险或验收标准；建议仍需要使用者结合现场判断。
-
-![会议文字与实时教练：三个主动入口、历史建议及其依据](docs/assets/web-delivery-20261011/transcript-coach.jpg)
-
-*图中为已过期的合成历史建议。当前建议有时效，历史可展开回看；模型也可以选择保持安静。*
-
-### 文字先保存，校对在后台继续
-
-- **本地实时转写**：通过浏览器麦克风接收声音，实时显示草稿，闭合后的识别正文追加保存。草稿变化不会替代已保存的历史正文。
-- **两种校对方式**：会前可选「本地精修＋大模型校对」或「仅大模型校对」。后者省去离线精修进程，仍保留本地在线语音识别。
-- **状态如实显示**：区分识别原文、处理中、校对未改字、已校对和失败保留原文。大模型校对独立处理有效正式段，不必一直等待本地精修成功。
-- **重要内容可回看**：保留来源与版本，查看正文、历史建议、录音或导出结果；关键数字、人名和结论仍应人工核对。
-
-### 让资料进入讨论，而不是只作为附件存着
-
-需求文档、接口说明、方案和参考资料，可以作为本次会议的可选背景：
-
-```text
-上传 DOCX / 文本 PDF / TXT / MD
-          ↓
-后台转换为可阅读、可修改的文本
-          ↓
-核对正文与版本，明确允许用于本场背景
-          ↓
-教练和问答按本场范围使用相关片段
-```
-
-不要求每次手写大段背景，也不会把上传成功等同于内容已核对。扫描 PDF、图片和复杂表格暂不保证 OCR 与版式还原。
-
-### 把本次讨论变成下次可用的准备
-
-会后可以查看纪要、决策与待办、分析建议，编辑并保存**人工终稿**，导出 Markdown、Word 或 JSON。后台整理失败可以重试，原文继续保留。
-
-长期资料按**项目 → 文件夹 → 文档版本**管理。核对后的终稿入库先生成待确认稿；确认有效版后，下次会议选择相同项目和资料范围即可复用。项目事项与 Wiki、术语与偏好有各自的确认流程，不会因为保存一份文稿就自动改写项目状态。
-
-![资料库：项目、文件夹、确认版本与可修订正文](docs/assets/web-delivery-20261011/library.jpg)
-
-左侧的**笔记**用于保存自己的记录或有用回答，**资料库**用于组织经确认、可供后续会议选择的背景内容；它们与会议原文各有用途。
-
-<a id="workflow"></a>
-## 一场会议怎么用
-
-| 阶段 | 你的操作 | 在页面上确认什么 |
-| --- | --- | --- |
-| **会前** | 设置 AI；可选主题、角色和资料；选择校对模式 | 在线识别、可用内存、离线精修准备状态、AI 是否配置。主题和资料都可跳过 |
-| **开始** | 选择麦克风、检查声音，告知参会者并确认录音 | 明确点击开始后才进入正式采集；打开准备页不会自动录音 |
-| **会中** | 阅读左侧已保存正文，查看自动建议或点击三个参与入口 | 看当前话题、建议依据与时效；有疑问时选定范围提问 |
-| **会后** | 结束录音，查看整理结果；必要时重试、修正文稿 | 原文保留、人工终稿已保存；等待 AI 不等于已完成校对 |
-| **下次** | 将有用终稿确认入库，选择项目和相关资料范围 | 已确认版本与来源正确；项目事项与 Wiki 按需单独确认 |
-
-![会后复盘：人工编辑保存的公开示例稿](docs/assets/web-delivery-20261011/meeting-review.jpg)
-
-*图中终稿由人工编写并通过页面保存，AI 分析仍待处理；它演示编辑与复用入口，不是模型生成效果。*
-
-<a id="pi-agent"></a>
-## Pi 在这里做了什么
-
-Pi 不是另一个语音模型，而是右侧教练的**智能体运行层**。它仍需要调用你配置的大模型；它的作用是把会话、上下文、受限工具与结构化结果连接成可控制的流程。
-
-```text
-本地语音识别 → 保存正文 → 可选精修 / 独立大模型校对
-                              ↓
-                最近可靠原话 + 当前讨论 + 授权资料
-                              ↓
-                自动机会判断 / 使用者主动请求
-                              ↓
-            Pi 会话 → 按需读取有范围与版本的证据
-                              ↓
-         提交建议或保持安静 → 核对依据与时效 → 页面展示
-```
-
-与把整段转写直接塞给模型相比，当前实现增加了：
-
-- **任务意图**：追问、方案比较、组织回应、问答和会后任务各有明确入口。
-- **有范围的上下文**：近期可靠原话、讨论工作记忆和授权资料共同参与；旧记忆不能直接当作当前需求。
-- **受限工具与依据**：按任务读取内容，有次数和时间预算；建议附带可核对的来源，不能无限调用工具。
-- **结果发布约束**：核对来源版本、当前讨论和有效期，避免把过期建议一直当作当前建议。
-
-自动教练受新正文、当前机会、去重、运行任务、时间预算与增量价值共同约束，**不是每几秒必须弹一条**。模型可以保持安静，用户也可主动请求。
-
-Pi SDK 本身不保证建议质量；当前没有自动联网搜索、无限上下文或模型权重自训练。长会议和多资料场景仍可能遗漏信息，需要继续做真实质量与时延验收。
-
-## Windows 快速启动
-
-### 1. 准备环境
-
-安装 [Git for Windows](https://git-scm.com/downloads/win)、[Node.js](https://nodejs.org/en/download) **22.19.0 或更高**，以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)，然后重新打开 PowerShell。当前验证环境为 Windows 11 x64。
-
-所有后续命令从仓库根目录执行。推荐新建目录干净克隆，不复制其他电脑的虚拟环境、密钥、数据库或录音。
-
-### 2. 拉取本分支，安装依赖并构建页面
+将两个文件放在同一目录，在该目录打开 PowerShell。以下命令会比较 ZIP 与校验文件，显示 `True` 才继续。若显示 `False` 或报错，请检查来源和文件名，重新下载后再核对。
 
 ```powershell
-git clone --branch feat/pi-realtime-coach-agent-loop --single-branch https://github.com/luguochang/meeting-copilot.git
-cd meeting-copilot
+$zip = "talktrace-web-v1.1.0-win-x64.zip"
+$expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(" ")[0]
+(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -eq $expected
+```
 
-uv python install 3.13 3.11
+> 本版尚未进行代码签名，Windows SmartScreen 可能提示风险。仅在确认来源可信、校验一致且系统允许时，选择「更多信息 → 仍要运行」。
+
+1. **启动工作台**　把 ZIP 完整解压到有写入权限的新文件夹，双击 `启动言迹.bat`。保留启动窗口，浏览器会自动打开本机网页。
+2. **启用转写**　进入「离线能力 → 在线下载」。默认优先使用主站加速，失败后自动回退到 GitHub 官方源。也可用「导入本地模型包」选择未解压的 `.tar.bz2` 或 `.zip` 文件。模型校验通过后立即可用，无需重启。
+3. **按需连接 AI**　只录音、转写可跳过。需要校对、问答或纪要时，在「AI 设置」核对服务地址和模型，填写自己的密钥。推荐 DeepSeek 官方 `deepseek-flash` 非思考模式，也可使用 OpenAI 兼容中转。先点「保存配置」，再点「测试连接」。
+4. **记录第一场会议**　点击「开始会议」，告知参会者并取得同意，允许麦克风访问，试说一句确认音量。已有文件可直接选「导入录音」。结束后核对文稿，点击复盘页顶部「归档到项目」。还没有项目时，先去「资料库」新建。
+
+## 从本次讨论到下次会议
+
+以下五张截图均来自 v1.1.0 便携版的隔离环境，使用公开演示数据。转写来自本地识别，AI 回答和纪要使用示例文案。
+
+### 会议记录 · 找到同一项目的讨论
+
+从首页发起会议、导入录音，或按项目和状态筛选历史记录。
+
+![会议记录工作台，按新版本发布项目筛选会议](docs/assets/release-v1.1.0/talktrace-v1.1-home.webp)
+
+### 会中 · 核对回答依据
+
+例如，问「上次会议决定先向多少用户开放？」点击回答下方的「资料原文」或「资料摘要」徽标，查看引用片段和资料版本。
+
+![左侧分段实时转写，右侧询问 AI 展开资料原文](docs/assets/release-v1.1.0/talktrace-v1.1-live.webp)
+
+### 会后 · 复核并归档
+
+核对人名、金额、决定与截止时间，保存人工终稿。可导出 Markdown、DOCX 或 JSON，也可以用「归档到项目」将确认过的文稿加入资料库。
+
+![会议复盘中的发布决定、分工、下一次确认与归档到项目入口](docs/assets/release-v1.1.0/talktrace-v1.1-review.webp)
+
+### 资料库 · 接着上次的进度开会
+
+在「项目资料」查看摘要与关键词，从「关联会议」回到原始记录。下次会前选择同一项目，就能看到「项目背景与上次遗留」简报，核对上次决定、未完成待办和本次要引用的资料。项目资料使用本机 SQLite FTS5 全文检索。
+
+![资料库中的项目、资料列表、验收清单摘要与关键词](docs/assets/release-v1.1.0/talktrace-v1.1-library.webp)
+
+### 离线能力 · 一次安装，两种转写
+
+约 128 MB 是模型压缩包的下载大小，安装后占用约 161 MB。这里可以查看两种转写的状态、修改模型位置或立即释放模型。图中目录仅为示例。
+
+![离线能力页显示 X-ASR 960ms INT8、实时转写与导入录音均已就绪](docs/assets/release-v1.1.0/talktrace-v1.1-capabilities.webp)
+
+## 设备、隐私与备份
+
+- **机器要求**　Windows 10/11 x64，推荐 8 GB 及以上内存，无需独显。便携版自带 Python。内存参考分别为闲置后端和会中语音进程的近似占用，浏览器另计，实际占用随环境变化。
+- **本机处理**　服务默认仅监听 `127.0.0.1`。装好模型后可断网录音、识别和导入文件，无需 API Key，不上传声音。
+- **远程 AI**　只有配置并启用远程 AI 时，才会将相应的会议文字、提问与选定资料片段发给你选择的服务商。请先确认资料允许外发。连接测试和模型调用都可能按量计费。
+- **停止与备份**　结束会议，确认录音和文字已保存，再双击 `停止言迹.bat`。仅关闭网页不会停止服务。停服后备份便携目录中的 `data/` 和 `models/`，自定义模型位置则备份实际目录。`data/` 可能包含录音、文稿及已保存的密钥，请妥善保管。
+
+## 常见问题 FAQ
+
+**浏览器没自动打开怎么办？**
+
+复制启动窗口打印的本机地址到浏览器。默认端口为 `8765`，若被占用，便携版会另选可用端口。请以窗口显示为准。
+
+**模型下载很慢，或者会议电脑不能联网怎么办？**
+
+在「离线能力」选择「仅 GitHub 官方源」，或展开「手动下载地址」，用另一台电脑下载原始压缩包，拷回后选择「导入本地模型包」。言迹会逐一校验四个模型文件的 SHA-256。
+
+**为什么线上会议只录到自己的声音？**
+
+浏览器麦克风只能录到它听见的声音，戴耳机时往往听不到远端发言。先试录并回放。需要完整对话时，可在获得同意后导入会议软件保存的录音。
+
+**有文字，为什么没有 AI 纪要？**
+
+本地转写与远程整理分开运行。打开「AI 设置」检查密钥和模型。DeepSeek 官方服务地址为 `https://api.deepseek.com`。使用中转时，按服务商说明选择 Chat Completions 或 Responses，保存后再测试。若会议没有有效文字，请先回放录音、核对收音情况。
+
+更多帮助见工作台左下角「使用指引」。提交 [GitHub Issues](https://github.com/luguochang/meeting-copilot/issues) 前，请移除诊断信息和截图中的会议内容、个人信息、路径与密钥。
+
+## 许可与第三方声明
+
+第一方源码适用 [Talktrace Source License](LICENSE)，允许个人开发、测试、教育和内部评估。再分发、公开托管、商业分发或集成到其他产品前须取得权利人书面许可。
+
+随包的 `sherpa-onnx` 与按需下载的 `X-ASR 960ms INT8` 均采用 Apache-2.0。模型权重单独安装。`imageio-ffmpeg` Python 封装采用 BSD-2-Clause，随包独立运行的 FFmpeg 7.1 二进制采用 GPL-3.0-or-later。组件清单、许可文本和上游源码信息见 [NOTICE](NOTICE)。
+
+官网已迁至 [talktrace.codexai.club](https://talktrace.codexai.club/)，旧域名 `meeting.codexai.club` 仅作迁移期兼容入口。
+
+[作者的 CSDN 博客](https://blog.csdn.net/luguochang) · [AI 赞助商 CodexAI](https://codexai.club/)
+
+## 开发者从源码运行
+
+<details>
+<summary>展开 Windows x64 开发环境与便携包构建步骤</summary>
+
+使用 [main 分支](https://github.com/luguochang/meeting-copilot/tree/main)。准备 Git、uv 和 Node.js 22.12+（含 npm）。以下 PowerShell 命令为后端及 CPU 语音运行时分别创建 Python 3.13 环境，Node.js 仅用于前端构建。
+
+```powershell
+git clone --branch main https://github.com/luguochang/meeting-copilot.git
+Set-Location meeting-copilot
+
+uv python install 3.13
 uv sync --project code/web_mvp/backend --python 3.13 --frozen
-uv venv --python 3.11 code/asr_runtime/.venv-funasr
-uv pip install --python code/asr_runtime/.venv-funasr/Scripts/python.exe -r code/asr_runtime/requirements-funasr.lock
+uv venv --python 3.13 code/asr_runtime/.venv-sherpa
+uv pip install --python code/asr_runtime/.venv-sherpa/Scripts/python.exe --require-hashes -r code/asr_runtime/scripts/requirements-xasr-cpu.lock
 
-npm --prefix code/agent_runtime/pi_coach_bridge ci
-npm --prefix code/web_mvp/frontend_v2 ci
-npm --prefix code/web_mvp/frontend_v2 run build
+npm.cmd --prefix code/web_mvp/frontend_v2 ci
+npm.cmd --prefix code/web_mvp/frontend_v2 run build
+
+$py = ".\code\web_mvp\backend\.venv\Scripts\python.exe"
+& $py -X utf8 tools/web_quality.py start --profile live
 ```
 
-每条命令成功后再继续，保留仓库锁文件。两套 Python 环境分别用于后端和语音依赖，无需手动激活。
-
-已有 main 仓库时，先处理未保存修改，再切换分支：
+启动成功后打开 [本机工作台](http://127.0.0.1:8765/workbench)，首次在「离线能力」中安装模型。结束会议后，在同一 PowerShell 窗口停服。如需本地构建 Windows 便携包，再执行最后一条命令。
 
 ```powershell
-git remote set-branches --add origin feat/pi-realtime-coach-agent-loop
-git fetch origin
-git switch feat/pi-realtime-coach-agent-loop
+& $py -X utf8 tools/web_quality.py stop --profile live
+& $py -X utf8 tools/build_web_thin_bundle.py --version 1.1.0
 ```
 
-第一条命令把 Pi 分支加入 origin 的拉取范围，也适用于之前仅克隆 main 的 `--single-branch` 仓库。切换后重新按本分支安装和构建，不沿用 main 的运行进程或旧页面。
+产物在 `artifacts/tmp/release-v1.1.0/dist/`，包含 ZIP、`.zip.sha256` 和 `.manifest.json`。源码环境的会议数据默认保存在 `data/local_runtime/web-quality/`，与便携版目录分开。
 
-### 3. 下载模型并检查安装
-
-```powershell
-uv run --project code/web_mvp/backend python tools/web_quality.py models
-uv run --project code/web_mvp/backend python tools/web_quality.py doctor
-```
-
-模型默认放在 `data/local_runtime/web-models/`，下载后核对文件哈希。标准安装目前检查在线、离线、VAD、标点和 CAM++ 五类配套模型；选择仅大模型校对也不会让标准安装跳过模型检查。
-
-`doctor` 检查依赖、模型哈希、前端构建和测试 Provider 的 Pi smoke，不采音、不加载语音模型做推理、不请求真实远端 AI。`ready=true` 表示安装检查通过，不等于模型已加载或会议效果已验收。
-
-### 4. 启动并打开浏览器
-
-```powershell
-uv run --project code/web_mvp/backend python tools/web_quality.py start
-Start-Process 'http://127.0.0.1:8765/workbench'
-```
-
-浏览器地址：**[http://127.0.0.1:8765/workbench](http://127.0.0.1:8765/workbench)**。
-
-服务在后台运行，后端同时提供 API 和前端页面，不需要单独运行 Vite、安装 Rust/Tauri 或保留两个终端。首次启动需等待本地在线识别准备完成，再到页面的 **AI 设置**填写自己的模型配置。
-
-### 5. 查看状态与停止
-
-```powershell
-uv run --project code/web_mvp/backend python tools/web_quality.py status
-uv run --project code/web_mvp/backend python tools/web_quality.py stop
-```
-
-停止前在页面结束录音并确认保存。关闭浏览器不会自动停止后端；`status` 的服务运行状态也不等于在线 ASR 和离线精修都已就绪。
-
-默认会议数据、录音和设置保存在 `data/local_runtime/web-quality/`。自定义目录/端口时，三个命令都使用同一组参数，例如：
-
-```powershell
-uv run --project code/web_mvp/backend python tools/web_quality.py start --data-dir 'D:/Talktrace/meetings' --port 8770
-uv run --project code/web_mvp/backend python tools/web_quality.py status --data-dir 'D:/Talktrace/meetings' --port 8770
-uv run --project code/web_mvp/backend python tools/web_quality.py stop --data-dir 'D:/Talktrace/meetings' --port 8770
-```
-
-此时浏览器访问 `http://127.0.0.1:8770/workbench`。不同实例使用不同数据目录和端口，不同时写同一会议库，也不混用底层启动工具的默认参数。
-
-<a id="configuration"></a>
-## AI 配置、机器要求与声音来源
-
-### 配置自己的模型
-
-在页头 **AI 设置**填写并保存：
-
-| 字段 | 用途 |
-| --- | --- |
-| Base URL / API Key | 自己的 OpenAI-compatible 服务与密钥 |
-| 通用模型 | 问答、会后整理等用途 |
-| 实时模型 / 转写校正模型 | 可分别指定；留空时继承通用模型 |
-| 高级设置 → 接口协议 | 按服务实际支持选择 Responses 或 Chat Completions |
-
-保存后可点击**测试连接**，它会访问配置的模型，可能产生费用；通过最小连接测试不等于所有功能都已验收。费用和等待时间由服务商、模型、上下文与调用量决定，本项目不附带免费额度。
-
-也可以在本机使用 `.env`：
-
-```powershell
-if (-not (Test-Path -LiteralPath .env)) {
-    Copy-Item -LiteralPath .env.example -Destination .env
-}
-```
-
-填写自己的 Key，不覆盖已有文件。公开示例使用 `https://codexai.club`、`gpt-6-sol` 与 `responses`；这些是可修改的配置示例，不是内置免费服务。仓库不包含可用密钥。
-
-**同一数据目录中，页面保存的配置优先恢复。** 用户在页面修改后持续使用新的选择；修改 `.env` 不一定覆盖已经保存的设置。建议通过页面核对当前通用/实时/校对模型。
-
-### 机器需要什么配置
-
-| 项目 | 当前参考与限制 |
-| --- | --- |
-| 系统 / CPU | Windows 11 x64，多核 CPU；参考 i5-12400F（6 核 / 12 线程），更低规格尚无整场认证 |
-| 完整双模型内存 | 以 **32 GB RAM** 为部署验证起点，**不是认证最低配置**；其他程序占用多时仍可能失败 |
-| 离线冷加载余量 | 可提交余量至少 **8 GiB**、物理可用至少 **6 GiB**，另计输入缓冲；不是“8 GB 内存机器就能跑” |
-| 存储 | SSD；安装与缓存建议预留 **15–20 GB**，录音另计；推理模型约 3.1 GB |
-| GPU | 当前精修走 CPU，不要求独显，有显卡也不会自动启用 GPU |
-| 网络 | 首次依赖/模型下载和远程 AI 需要联网；本地识别不把声音送给远端文字模型 |
-
-本机 32 GB 环境也发生过离线精修资源拒绝，因此会前要看**实际余量和 worker 就绪状态**。选择「仅大模型校对」可省离线精修进程，但在线 ASR、模型文件和环境仍需要；未配置 AI 时不能把回退称作已校对。
-
-### 本地与远程的边界
-
-- **本机保存**：录音、会议文字、文稿版本、笔记、资料和设置；模型权重、数据库和密钥不进入 Git。
-- **启用远程 AI 后发送**：分析所需的会议文字和已授权资料片段。原始录音默认留在本机，不等于所有处理都完全离线。
-- **声音来源**：本分支网页版通过浏览器麦克风采音。麦克风可收到外放，但效果受回声、噪声和设备影响；不能据此宣称支持 Windows 系统音频直采或桌面双轨。
-- **运行范围**：服务默认仅绑定 `127.0.0.1`，面向本机单用户，尚未交付公网多人托管。
-
-<a id="faq"></a>
-## 常见问题与当前边界
-
-| 问题 | 处理方式或说明 |
-| --- | --- |
-| 页面能打开，但没有文字 | 核对已正式开始采集、麦克风权限/设备和在线识别 ready；能打开网页不代表收到声音 |
-| 一直等待本地精修或提示内存不足 | 查看会前资源和错误，释放资源后明确重新准备，或下场选择仅大模型校对；不要把门槛调低来绕过保护 |
-| AI 设置好了，右侧仍没有建议 | 核对实际连接、功能开关与请求状态；自动教练可以保持安静，也可点击三个参与入口。缺配置、失败或超时需分别处理 |
-| 校对未改字是不是完全正确 | 不是；它与失败保留原文不同，但不能保证语义和事实准确，重要内容仍需核对 |
-| 上传文件后就能一直记住吗 | 先检查转换与版本、确认授权范围；跨会复用需确认入库并选择项目/资料，不是无限记忆或自动训练 |
-| 能处理扫描 PDF、多人同时讲话吗 | 简单文本资料为主；复杂 OCR、可靠多人归属、重叠声音和背景音乐不属于当前保证 |
-| 已经是最终验收版吗 | 当前是持续打磨的源码网页版；长会议保存完整性、真实转写/校对质量、建议增量价值和延迟仍需验收 |
-
-## 开发与进一步阅读
-
-```text
-code/web_mvp/frontend_v2/            React + TypeScript 工作台
-code/web_mvp/backend/                FastAPI、SQLite、后台任务
-code/agent_runtime/pi_coach_bridge/  Pi Agent 与模型适配
-code/asr_runtime/                    语音 worker、模型清单与依赖锁
-code/core/                           共享协议与基础能力
-tools/web_quality.py                 网页版模型、安装检查与启停
-docs/                                操作、部署、架构和阶段记录
-```
-
-常用验证命令：
-
-```powershell
-npm --prefix code/agent_runtime/pi_coach_bridge test
-npm --prefix code/web_mvp/frontend_v2 test
-npm --prefix code/web_mvp/frontend_v2 run lint
-npm --prefix code/web_mvp/frontend_v2 run build
-uv run --project code/web_mvp/backend pytest code/web_mvp/backend/tests
-uv run --project code/web_mvp/backend pytest tests/test_web_quality.py tests/test_workbench_server_tool.py tests/test_workbench_server_runtime_identity.py
-```
-
-独立前端开发用 `npm --prefix code/web_mvp/frontend_v2 run dev`，示例代理指向后端 `127.0.0.1:8765`。改源码后重新构建页面，并通过同一受管入口加载后端修改。
-
-本页已经包含常规体验所需的功能、流程、安装和配置；下面的文档用于查阅更详细的操作与技术细节：
-
-| 进一步阅读 | 内容 |
-| --- | --- |
-| [截图操作手册](docs/realtime-participation-user-manual-20261008.md) | 具体按钮、文稿编辑、资料授权、项目复用与导出 |
-| [Windows 部署说明](docs/web-deployment.md) | 模型来源、完整部署参数、代理与排错 |
-| [精修资源指南](docs/local-refinement-resource-guide-20261011.md) | 内存实测、保护门槛、失败与回退 |
-| [架构与 Pi 流程](docs/web-architecture.md) | 模块、上下文、工具与发布合同 |
-| [交付状态与验收](docs/web-delivery-status-20261011.md) | 当前功能、已知限制和开放验收项 |
-| [阶段交付记录](docs/web-delivery-changelog-20261011.md) | 已执行的修改与验证范围 |
-
-第一方代码使用 [Talktrace Source License](LICENSE)，第三方依赖与模型受各自许可约束，见 [NOTICE](NOTICE)。
+</details>

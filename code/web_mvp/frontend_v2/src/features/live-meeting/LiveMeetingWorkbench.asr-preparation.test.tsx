@@ -12,7 +12,7 @@ function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 function runtime(options: { offline?: boolean; resident?: boolean; mode?: string } = {}) {
-  return { schema_version: "asr_runtime_status.v1", realtime_available: true, resident_enabled: options.resident ?? true,
+  return { schema_version: "asr_runtime_status.v1", legacy_funasr_visible: true, realtime_available: true, resident_enabled: options.resident ?? true,
     resident: { spawned: true, process_running: true, process_ready: true },
     offline_refinement: { capability: { status: "ready", realtime_policy: { mode: options.mode ?? "prewarm", prewarm_enabled: (options.mode ?? "prewarm") === "prewarm" } },
       worker: { spawned: true, process_running: true, process_ready: options.offline ?? true } } };

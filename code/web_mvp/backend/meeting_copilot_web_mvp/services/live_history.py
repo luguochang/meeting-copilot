@@ -160,12 +160,13 @@ def _persist_asr_live_record_fields(
     )
 
 
-def _realtime_asr_providers() -> list[str]:
+def _realtime_asr_providers(data_dir=None) -> list[str]:
     providers: list[str] = []
     if asr_stream.funasr_realtime_available():
         providers.append("funasr_realtime")
     from ..asr.engine_registry import SHERPA, engine_spec
-    if asr_stream._SHERPA_VENV_PY.is_file() and not engine_spec(SHERPA).missing():
+    from ..runtime_paths import sherpa_python
+    if sherpa_python(asr_stream._SHERPA_VENV_PY).is_file() and not engine_spec(SHERPA, data_dir).missing():
         providers.append(SHERPA)
     return providers
 

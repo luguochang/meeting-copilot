@@ -2,7 +2,7 @@
 
 > **文档定位**：承接 [unified-master-plan-and-ai-prompts-20261223.md](./unified-master-plan-and-ai-prompts-20261223.md) 已全部通过验收的 **Step 0 ～ Step 2C**，固化后续 **M1（本地底版封版）→ M2（v1.0 轻量纯净版打包）→ M3（v1.1 SQLite FTS5 轻量资料库真闭环）→ M4（v1.5 可选会中助手重塑）** 的完整产品决策、技术边界与逐阶段验收门禁。  
 > **协作规则**：**架构师 + 验收方（我）只负责规划、写提示词与逐阶段独立复测（PASS / REJECT）；本机其他执行 AI 每次只拿一个子阶段提示词执行，上一步不 PASS 绝不下发下一步。**  
-> **唯一仓库目录**：`E:\project\study\codex\meeting-copilot\source`（分支：`feat/pi-realtime-coach-agent-loop`）
+> **唯一仓库目录**：以 `git rev-parse --show-toplevel` 输出的仓库根目录为准（分支：`feat/pi-realtime-coach-agent-loop`）
 
 ---
 
@@ -158,9 +158,10 @@
 
 | 顺序 | 当前待执行阶段 | 状态 |
 |---|---|---|
-| 1 | **Step 3A**：精准提交 A 类已验收代码为本地黄金底版 `v1.0-web-base` | **下一个启动** |
-| 2 | **Step 3B**：`runtime_config.json` + `/v2/models/*` 在线原子下载与热激活 + 默认隐藏 Pi 入口 | 待 Step 3A PASS |
-| 3 | **Step 3C**：v1.0 纯净瘦包构建与洁净目录冒烟验收（**v1.0 正式交付**） | 待 Step 3B PASS |
-| 4 | **Step 4A**：后端 SQLite FTS5 轻量摘要 + 混合召回 + 一步归档与双向反查 API | 待 Step 3C PASS |
-| 5 | **Step 4B**：会议 ↔ 笔记 ↔ 资料库可见串联 UI + 前端边界修复（**v1.1 正式交付**） | 待 Step 4A PASS |
-| 6 | **Step 5**：v1.5 极简纯 Python 会中助手（可选） | 待真实开会反馈 |
+| 1 | **Step 3A**：精准提交 A 类已验收代码为本地黄金底版 `v1.0-web-base` | **已验收 PASS** |
+| 2 | **Step 3B**：`runtime_config.json` + `/v2/models/*` 在线原子下载与热激活 + 默认隐藏 Pi 入口 | **已验收 PASS** |
+| 3 | **Step 3C**：v1.0 纯净瘦包构建与洁净目录冒烟验收 | **已验收 PASS** |
+| 4 | **Step 4A**：后端 SQLite FTS5 轻量摘要 + 混合召回 + 一步归档与双向反查 API | **已验收 PASS** |
+| 5 | **Step 4B**：会议 ↔ 笔记 ↔ 资料库可见串联 UI + 前端边界修复 | **已验收 PASS** |
+| 6 | **v1.1.0 公开上线冲刺（Stage P1 → P4）**：去旧 8G/FunASR 展示 + 新手引导 + 模型本地导入 + 最终瘦包 + 官网与 README 焕新 + GitHub 发版 | **已立项，详见 [public-launch-plan-v1.1.0-20261228.md](./public-launch-plan-v1.1.0-20261228.md)** |
+| 7 | **Step 5**：v1.5 极简纯 Python 会中助手（可选） | 待公开上线后按真实反馈决定 |

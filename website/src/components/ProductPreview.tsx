@@ -1,104 +1,100 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { Expand, ZoomIn, ZoomOut } from 'lucide-react'
 import { Icon } from './Icon'
+import { PreviewTabs } from './PreviewTabs'
+import '../styles/product-preview.css'
 
-export type PreviewMode = 'live' | 'review'
-
-const previewContent: Record<
-  PreviewMode,
-  { label: string; eyebrow: string; image: string; alt: string; caption: string }
-> = {
-  live: {
-    label: '会中工作台',
-    eyebrow: '连续文字、上下文选择与 Ask AI',
-    image: '/product/talktrace-live-0.1.0-20260803.webp',
-    alt: '言迹 Talktrace 0.1.0 会中工作台，左侧显示连续会议文字，右侧提供上下文范围和 Ask AI 提问区',
-    caption: '连续发言按时间整理成可回顾的上下文，右侧可按最近内容、当前章节或整场会议继续追问。',
+const views = [
+  {
+    id: 'home', label: '工作台', icon: 'home',
+    image: '/product/talktrace-v1.1-home.webp',
+    alt: '会议记录首页，按新版本发布项目筛选出两场会议',
+    caption: '按项目筛选历史会议，查看每场会议的转写和复盘状态。',
   },
-  review: {
-    label: '会后复盘',
-    eyebrow: '纪要、风险、问题与行动项',
-    image: '/product/talktrace-review-0.1.0-20260803.webp',
-    alt: '言迹 Talktrace 0.1.0 会后复盘界面，展示会议摘要、关键结论、风险、未解问题、AI 建议与证据片段',
-    caption: '会后在同一页查看摘要、结论、风险、未解问题、下一步与对应证据片段。',
+  {
+    id: 'live', label: '会中转写', icon: 'audio-lines',
+    image: '/product/talktrace-v1.1-live.webp',
+    alt: '会中左侧按时间显示会议文字，右侧询问 AI 并展开灰度发布验收清单的原文引用',
+    caption: '左侧实时转写，右侧「询问 AI」。点开资料原文或摘要，核对答案的来源。',
   },
-}
+  {
+    id: 'review', label: '会后复盘', icon: 'list-checks',
+    image: '/product/talktrace-v1.1-review.webp',
+    alt: '复盘页显示发布决定、负责人和复核时间，顶部可以归档到项目和导出',
+    caption: '核对纪要与分工，保存人工终稿，再从复盘页顶部归档到项目。',
+  },
+  {
+    id: 'library', label: '资料库', icon: 'file-search',
+    image: '/product/talktrace-v1.1-library.webp',
+    alt: '资料库同时显示项目、验收清单、摘要、关键词和当前确认版本',
+    caption: '从资料摘要定位原文，打开关联会议，回顾当时的决策与待办。',
+  },
+  {
+    id: 'capabilities', label: '离线能力', icon: 'download',
+    image: '/product/talktrace-v1.1-capabilities.webp',
+    alt: 'X-ASR 960ms INT8 已就绪，实时转写和导入录音共用轻量语音模型',
+    caption: '下载约 128 MB 或导入本地模型包，免重启启用实时转写和录音导入。',
+  },
+] as const
 
-type ProductArtworkProps = {
-  mode?: PreviewMode
-  compact?: boolean
-}
+const tabs = views.map(({ id, label, icon }) => ({ id, label, icon: <Icon name={icon} size={17} /> }))
 
-export function ProductArtwork({ mode = 'live', compact = false }: ProductArtworkProps) {
-  const content = previewContent[mode]
+type ArtworkProps = { mode: typeof views[number]['id']; compact?: boolean }
 
+export function ProductArtwork({ mode, compact }: ArtworkProps) {
+  const view = views.find((item) => item.id === mode)!
   return (
-    <div className={`product-artwork product-artwork--${mode}${compact ? ' product-artwork--compact' : ''}`}>
-      <img
-        src={content.image}
-        alt={content.alt}
-        width="1440"
-        height="900"
-        loading={compact ? 'eager' : 'lazy'}
-        fetchPriority={compact ? 'high' : 'auto'}
-        decoding="async"
-      />
-    </div>
+    <img className="product-artwork" src={view.image} alt={view.alt} width={1600} height={900}
+      fetchPriority={compact ? 'high' : 'auto'} />
   )
 }
 
 export function ProductPreview() {
-  const [mode, setMode] = useState<PreviewMode>('review')
-  const content = previewContent[mode]
+  const [index, setIndex] = useState(0)
+  const [zoom, setZoom] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const current = views[index]
 
   return (
     <section className="product-preview section" id="product-preview" aria-labelledby="preview-title">
-      <div className="container">
-        <div className="section-heading section-heading--split" data-reveal>
-          <div>
-            <span className="eyebrow">0.1.0 产品界面</span>
-            <h2 id="preview-title">不是录完再整理，而是在会议还进行时工作。</h2>
-          </div>
-          <p>截图使用脱敏演示数据。切换视图查看会中和会后的信息层级；官网本身不连接语音或模型服务。</p>
+      <div className="container" id="product">
+        <div className="section-heading section-heading--center">
+          <h2 id="preview-title">看看言迹怎么用</h2>
+          <p>公开演示数据，AI 回答与纪要为示例。</p>
         </div>
-
-        <div className="preview-switcher" role="tablist" aria-label="产品视图" data-reveal>
-          {(Object.keys(previewContent) as PreviewMode[]).map((previewMode) => (
-            <button
-              key={previewMode}
-              id={`preview-tab-${previewMode}`}
-              role="tab"
-              type="button"
-              aria-selected={mode === previewMode}
-              aria-controls="preview-panel"
-              className={mode === previewMode ? 'is-active' : ''}
-              onClick={() => setMode(previewMode)}
-            >
-              <Icon name={previewMode === 'live' ? 'audio-lines' : 'history'} size={18} />
-              <span>{previewContent[previewMode].label}</span>
+        <PreviewTabs name="preview" label="产品视图" className="preview-switcher"
+          items={tabs} active={index} onSelect={setIndex} />
+        <div className="preview-frame" id="preview-panel" role="tabpanel" aria-labelledby={`preview-tab-${current.id}`}>
+          <button type="button" className="preview-open" aria-label={`放大查看${current.label}`} aria-haspopup="dialog"
+            onClick={() => {
+              setZoom(window.matchMedia('(max-width: 720px)').matches)
+              dialog.current?.showModal()
+            }}>
+            <span className="preview-frame__bar" aria-hidden="true">
+              <span /><span /><span />
+              <strong>言迹 · {current.label}</strong>
+              <Expand size={16} />
+            </span>
+            <ProductArtwork mode={current.id} />
+          </button>
+        </div>
+        <p className="preview-caption" aria-live="polite">{current.caption}</p>
+        <dialog ref={dialog} className="preview-dialog" aria-label={current.label + '高清截图'}
+          onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close() }}
+          onClose={() => setZoom(false)}>
+          <div className="preview-toolbar">
+            <strong>{current.label}</strong>
+            <button type="button" onClick={() => setZoom(!zoom)}>
+              {zoom ? <ZoomOut size={17} /> : <ZoomIn size={17} />}{zoom ? '适应窗口' : '原始尺寸'}
             </button>
-          ))}
-        </div>
-
-        <div
-          className="preview-frame"
-          id="preview-panel"
-          role="tabpanel"
-          aria-labelledby={`preview-tab-${mode}`}
-          data-reveal
-        >
-          <div className="preview-frame__bar" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-            <p>{content.eyebrow}</p>
-            <em>CURRENT BUILD</em>
+            <button type="button" onClick={() => dialog.current?.close()} aria-label="关闭预览">
+              <Icon name="x" size={20} />
+            </button>
           </div>
-          <ProductArtwork key={mode} mode={mode} />
-        </div>
-        <div className="preview-caption" data-reveal>
-          <p>{content.caption}</p>
-          <span>演示内容不包含真实用户数据 · 实际界面会随公开预览版持续调整</span>
-        </div>
+          <div key={current.id} className={zoom ? 'preview-image is-zoomed' : 'preview-image'} tabIndex={0}>
+            <ProductArtwork mode={current.id} />
+          </div>
+        </dialog>
       </div>
     </section>
   )

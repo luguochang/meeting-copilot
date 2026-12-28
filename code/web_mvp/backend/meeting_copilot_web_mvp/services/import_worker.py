@@ -9,7 +9,9 @@ from typing import Any
 
 from meeting_copilot_web_mvp import asr_resource_guard, audio_assets
 
+from ..asr.engine_registry import legacy_funasr_visible
 from .app_constants import _log
+from .sherpa_batch_transcribe import MISSING_MODEL_MESSAGE
 
 
 class ImportWorkerMixin:
@@ -173,7 +175,7 @@ class ImportWorkerMixin:
             retryable = False
         elif isinstance(error, self._FileAsrComponentMissing):
             error_class = "file_asr_component_missing"
-            message = "本地文件转写组件未安装或尚未就绪，原始录音已保留。"
+            message = ("本地文件转写组件未安装或尚未就绪，" if legacy_funasr_visible() else MISSING_MODEL_MESSAGE) + "原始录音已保留。"
             retryable = False
         elif isinstance(error, subprocess.TimeoutExpired):
             error_class = "file_asr_timeout"

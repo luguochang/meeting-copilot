@@ -17,6 +17,7 @@ export function sameServiceOrigin(previous: string | null, next: string): boolea
 export interface ProviderConfigResponse {
   command_status: "ok" | "error";
   config_source?: "web" | "environment" | "none";
+  experimental_pi_visible?: boolean;
   configured: boolean;
   api_key_present: boolean;
   base_url: string | null;
@@ -62,6 +63,7 @@ const DEFAULT_BASE_URL = "https://api.deepseek.com";
 export const DEFAULT_MODEL = "deepseek-flash";
 
 export const emptyResponse: ProviderConfigResponse = {
+  experimental_pi_visible: false,
   command_status: "ok",
   configured: false,
   api_key_present: false,

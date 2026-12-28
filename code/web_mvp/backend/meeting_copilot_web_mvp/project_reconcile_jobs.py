@@ -78,7 +78,7 @@ class ProjectReconcileQueue:
         if not content.strip() or len(content.encode("utf-16-le")) // 2 > MAX_FINAL_CHARACTERS:
             raise LibrarySourceError("final_too_large")
         reference["quote"] = content.encode("utf-16-le")[:8000].decode("utf-16-le", errors="ignore")
-        documents = retrieve_meeting_knowledge(library, meeting_id, content[:200], include_attachments=False)[:5]
+        documents = retrieve_meeting_knowledge(library, meeting_id, content[:200], include_fallback=False)[:5]
         binding = capture_input_context(library._conn, meeting_id)
         state = self.outcomes.context_for_meeting(meeting_id, max_items=8, max_characters=6000)
         context_payload = {"task_mode": "project_reconcile", "role_contract": COACH_ROLE_CONTRACT,
@@ -283,7 +283,7 @@ class ProjectReconcileRegistry:
             raise ValueError("invalid source limit")
         scene = json.loads(self.job["input_context_json"]).get("memory_scene", "general")
         return self.register_documents(retrieve_meeting_knowledge(self.queue.repository, self.job["meeting_id"], query,
-                                                                 memory_scene=scene, include_attachments=False)[:limit])
+                                                                 memory_scene=scene, include_fallback=False)[:limit])
 
     def read_project_state(self):
         self._read()

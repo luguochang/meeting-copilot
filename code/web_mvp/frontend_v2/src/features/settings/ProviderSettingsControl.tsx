@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, LoaderCircle, Settings, X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { requestJson, type ProviderConnectionState } from "./providerSettingsApi";
 import { ProviderConnectionForm } from "./ProviderConnectionForm";
@@ -190,10 +190,12 @@ function ProviderBody({ panel }: PanelProps) {
 
       <section className="provider-features" aria-label="AI 功能开关">
         <AiFeatureSwitch endpoint="/settings/llm-correction" label="大模型校对" description="用 AI 校对转写文字" onChange={refreshFeatureStatus} />
-        <AiFeatureSwitch endpoint="/settings/pi-coach" label="Pi 教练" description="会中主动给建议，关闭后仍可手动问答" onChange={refreshFeatureStatus}>
-          <button type="button" className="secondary-button compact-button" disabled={Boolean(busy) || dirty || !config.configured}
-            onClick={() => void probe("pi_tool_call")}>{busy === "piProbe" ? "正在测试 Pi…" : "测试 Pi 工具调用"}</button>
-        </AiFeatureSwitch>
+        {panel.showExperimentalPi && (
+          <AiFeatureSwitch endpoint="/settings/pi-coach" label="Pi 教练" description="会中主动给建议，关闭后仍可手动问答" onChange={refreshFeatureStatus}>
+            <button type="button" className="secondary-button compact-button" disabled={Boolean(busy) || dirty || !config.configured}
+              onClick={() => void probe("pi_tool_call")}>{busy === "piProbe" ? "正在测试 Pi…" : "测试 Pi 工具调用"}</button>
+          </AiFeatureSwitch>
+        )}
       </section>
       <ProviderConnectionForm panel={panel} />
       {config.config_source === "environment" && config.configured ? (
@@ -204,14 +206,24 @@ function ProviderBody({ panel }: PanelProps) {
   );
 }
 
-export function ProviderSettingsControl({ onFeatureChanged }: { onFeatureChanged?: () => void }) {
+interface ControlProps {
+  onFeatureChanged?: () => void;
+  onConfigured?: (configured: boolean) => void;
+  triggerRef?: Ref<HTMLButtonElement>;
+}
+
+export function ProviderSettingsControl({ onFeatureChanged, onConfigured, triggerRef }: ControlProps) {
   const panel = useProviderSettings(onFeatureChanged);
   const { open, setOpen, phase, busy, dialogRef, requestClose, setConfirmingClear,
     setConfirmingClose, setDiagnosticsOpen, setEditingConnection } = panel;
   const { triggerLabel } = connectionLabels(panel);
+  useEffect(() => {
+    if (phase !== "loading") onConfigured?.(panel.config.configured);
+  }, [onConfigured, panel.config.configured, phase]);
   return (
     <>
       <button
+        ref={triggerRef}
         className={`provider-settings-trigger provider-settings-trigger--${phase}`}
         type="button"
         onClick={() => {

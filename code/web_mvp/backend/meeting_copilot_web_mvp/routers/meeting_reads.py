@@ -3,13 +3,14 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from meeting_copilot_web_mvp.asr_semantic_quality import BLOCKER as ASR_SEMANTIC_QUALITY_BLOCKER
 from meeting_copilot_web_mvp.v2_persistence import MeetingDeletedError
 
 from ..services.live_history import _asr_live_event_source_metadata, _effective_asr_degradation_reasons
 from ..services.meeting_metadata import _v2_snapshot_with_meeting_metadata
+from .knowledge_closure import require_local_workspace
 
 
 class MeetingReadsMixin:
@@ -18,6 +19,7 @@ class MeetingReadsMixin:
         limit: int = 100,
         query: str = "",
         status: str = "all",
+        project_id: str | None = None,
         before_updated_at_ms: int | None = None,
         before_meeting_id: str | None = None,
     ) -> dict[str, Any]:
@@ -26,6 +28,7 @@ class MeetingReadsMixin:
                 limit=limit,
                 query=query,
                 status=status,
+                project_id=project_id,
                 before_updated_at_ms=before_updated_at_ms,
                 before_meeting_id=before_meeting_id,
             )
@@ -218,7 +221,7 @@ class MeetingReadsMixin:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     def register_meeting_reads(self, router: APIRouter) -> None:
-        router.get("/v2/meetings")(self.list_v2_meetings)
+        router.get("/v2/meetings", dependencies=[Depends(require_local_workspace)])(self.list_v2_meetings)
         router.get("/v2/meetings/{meeting_id}/snapshot")(self.get_v2_meeting_snapshot)
         router.get("/v2/meetings/{meeting_id}/work-items")(self.list_v2_agent_work_items)
         router.patch("/v2/meetings/{meeting_id}/work-items/{work_item_id}")(self.update_v2_agent_work_item)

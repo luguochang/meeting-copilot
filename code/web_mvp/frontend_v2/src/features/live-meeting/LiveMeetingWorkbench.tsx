@@ -1,3 +1,5 @@
+import { QuickStartCard } from "../onboarding/QuickStartCard";
+import { useQuickStart } from "../onboarding/useQuickStart";
 import type { KnowledgeApi, MeetingKnowledgeSelection } from "../../api/knowledge";
 import type { ProjectOutcomesApi } from "../../api/projectOutcomes";
 import type { MemoryApi } from "../../api/memory";
@@ -75,6 +77,7 @@ interface LiveMeetingWorkbenchProps {
   reconcileApi?: ProjectReconcileApi;
   onOpenKnowledgeDocument?: (target: { documentId: string; projectId: string }) => void;
   onOpenProjectProposals?: (projectId: string) => void;
+  onOpenProject?: (projectId: string) => void;
   memoryApi?: MemoryApi;
   projectApi?: ProjectOutcomesApi;
   knowledgeApi?: KnowledgeApi;
@@ -191,7 +194,7 @@ const endableCapturePhases = new Set(["requesting", "connecting", "reconnecting"
 
 export function LiveMeetingWorkbench({
   materialsApi, initialAttachmentSource, onAttachmentSourceClosed,
-  reconcileApi, recoveryApi, onOpenKnowledgeDocument, onOpenProjectProposals,
+  reconcileApi, recoveryApi, onOpenKnowledgeDocument, onOpenProjectProposals, onOpenProject,
   memoryApi,
   projectApi,
   knowledgeApi,
@@ -239,6 +242,7 @@ export function LiveMeetingWorkbench({
   }, [meetingId, weakInput]);
   const startCheckPending = useRef(false);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const quickStart = useQuickStart();
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [materialSet, setMaterialSet] = useState<MaterialSet | null>(null);
@@ -585,7 +589,7 @@ export function LiveMeetingWorkbench({
               <p>一键开始本地录音与实时转写，会后自动整理纪要、待办与项目资料。</p>
             </div>
             <div className="start-command-actions">
-              <ProviderSettingsControl />
+              <ProviderSettingsControl {...quickStart.providerProps} />
               <button
                 className="secondary-button"
                 type="button"
@@ -629,7 +633,9 @@ export function LiveMeetingWorkbench({
               </p>
             ) : null}
           </section>
-          <MeetingHistory api={api} onOpenMeeting={onOpenMeeting ?? (() => undefined)} activeMeetingId={activeCaptureMeetingId} />
+          <QuickStartCard {...quickStart.progress} onModels={onOpenCapabilities}
+            onStart={activeMeeting ? onOpenActiveMeeting : startRecovery === "reading" || startRecovery === "blocked" ? undefined : () => setPreflightOpen(true)} />
+          <MeetingHistory onSavedMeeting={quickStart.onSavedMeeting} api={api} knowledgeApi={knowledgeApi} onOpenMeeting={onOpenMeeting ?? (() => undefined)} activeMeetingId={activeCaptureMeetingId} />
         </main>
         <ImportRecordingDialog
           readinessApi={api}
@@ -1006,7 +1012,9 @@ export function LiveMeetingWorkbench({
               <span>
                 {sessionState === "recoverable"
                   ? "浏览器无法自动恢复上次的声音权限；已保存的文字和会议上下文不会丢失。"
-                  : "现在说话不会进入会议文字，Pi 教练也不会收到新内容。"}
+                  : reportedCoachRuntime.reason === "disabled_by_setting"
+                    ? "现在说话不会进入会议文字。"
+                    : "现在说话不会进入会议文字，Pi 教练也不会收到新内容。"}
               </span>
             </div>
             <button
@@ -1093,7 +1101,7 @@ export function LiveMeetingWorkbench({
           api={api}
           recoveryApi={recoveryApi}
           onKnowledgeSource={onKnowledgeSource}
-          knowledgeApi={knowledgeApi} projectApi={projectApi} reconcileApi={reconcileApi} onOpenKnowledgeDocument={onOpenKnowledgeDocument} onOpenProjectProposals={onOpenProjectProposals}
+          knowledgeApi={knowledgeApi} projectApi={projectApi} reconcileApi={reconcileApi} onOpenKnowledgeDocument={onOpenKnowledgeDocument} onOpenProjectProposals={onOpenProjectProposals} onOpenProject={onOpenProject}
           state={state}
           onReloadTranscript={actions.loadFullTranscript}
           onReloadAudio={actions.loadAudio}

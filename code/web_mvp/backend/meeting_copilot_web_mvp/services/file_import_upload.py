@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import File, Form, Header, HTTPException, Response, UploadFile
 
-from meeting_copilot_web_mvp import audio_assets
+from meeting_copilot_web_mvp import audio_assets, batch_transcribe
 
 from ..repositories.errors import MeetingDeletedError
 from ..repositories.import_receipts import ReceiptConflict, Upload, accept_import
@@ -74,7 +74,7 @@ class FileImportUploadMixin:
         finally:
             self._remove_staging_path(staged_path, session_dir)
 
-        return self._upload_response(response, meeting, meeting_id, source_audio_asset, import_job)
+        return await self._upload_response(response, meeting, meeting_id, source_audio_asset, import_job)
 
     @staticmethod
     def _remove_staging_path(staged_path, session_dir):
@@ -99,14 +99,15 @@ class FileImportUploadMixin:
             )
         return persistence, request_key
 
-    def _upload_response(self, response, meeting, meeting_id, source_audio_asset, import_job):
+    async def _upload_response(self, response, meeting, meeting_id, source_audio_asset, import_job):
         self.recording_import_wake_event.set()
+        _, provider = await asyncio.to_thread(batch_transcribe.inspect_file_asr, self.data_dir_path)
         response.headers["Location"] = f"/v2/meetings/{meeting_id}/import-job"
         return {
             "meeting": meeting,
             "meeting_id": meeting_id,
             "source": "uploaded_file",
-            "provider": "local_funasr_batch",
+            "provider": provider,
             "source_audio": source_audio_asset,
             "import_job": self._public_import_job(import_job),
         }

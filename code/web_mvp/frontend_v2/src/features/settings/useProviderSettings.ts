@@ -53,6 +53,8 @@ function usePanelState() {
     setConfirmingClear, diagnosticsOpen, setDiagnosticsOpen, editingConnection, setEditingConnection,
     confirmingClose, setConfirmingClose, dirty, setDirty, showConnectionForm, canReuseKey, changedService,
     missingRequiredKey, requestClose, dialogRef, applyConfig,
+    // Older Web and desktop providers did not send this flag. Preserve their controls.
+    showExperimentalPi: config.experimental_pi_visible !== false,
   };
 }
 

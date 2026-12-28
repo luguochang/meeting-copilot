@@ -26,7 +26,12 @@ import type {
   MeetingHistoryItem,
 } from "../../domain/events";
 
+import type { KnowledgeApi } from "../../api/knowledge";
+import { HistoryProjectFilter, ProjectBadge } from "./HistoryProjectFilter";
+
 interface MeetingHistoryProps {
+  onSavedMeeting?: (saved: boolean | null) => void;
+  knowledgeApi?: Pick<KnowledgeApi, "listProjects">;
   api: MeetingApi;
   onOpenMeeting(meetingId: string): void;
   activeMeetingId?: string | null;
@@ -37,6 +42,7 @@ type HistoryFilter = "all" | "live" | "processing" | "ready" | "failed";
 interface MeetingHistoryViewState {
   query: string;
   filter: HistoryFilter;
+  projectId: string;
   sortOrder: "newest" | "oldest";
   scrollY: number;
 }
@@ -45,6 +51,7 @@ const HISTORY_VIEW_STATE_KEY = "talktrace.meeting-history.view.v1";
 const defaultHistoryViewState: MeetingHistoryViewState = {
   query: "",
   filter: "all",
+  projectId: "",
   sortOrder: "newest",
   scrollY: 0,
 };
@@ -54,6 +61,7 @@ function readHistoryViewState(): MeetingHistoryViewState {
     const parsed = JSON.parse(window.sessionStorage.getItem(HISTORY_VIEW_STATE_KEY) ?? "null") as Partial<MeetingHistoryViewState> | null;
     return {
       query: typeof parsed?.query === "string" ? parsed.query : "",
+      projectId: typeof parsed?.projectId === "string" ? parsed.projectId : "",
       filter: ["all", "live", "processing", "ready", "failed"].includes(parsed?.filter ?? "")
         ? parsed!.filter as HistoryFilter
         : "all",
@@ -174,10 +182,11 @@ function meetingStatus(
 }
 
 function summarizeMeetings(items: MeetingHistoryItem[]) {
-  const totals = { live: 0, processing: 0, ready: 0, failed: 0, segments: 0 };
+  const totals = { saved: 0, live: 0, processing: 0, ready: 0, failed: 0, segments: 0 };
   for (const item of items) {
     totals[meetingStatus(item, null).filter] += 1;
     totals.segments += item.segmentCount;
+    if (item.phase === "ended") totals.saved += 1;
   }
   return totals;
 }
@@ -188,7 +197,7 @@ function hasActiveWork(items: MeetingHistoryItem[]) {
   return items.some((item) => meetingStatus(item, null).filter === "processing" || item.capture?.state === "active");
 }
 
-export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: MeetingHistoryProps) {
+export function MeetingHistory({ api, knowledgeApi, onSavedMeeting, onOpenMeeting, activeMeetingId = null }: MeetingHistoryProps) {
   const [initialViewState] = useState(readHistoryViewState);
   const [meetings, setMeetings] = useState<MeetingHistoryItem[]>([]);
   const [overview, setOverview] = useState<HistoryStats | "failed" | null>(null);
@@ -198,6 +207,9 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [retryingImportId, setRetryingImportId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [projectId, setProjectId] = useState(initialViewState.projectId);
+  const loadRequest = useRef(0);
+  const paged = useRef(false);
   const [query, setQuery] = useState(initialViewState.query);
   const [filter, setFilter] = useState<HistoryFilter>(initialViewState.filter);
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">(initialViewState.sortOrder);
@@ -222,8 +234,8 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
   const restoredScrollRef = useRef(false);
 
   useEffect(() => {
-    historyViewStateRef.current = { ...historyViewStateRef.current, query, filter, sortOrder };
-  }, [filter, query, sortOrder]);
+    historyViewStateRef.current = { ...historyViewStateRef.current, query, filter, projectId, sortOrder };
+  }, [filter, projectId, query, sortOrder]);
 
   useEffect(() => () => {
     writeHistoryViewState({ ...historyViewStateRef.current, scrollY: window.scrollY });
@@ -237,7 +249,7 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
   }, [initialViewState.scrollY, loading]);
 
   const openMeetingFromHistory = (meetingId: string) => {
-    writeHistoryViewState({ query, filter, sortOrder, scrollY: window.scrollY });
+    writeHistoryViewState({ query, filter, projectId, sortOrder, scrollY: window.scrollY });
     onOpenMeeting(meetingId);
   };
 
@@ -320,33 +332,44 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
     cursor: MeetingHistoryCursor | null = null,
   ) => {
     const replacing = mode === "replace" || mode === "refresh";
+    const request = ++loadRequest.current;
     if (replacing) setLoading(true);
+    if (mode === "replace") {
+      setMeetings([]);
+      setHasMore(false);
+      setNextCursor(null);
+    }
     if (mode === "append") setLoadingMore(true);
     setError(null);
     try {
       if (api.listMeetingsPage) {
-        const page = await api.listMeetingsPage({ query, status: filter, limit: 12, cursor }, signal);
-        if (signal?.aborted) return;
+        const page = await api.listMeetingsPage({ query, status: filter, limit: 12, cursor, ...(projectId && { projectId }) }, signal);
+        if (signal?.aborted || request !== loadRequest.current) return;
         if (mode !== "append") {
-          const complete = !page.hasMore && !query.trim() && filter === "all";
+          const complete = !projectId && !page.hasMore && !query.trim() && filter === "all";
           const refreshStats = mode === "refresh" || mode === "quiet"
             || (mode === "poll" && !hasActiveWork(page.meetings));
           updateOverview(complete ? page.meetings : undefined, refreshStats);
         }
+        const keepPages = mode === "poll" && paged.current && page.hasMore;
+        if (!keepPages) {
+          paged.current = mode === "append";
+          setHasMore(page.hasMore);
+          setNextCursor(page.nextCursor);
+        }
         setMeetings((current) => {
-          const byId = new Map((mode === "append" ? current : []).map((meeting) => [meeting.meetingId, meeting]));
+          const byId = new Map((mode === "append" || keepPages ? current : []).map((meeting) => [meeting.meetingId, meeting]));
           for (const meeting of page.meetings) byId.set(meeting.meetingId, meeting);
           return [...byId.values()].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
         });
-        setHasMore(page.hasMore);
-        setNextCursor(page.nextCursor);
       } else {
         const history = await api.listMeetings(signal);
-        if (signal?.aborted) return;
+        if (signal?.aborted || request !== loadRequest.current) return;
         updateOverview(history.meetings);
         const normalizedQuery = query.trim().toLocaleLowerCase();
         const filtered = history.meetings.filter((meeting) => {
           const status = meetingStatus(meeting, activeMeetingId);
+          if (projectId && meeting.projectId !== projectId) return false;
           if (filter !== "all" && status.filter !== filter) return false;
           return !normalizedQuery || meetingDisplayTitle(
             meeting.title,
@@ -359,15 +382,15 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
         setNextCursor(null);
       }
     } catch (loadError) {
-      if (signal?.aborted) return;
+      if (signal?.aborted || request !== loadRequest.current) return;
       setError(loadError instanceof Error ? loadError.message : "会议记录加载失败");
     } finally {
-      if (!signal?.aborted) {
-        if (replacing) setLoading(false);
-        if (mode === "append") setLoadingMore(false);
+      if (!signal?.aborted && request === loadRequest.current) {
+        setLoading(false);
+        setLoadingMore(false);
       }
     }
-  }, [activeMeetingId, api, filter, query, updateOverview]);
+  }, [activeMeetingId, api, filter, projectId, query, updateOverview]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -376,14 +399,14 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
   }, [load]);
 
   useEffect(() => {
-    if (!hasActiveWork(meetings)) return;
+    if (loading || loadingMore || !hasActiveWork(meetings)) return;
     const controller = new AbortController();
     const timer = window.setInterval(() => void load(controller.signal, "poll"), 3_000);
     return () => {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [load, meetings]);
+  }, [load, loading, loadingMore, meetings]);
 
   const openDeleteDialog = (meeting: MeetingHistoryItem) => {
     if (deletingId) return;
@@ -408,6 +431,7 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
           setOverview((current) => !current || current === "failed" ? current : {
             ...current,
             [group]: Math.max(0, current[group] - 1),
+            saved: Math.max(0, current.saved - Number(deleteTarget.phase === "ended")),
             segments: Math.max(0, current.segments - deleteTarget.segmentCount),
           });
         }
@@ -477,6 +501,9 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
   };
 
   const historyStats = overview === "failed" ? null : overview;
+  useEffect(() => {
+    onSavedMeeting?.(historyStats ? historyStats.saved > 0 : null);
+  }, [historyStats, onSavedMeeting]);
   const displayedMeetings = [...meetings].sort((left, right) => (
     sortOrder === "newest" ? right.updatedAtMs - left.updatedAtMs : left.updatedAtMs - right.updatedAtMs
   ));
@@ -537,6 +564,7 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
           <span className="sr-only">搜索会议</span>
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索会议名称" />
         </label>
+        <HistoryProjectFilter api={knowledgeApi} meetings={meetings} value={projectId} onChange={setProjectId} />
         <label className="history-filter">
           <span className="sr-only">按状态筛选</span>
           <select value={filter} onChange={(event) => setFilter(event.target.value as HistoryFilter)}>
@@ -561,7 +589,7 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
       {!loading && !error && meetings.length === 0 ? (
         <div className="history-empty-state">
           <CalendarClock size={32} strokeWidth={1.5} />
-          <p>{query.trim() || filter !== "all" ? "没有符合条件的会议" : "完成的会议会出现在这里"}</p>
+          <p>{query.trim() || projectId || filter !== "all" ? "没有符合条件的会议" : "完成的会议会出现在这里"}</p>
         </div>
       ) : null}
       <div className="history-table-header" aria-hidden="true">
@@ -592,6 +620,7 @@ export function MeetingHistory({ api, onOpenMeeting, activeMeetingId = null }: M
                     {formatDate(meeting.startedAtMs ?? meeting.createdAtMs)}
                     <span aria-hidden="true">·</span>
                     {formatDuration(meeting.audioDurationMs)}
+                    <ProjectBadge name={meeting.projectName} />
                   </span>
                 </span>
                 <span className="history-row-count">{meeting.segmentCount} 段文字</span>

@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .project_meetings import restrict_history, visible_projects
 from .projection_utils import _capture_freshness_summary
 from .validation import _required
 
@@ -43,6 +44,7 @@ class MeetingHistoryMixin:
         limit: int = 100,
         query: str = "",
         status: str = "all",
+        project_id: str | None = None,
         before_updated_at_ms: int | None = None,
         before_meeting_id: str | None = None,
         now_ms: int | None = None,
@@ -58,11 +60,15 @@ class MeetingHistoryMixin:
         where, parameters = self._meeting_history_filter(
             normalized_query, normalized_status, before_updated_at_ms, before_meeting_id,
         )
+        where, parameters = restrict_history(where, parameters, project_id)
         with self._lock:
             rows, visible, job_rows, import_job_rows, recording_rows = self._meeting_history_rows_locked(
                 where, parameters, limit,
             )
+            projects = visible_projects(self._conn, visible, project_id)
         meetings = self._project_meeting_history(job_rows, import_job_rows, recording_rows, history_now_ms, visible)
+        for meeting in meetings:
+            meeting.update(projects.get(meeting["id"], {}))
         last = visible[-1] if visible else None
         return {
             "meetings": meetings,

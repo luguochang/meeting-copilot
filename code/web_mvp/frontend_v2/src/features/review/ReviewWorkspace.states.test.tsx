@@ -39,6 +39,48 @@ function jsonResponse(body: unknown, status = 200) {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("ReviewWorkspace truthful task states", () => {
+  it("distinguishes an expired unconfigured import from an attempted model timeout", () => {
+    const state = endedState();
+    state.importJob = {
+      id: "audio", meetingId: state.meetingId, stage: "completed", status: "succeeded", progress: 100,
+      errorClass: null, errorMessage: null, retryable: false, updatedAtMs: 1_000,
+    };
+    state.diagnostics.correction_availability = { state: "unconfigured" };
+    state.reviewJobs.minutes = { ...job("minutes", "cancelled"), attempts: 0, errorClass: "deadline_exceeded" };
+    state.reviewJobs.approach = { ...job("approach", "cancelled"), attempts: 0, errorClass: "deadline_exceeded" };
+    const view = render(<ReviewWorkspace {...props(state)} onRetryReviewJob={vi.fn()} />);
+    expect(screen.getByText("会议纪要：需配置 AI")).toBeVisible();
+    expect(screen.getByText("分析建议：需配置 AI")).toBeVisible();
+    expect(document.body).toHaveTextContent("任务已过期");
+    expect(document.body).not.toHaveTextContent(/生成超时|部分 AI 内容未完成|本轮未完成/);
+    expect(screen.queryByRole("button", { name: /重试会议纪要任务/ })).toBeNull();
+
+    const attempted = { ...state.reviewJobs.minutes, attempts: 1 };
+    view.rerender(<ReviewWorkspace {...props({ ...state, reviewJobs: { minutes: attempted } })} />);
+    expect(screen.getByText(/会议纪要：生成超时/)).toBeVisible();
+  });
+
+  it.each(["pending", "processing"])("keeps imported text visible without claiming active AI work when %s is blocked by setup", async (status) => {
+    const user = userEvent.setup();
+    const state = endedState();
+    state.diagnostics.correction_availability = { state: "unconfigured" };
+    state.fullTranscript[0].correctionStatus = status;
+    state.reviewJobs.minutes = { ...job("minutes", "retry_wait"), attempts: 0, errorClass: "ProviderRuntimeNotConfiguredDeferred" };
+    const view = render(<ReviewWorkspace {...props(state)} onRetryTranscriptCorrection={vi.fn()} />);
+    expect(screen.getByText("会议纪要：等待配置 AI")).toBeVisible();
+    expect(screen.getByText("AI 校对待配置")).toBeVisible();
+    expect(screen.getByRole("button", { name: "重试 AI 校对" })).toBeDisabled();
+    expect(document.body).not.toHaveTextContent(/本轮正在处理|AI 正在校对会议文字|段处理中/);
+    await user.click(screen.getByRole("tab", { name: "会议文字" }));
+    expect(screen.getByText("识别原文（待配置 AI）")).toBeVisible();
+    expect(screen.getByText(state.fullTranscript[0].text)).toBeVisible();
+    expect(screen.queryByText("AI 校对中")).toBeNull();
+
+    const restored = { ...state, diagnostics: { correction_availability: { state: "closed" } } };
+    view.rerender(<ReviewWorkspace {...props(restored)} />);
+    expect(screen.getByText("AI 校对中")).toBeVisible();
+  });
+
   it.each([
     ["pending", "已排队，等待处理。", "等待处理"],
     ["retry_wait", "等待重试，尚未生成。", "等待重试"],

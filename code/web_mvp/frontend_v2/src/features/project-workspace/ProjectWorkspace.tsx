@@ -13,7 +13,8 @@ const reasonLabels: Record<string, string> = { created: "新建", updated: "人�
 function errorText(e: unknown) { return e instanceof Error ? e.message : "操作未完成，请重试。"; }
 interface Editor { item: ProjectStateItem | null; input: ProjectItemInput; manualReconfirm: boolean }
 
-export function ProjectWorkspace({ api, reconcileApi, initialView, projectId, archived = false, onDocument, onMeeting, onEditingChange }: {
+export function ProjectWorkspace({ embedded = false, api, reconcileApi, initialView, projectId, archived = false, onDocument, onMeeting, onEditingChange }: {
+  embedded?: boolean;
   reconcileApi?: ProjectReconcileApi; initialView?: "state" | "proposals" | "wiki" | "jobs";
   api: ProjectOutcomesApi; projectId: string; archived?: boolean;
   onDocument?: (source: ProjectSourceRef) => void; onMeeting?: (id: string) => void; onEditingChange?: (editing: boolean) => void;
@@ -81,9 +82,21 @@ export function ProjectWorkspace({ api, reconcileApi, initialView, projectId, ar
   });
   const reject = (proposal: ProjectProposal) => void act(async () => { await api.rejectProposal(proposal.id, proposal.revision); setNotice("候选已拒绝，不会进入项目状态。"); reload(); });
   const sourceProps = { api, onDocument, onMeeting };
-  return <section className="project-workspace" aria-label="项目状态与 Wiki">
-    <header><div><h2>项目状态与 Wiki</h2><p>明确确认的决策、待办与未解决问题，供后续会议继续使用。</p></div><button type="button" disabled={busy || loading} onClick={reload}>刷新项目状态</button></header>
-    <nav aria-label="项目工作视图"><button type="button" aria-pressed={view === "state"} onClick={() => setView("state")}>已确认事项</button><button type="button" aria-pressed={view === "proposals"} onClick={() => setView("proposals")}>待审核候选</button><button type="button" aria-pressed={view === "wiki"} onClick={() => setView("wiki")}>项目 Wiki</button>{reconcileApi ? <button type="button" aria-pressed={view === "jobs"} onClick={() => setView("jobs")}>后台核对任务</button> : null}</nav>
+  const title = !embedded ? "项目状态与 Wiki" : view === "wiki" ? "项目 Wiki" : "决策与待办";
+  return <section className="project-workspace" aria-label={title}>
+    <header>
+      <div><h2>{title}</h2><p>明确确认的决策、待办与未解决问题，供后续会议继续使用。</p></div>
+      <div className="knowledge-actions">
+        {embedded && view !== "wiki" && <select aria-label="事项视图" value={view} disabled={busy}
+          onChange={(event) => setView(event.target.value as typeof view)}>
+          <option value="state">已确认事项</option>
+          <option value="proposals">待审核候选</option>
+          {reconcileApi && <option value="jobs">后台核对任务</option>}
+        </select>}
+        <button type="button" disabled={busy || loading} onClick={reload}>刷新项目状态</button>
+      </div>
+    </header>
+    {!embedded && <nav aria-label="项目工作视图"><button type="button" aria-pressed={view === "state"} onClick={() => setView("state")}>已确认事项</button><button type="button" aria-pressed={view === "proposals"} onClick={() => setView("proposals")}>待审核候选</button><button type="button" aria-pressed={view === "wiki"} onClick={() => setView("wiki")}>项目 Wiki</button>{reconcileApi ? <button type="button" aria-pressed={view === "jobs"} onClick={() => setView("jobs")}>后台核对任务</button> : null}</nav>}
     {error ? <div className="knowledge-alert" role="alert">{error}<p>内容或来源可能已更新。请刷新后核对再提交；未保存的编辑保留。</p></div> : null}{notice ? <p className="knowledge-notice" role="status">{notice}</p> : null}{archived ? <p>项目已归档，恢复后可修改或审核。</p> : null}
     {loading ? <p role="status">正在读取项目状态…</p> : error && revision === null ? <p>项目内容未读取成功，请刷新项目状态；不能据此判断没有候选。</p> : view === "jobs" && reconcileApi ? <ProjectReconcileJobs api={reconcileApi} projectApi={api} projectId={projectId} onOpenProposals={() => { setView("proposals"); reload(); }} /> : view === "state" ? <>
       <div className="knowledge-actions"><label>事项状态<select aria-label="筛选项目事项状态" value={status} onChange={(event) => { setStatus(event.target.value); setCursor(null); setPrevious([]); }}><option value="">全部</option>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><button type="button" disabled={archived || busy || revision === null} onClick={() => edit(null)}>添加已确认事项</button></div>

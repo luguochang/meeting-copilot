@@ -6,6 +6,7 @@ import os
 import threading
 import time
 import uuid
+from functools import partial
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -40,7 +41,7 @@ def _idle_seconds():
 
 
 class EngineController:
-    def __init__(self, data_dir: Path | None, *, factory=EngineWorkers, registry=engine_spec, allow_demo=False):
+    def __init__(self, data_dir: Path | None, *, factory=EngineWorkers, registry=None, allow_demo=False):
         self._path = Path(data_dir) / "asr-engine.json" if data_dir else None
         self._data_dir = Path(data_dir) if data_dir else resolve_data_root()
         self._lock = threading.RLock()
@@ -51,7 +52,7 @@ class EngineController:
         self._manager = None
         self.allow_demo = allow_demo
         self._factory = factory
-        self._registry = registry
+        self._registry = registry or partial(engine_spec, data_dir=self._data_dir)
         self._selected = _preference(self._path)
         self._loading = None
         self._pending = None
@@ -152,13 +153,27 @@ class EngineController:
                 else:
                     self._arm()
 
-    def select(self, name: str):
+    @contextmanager
+    def model_update(self):
+        """Serialize the short path/installation commit with capture admission."""
+        with self._lock:
+            if self._closed or self._active or self._loading:
+                raise EngineBusy("会议录音或语音准备正在进行，请结束后再更改模型。")
+            if self._selected == SHERPA and self._manager:
+                self.release()
+            yield
+            if self._selected == SHERPA:
+                self._failure = self._notice = ""
+
+    def select(self, name: str, *, require_idle=False):
         if name not in ENGINES:
             raise EngineError("不支持的语音引擎。")
         with self._lock:
             if self._closed:
                 raise EngineBusy("语音服务正在关闭。")
             if self._active:
+                if require_idle:
+                    raise EngineBusy("会议录音正在进行，请结束后再启用模型。")
                 self._pending = name if name != self.capture_engine else None
                 return self.status()
             if self._loading:

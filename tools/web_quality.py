@@ -128,7 +128,6 @@ def quality_environment(model_root: Path, data_dir: Path, profile: str = "full")
         "MEETING_COPILOT_FUNASR_WORKER": str(scripts / "funasr_stream_worker.py"),
         "MEETING_COPILOT_FUNASR_ENGINE": "pytorch",
         "MEETING_COPILOT_FUNASR_MODEL_DIR": str(models.online),
-        "MEETING_COPILOT_SHERPA_MODEL_DIR": str(model_root / "sherpa-xasr-960"),
         "MEETING_COPILOT_BATCH_FUNASR_PYTHON": runtime,
         "MEETING_COPILOT_BATCH_TRANSCRIBE_WORKER": str(scripts / "transcribe_funasr.py"),
         "MEETING_COPILOT_FILE_ASR_MODEL_DIR": str(models.offline),
@@ -146,13 +145,15 @@ def quality_environment(model_root: Path, data_dir: Path, profile: str = "full")
         "MEETING_COPILOT_DIARIZATION_VAD_DIR": str(models.vad),
         "MEETING_COPILOT_DIARIZATION_CAMPLUS_DIR": str(models.camplus),
         "MEETING_COPILOT_REALTIME_COACH_RUNTIME": "direct" if profile == "live" else "pi",
-        "MEETING_COPILOT_REALTIME_COACH_ENABLED": "0" if profile == "live" else "1",
         "MEETING_COPILOT_PI_LOCAL_REFLEX_FIRST": "0",
         "MEETING_COPILOT_PI_BRIDGE_PREWARM": "0" if profile == "live" else "1",
         "MEETING_COPILOT_PI_BRIDGE_ENTRY": str(BRIDGE / "src/bridge.mjs"),
         "MEETING_COPILOT_NODE_EXECUTABLE": shutil.which("node") or "",
         "MEETING_COPILOT_REALTIME_READY_CUTOFF_MS": "8000",
     })
+    if profile == "live":
+        env.setdefault("MEETING_COPILOT_REALTIME_COACH_ENABLED", "0")
+    runtime_paths.apply_sherpa_launch_default(env, model_root)
     # Source deployment must not inherit an installed app's manifest/Python home
     # or an experimental ONNX worker path from the developer's machine.
     for key in ("MEETING_COPILOT_RUNTIME_MANIFEST", "PYTHONHOME",
@@ -174,9 +175,9 @@ def doctor(model_root: Path, data_dir: Path, profile: str = "full", startup_only
     env = quality_environment(model_root, data_dir, profile)
     check("frontend", (ROOT / "code/web_mvp/frontend_v2/dist/index.html").is_file(), "npm ci && npm run build")
     results = launch_checks.verify_profile(model_root, data_dir, specs, full=True)
-    sherpa = model_root / "sherpa-xasr-960"
+    sherpa = runtime_paths.profile_model_path(model_root, data_dir, runtime_paths.SHERPA_MODEL_FOLDER)
     for name, errors in results.items():
-        if name != sherpa.name or sherpa.is_dir():
+        if name != runtime_paths.SHERPA_MODEL_FOLDER or sherpa.is_dir():
             check(f"model.{name}", not errors, ", ".join(errors))
     commands = [
         ("backend", [str(python_in(ROOT / "code/web_mvp/backend/.venv")), "-c",
@@ -210,7 +211,7 @@ def doctor(model_root: Path, data_dir: Path, profile: str = "full", startup_only
             "model_root": str(model_root), "data_dir": str(data_dir),
             "refiner_policy": env["MEETING_COPILOT_REALTIME_REFINER_POLICY"],
             "runtime": env["MEETING_COPILOT_REALTIME_COACH_RUNTIME"],
-            "realtime_coach_enabled": env["MEETING_COPILOT_REALTIME_COACH_ENABLED"] == "1",
+            "realtime_coach_enabled": env.get("MEETING_COPILOT_REALTIME_COACH_ENABLED") == "1",
             "provider": "configure and test in AI settings; doctor makes no remote AI call",
             "scope": "dependency/hash/bridge checks; not microphone or recognition-quality acceptance"}
 
@@ -240,7 +241,8 @@ def main() -> int:
     if args.command == "models":
         results = launch_checks.verify_profile(model_root, data_dir, selected_models(args.profile), full=True)
         print(json.dumps({"models": results}, ensure_ascii=False))
-        return int(any(errors for name, errors in results.items() if (model_root / name).is_dir()))
+        return int(any(errors for name, errors in results.items()
+                       if runtime_paths.profile_model_path(model_root, data_dir, name).is_dir()))
     if args.command in {"doctor", "start"}:
         if args.command == "start" and not (args.prepare_models or args.verify_models):
             report = doctor(model_root, data_dir, args.profile, True)

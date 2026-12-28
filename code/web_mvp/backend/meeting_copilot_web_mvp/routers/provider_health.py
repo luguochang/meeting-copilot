@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -62,6 +63,10 @@ class ProviderHealthMixin:
             "command_status": "error" if response_errors else "ok",
             "configured": config is not None,
             "config_source": ("web" if llm_service.runtime_configured() else "environment") if config else "none",
+            "experimental_pi_visible": (
+                os.getenv("MEETING_COPILOT_SHOW_EXPERIMENTAL_PI") == "1"
+                or os.getenv("MEETING_COPILOT_REALTIME_COACH_ENABLED") == "1"
+            ),
             "api_key_present": config is not None,
             "base_url": config.base_url if config is not None else None,
             "model": config.model if config is not None else None,

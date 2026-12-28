@@ -172,9 +172,10 @@ def build_child_env(
         env.setdefault("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
         standard = runtime_paths.DEFAULT_WEB_MODEL_ROOT
         if not env.get("MEETING_COPILOT_RUNTIME_MANIFEST"):
+            env.setdefault("MEETING_COPILOT_SOURCE_RUNTIME", "1")
             env.setdefault("MEETING_COPILOT_FUNASR_MODEL_DIR", str(standard / "online"))
             env.setdefault("MEETING_COPILOT_FUNASR_ENGINE", "pytorch")
-            env.setdefault("MEETING_COPILOT_SHERPA_MODEL_DIR", str(standard / "sherpa-xasr-960"))
+            runtime_paths.apply_sherpa_launch_default(env, standard)
         _refiner_paths(env, repo_root, standard)
     else:
         # External acceptance launchers may still request the older test layout.
@@ -194,6 +195,9 @@ def inspect_models(env: dict[str, str], *, force: bool = False) -> dict[str, lis
     }
     data = Path(env["MEETING_COPILOT_DATA_DIR"])
     return {
-        name: verify_model(Path(env[key]), files, data, force=force, defer_new=not force)
+        name: verify_model(
+            runtime_paths.sherpa_model_path(data, environ=env) if name == "sherpa_xasr_960" else Path(env[key]),
+            files, data, force=force, defer_new=not force,
+        )
         for name, (key, files) in sources.items()
     }

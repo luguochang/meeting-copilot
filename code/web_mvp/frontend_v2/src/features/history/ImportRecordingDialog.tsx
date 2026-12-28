@@ -79,12 +79,12 @@ export function ImportRecordingDialog({
   const [readiness, setReadiness] = useState<ImportReadiness | null>(null);
   const [checkNumber, setCheckNumber] = useState(0);
   useEffect(() => {
-    if (!open || !file || result || !readinessApi?.getImportReadiness) return;
+    if (!open || result || !readinessApi?.getImportReadiness) return;
     const controller = new AbortController();
     setReadiness(null);
     const unavailable: ImportReadiness = { state: "unknown", message: "暂时无法检查本机文件转写能力。可以继续导入，或先保存原件。" };
     const timer = window.setTimeout(() => { controller.abort(); setReadiness(unavailable); }, 5_000);
-    void readinessApi.getImportReadiness(extension(file), controller.signal).then((next) => {
+    void readinessApi.getImportReadiness(file ? extension(file) : "wav", controller.signal).then((next) => {
       if (!controller.signal.aborted) setReadiness(next);
     }).catch(() => { if (!controller.signal.aborted) setReadiness(unavailable); })
       .finally(() => window.clearTimeout(timer));
@@ -260,8 +260,8 @@ export function ImportRecordingDialog({
               <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} disabled={busy} />
             </label>
           ) : null}
-          {file && !result && readinessApi?.getImportReadiness && <div className="import-file-readiness">
-            <p role="status">{readiness?.message ?? "正在检查本机文件模型和可用内存…"}</p>
+          {(file || readiness?.reason === "sherpa_model_missing") && !result && readinessApi?.getImportReadiness && <div className="import-file-readiness">
+            <p role="status">{readiness?.message ?? "正在检查本机录音转写能力…"}</p>
             {readiness && readiness.state !== "ready" && <button type="button" className="secondary-button" disabled={busy} onClick={() => setCheckNumber((n) => n + 1)}>重新检查文件转写</button>}
           </div>}
 
@@ -315,7 +315,7 @@ export function ImportRecordingDialog({
               {file && readinessApi?.getImportReadiness && readiness?.state !== "ready" && (
                 <button className="secondary-button" type="button" onClick={() => void submit(true)} disabled={busy}>保存原件，稍后转写</button>
               )}
-              <button className="primary-button" type="button" onClick={() => void submit()} disabled={!file || busy}>
+              <button className="primary-button" type="button" onClick={() => void submit()} disabled={!file || busy || readiness?.reason === "sherpa_model_missing"}>
                 {busy ? <LoaderCircle className="spin" size={16} /> : <Upload size={16} />}
                 {busy ? "正在导入" : "开始导入"}
               </button>

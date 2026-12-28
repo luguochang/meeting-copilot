@@ -1,16 +1,16 @@
 {
-  "version": "0.1.0",
+  "version": "1.1.0",
   "status": "public",
-  "updatedAt": "2026-08-03",
-  "note": "言迹 Talktrace Windows 0.1.0 公开预览版按当前用户安装；完整离线 ASR 能力包尚未公开分发。当前安装包未签名，Windows SmartScreen 可能显示提示。",
+  "updatedAt": "2026-12-28",
+  "note": "Windows x64 便携网页版 ZIP 约 74 MB，内置运行环境，解压即用。首次转写按需下载或本地导入约 128 MB 的免费本地语音模型。当前版本未签名，Windows SmartScreen 可能提示确认，请先核对 .sha256 校验值。",
   "platforms": [
     {
       "id": "windows-x64",
       "label": "Windows 版",
       "availability": "public",
-      "url": "https://github.com/luguochang/meeting-copilot/releases/download/v0.1.0/Talktrace-0.1.0-windows-x64-base-unsigned.exe",
-      "sha256Url": "https://github.com/luguochang/meeting-copilot/releases/download/v0.1.0/Talktrace-0.1.0-windows-x64-base-unsigned.exe.sha256",
-      "minimumOs": "Windows 10/11",
+      "url": "https://github.com/luguochang/meeting-copilot/releases/download/v1.1.0/talktrace-web-v1.1.0-win-x64.zip",
+      "sha256Url": "https://github.com/luguochang/meeting-copilot/releases/download/v1.1.0/talktrace-web-v1.1.0-win-x64.zip.sha256",
+      "minimumOs": "Windows 10/11 (x64)",
       "architecture": "x64",
       "signatureStatus": "unsigned"
     },

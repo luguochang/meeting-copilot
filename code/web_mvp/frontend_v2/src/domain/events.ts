@@ -754,10 +754,9 @@ export interface MeetingPreparationSnapshot {
 
 export type AskAiScope = "selection" | "recent" | "chapter" | "meeting" | "project";
 
-export interface ProjectDocumentSourceEvidence {
-  sourceType: "document";
+interface ProjectSourceEvidence {
   sourceId: string;
-  documentId: string;
+  sourceMeetingId?: string | null;
   projectId: string;
   title: string;
   versionId: string;
@@ -768,12 +767,25 @@ export interface ProjectDocumentSourceEvidence {
   contextRevision: number;
 }
 
+export interface ProjectDocumentSourceEvidence extends ProjectSourceEvidence {
+  sourceType: "document";
+  documentId: string;
+  retrievalMode?: "fts5_span" | "document_summary";
+  summarySource?: "extractive" | "llm";
+}
+
+export interface ProjectStateSourceEvidence extends ProjectSourceEvidence {
+  sourceType: "project_state";
+  documentId: string | null;
+  retrievalMode?: "project_state";
+}
+
 export interface MeetingAttachmentSourceEvidence {
   ordinal?: number;
   sourceType: "meeting_attachment"; sourceId: string; setId: string; meetingId: string; attachmentId: string;
   title: string; versionId: string; version: number; contentHash: string; locator: Record<string, unknown>; quote: string; contextRevision: number;
 }
-export type DocumentSourceEvidence = ProjectDocumentSourceEvidence | MeetingAttachmentSourceEvidence;
+export type DocumentSourceEvidence = ProjectDocumentSourceEvidence | ProjectStateSourceEvidence | MeetingAttachmentSourceEvidence;
 
 export interface TranscriptSourceEvidence {
   sourceType?: "transcript";
@@ -874,6 +886,8 @@ export interface MeetingAudio extends MeetingAudioSummary {
 }
 
 export interface MeetingHistoryItem {
+  projectId?: string | null;
+  projectName?: string | null;
   meetingId: string;
   title: string | null;
   titleSource?: MeetingTitleSource;

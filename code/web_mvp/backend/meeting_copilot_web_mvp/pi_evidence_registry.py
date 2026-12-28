@@ -86,7 +86,7 @@ class PiEvidenceRegistry:
         if self._knowledge is None:
             return []
         rows = retrieve_meeting_knowledge(self._knowledge, self._meeting_id, query, memory_scene=self._memory_scene,
-                                          include_attachments=True)[:limit]
+                                          include_attachments=True, include_fallback=False)[:limit]
         return self.register_documents(rows)
 
     def validate_documents(self, refs) -> list[dict[str, Any]]:

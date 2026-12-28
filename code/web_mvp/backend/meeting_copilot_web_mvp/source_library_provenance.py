@@ -59,12 +59,14 @@ def source_snapshot(connection: sqlite3.Connection, source_kind: str, source_id:
 def library_source_status(connection: sqlite3.Connection, document_id: str, version_id: str | None) -> str:
     if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_source_bindings'").fetchone() is None:
         return "current"
-    binding = connection.execute("SELECT source_kind,source_id FROM knowledge_source_bindings WHERE document_id=?", (document_id,)).fetchone()
+    binding = connection.execute(
+        "SELECT source_kind,source_id,project_id FROM knowledge_source_bindings WHERE document_id=?", (document_id,)
+    ).fetchone()
     if binding is None:
         return "current"
     version = connection.execute("SELECT source_kind,source_id,source_version,source_hash FROM knowledge_source_versions "
                                  "WHERE library_version_id=? AND document_id=?", (version_id, document_id)).fetchone()
-    if version is None or tuple(version[:2]) != tuple(binding):
+    if version is None or tuple(version[:2]) != tuple(binding[:2]):
         return "needs_review"
     try:
         current = source_snapshot(connection, binding[0], binding[1])
@@ -73,6 +75,13 @@ def library_source_status(connection: sqlite3.Connection, document_id: str, vers
             "SELECT 1 FROM review_documents WHERE document_id=?" if binding[0] == "review_document" else
             "SELECT 1 FROM meeting_notes WHERE note_id=? AND status!='deleted'", (binding[1],),
         ).fetchone() is None else "needs_review"
+    # A copied final is still discoverable in the original project after a move,
+    # but cannot be cited there while its source meeting is outside that scope.
+    if binding[0] == "review_document" and not connection.execute(
+        "SELECT 1 FROM meeting_knowledge_context WHERE meeting_id=? AND project_id=? AND selection_mode!='none'",
+        (current["source_meeting_id"], binding[2]),
+    ).fetchone():
+        return "needs_review"
     return "current" if version[2] == current["source_version"] and version[3] == current["source_hash"] else "needs_review"
 
 

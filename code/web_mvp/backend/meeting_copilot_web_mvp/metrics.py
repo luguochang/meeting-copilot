@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 
 from meeting_copilot_web_mvp import asr_stream
 from meeting_copilot_web_mvp.logging_config import get_logger
-from meeting_copilot_web_mvp.local_runtime_paths import venv_python_path
+from meeting_copilot_web_mvp.runtime_paths import sherpa_python
 
 _log = get_logger("meeting_copilot_web_mvp.metrics")
 REPO_ENV_FILE = Path(__file__).resolve().parents[4] / ".env"
@@ -60,9 +60,7 @@ def validate_config() -> list[str]:
         issues.append("LLM_GATEWAY_BASE_URL not set — LLM features (cards/minutes/approach) disabled")
     if not os.environ.get("LLM_GATEWAY_API_KEY"):
         issues.append("LLM_GATEWAY_API_KEY not set — LLM features disabled")
-    repo_root = Path(__file__).resolve().parents[4]
-    sherpa_venv = venv_python_path(repo_root / "code" / "asr_runtime" / ".venv-sherpa")
-    if not asr_stream.funasr_realtime_available() and not sherpa_venv.is_file():
+    if not asr_stream.funasr_realtime_available() and not sherpa_python().is_file():
         issues.append(
             "local realtime ASR runtime not found — install the Windows FunASR or sherpa sidecar environment"
         )

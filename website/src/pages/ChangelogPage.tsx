@@ -10,12 +10,9 @@ export function ChangelogPage() {
     <main className="subpage changelog-page" id="main-content">
       <header className="subpage-hero">
         <div className="container" data-reveal>
-          <span className="eyebrow">更新日志</span>
-          <h1>
-            把已验证、进行中<br />
-            和未完成说清楚。
-          </h1>
-          <p>这里记录公开预览版、官网和产品功能的主要变化；稳定版承诺仍以正式发布说明为准。</p>
+          <span className="eyebrow">{site.stage}</span>
+          <h1>更新日志</h1>
+          <p>首次使用？请先阅读 <a href="/docs#release">Windows 上手指南</a>。</p>
         </div>
       </header>
       <div className="container changelog-list">
@@ -44,11 +41,11 @@ export function ChangelogPage() {
       <section className="changelog-cta">
         <div className="container" data-reveal>
           <div>
-            <span className="eyebrow">Windows 公开预览</span>
-            <h2>下载 0.1.0，开始一次本地优先的会议记录。</h2>
+            <span className="eyebrow">{site.stage}</span>
+            <h2>下载便携 ZIP，解压即用</h2>
           </div>
           <a className="button button--primary" href={site.windowsDownloadUrl}>
-            下载 Windows 版 <Icon name="download" size={17} />
+            下载 Windows 版 · 约 74 MB <Icon name="download" size={17} />
           </a>
         </div>
       </section>

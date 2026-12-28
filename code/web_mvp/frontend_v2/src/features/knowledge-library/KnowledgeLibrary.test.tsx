@@ -3,6 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { KnowledgeApi, KnowledgeDocument, KnowledgeFolder, KnowledgeJob, KnowledgeVersion } from "../../api/knowledge";
 import { KnowledgeLibrary } from "./KnowledgeLibrary";
+import { getProjectBriefing, listProjectMeetings, type ProjectBriefing, type ProjectMeeting } from "../../api/knowledgeClosure";
+
+vi.mock("../../api/knowledgeClosure", () => ({
+  getProjectBriefing: vi.fn().mockResolvedValue({ needs_review_count: 0 }),
+  listProjectMeetings: vi.fn(),
+}));
 import type { ProjectOutcomesApi } from "../../api/projectOutcomes";
 
 const project = { id: "project-1", name: "产品项目", description: "产品会议背景", revision: 1, archivedAtMs: null };
@@ -230,4 +236,79 @@ it.each(["theirs", "mine"])("handles 409 without advancing the document revision
     expect(api.saveVersion).toHaveBeenCalledTimes(1);
   }
   expect(api.confirmVersion).not.toHaveBeenCalled();
+});
+
+it("opens the project form only after explicit discard, without creating a project", async () => {
+  const user = userEvent.setup();
+  const { api } = show();
+  await selectDocument(user);
+  fireEvent.change(screen.getByLabelText("转换文本"), { target: { value: "待保存的修订" } });
+  await user.click(screen.getByRole("button", { name: "新建项目" }));
+  expect(screen.queryByRole("dialog", { name: "新建项目" })).toBeNull();
+  await user.click(within(screen.getByRole("dialog", { name: "确认操作" })).getByRole("button", { name: "继续" }));
+  expect(screen.getByRole("dialog", { name: "新建项目" })).toBeVisible();
+  expect(api.createProject).not.toHaveBeenCalled();
+  expect(api.saveVersion).not.toHaveBeenCalled();
+});
+
+it("shows the project review count and server summary only for the matching version", async () => {
+  const user = userEvent.setup();
+  const api = apiFixture();
+  const summarized = { ...document, summaryText: "报告等待财务复核", summaryVersionId: version.id, keyTerms: ["复核", "财务"] };
+  const older = { ...version, id: "older", number: 0, content: "历史文本" };
+  vi.mocked(api.listDocuments).mockResolvedValue({ ...empty, items: [summarized] });
+  vi.mocked(api.getDocument).mockResolvedValue({ document: summarized, version, latestDraftVersionId: version.id });
+  vi.mocked(api.listVersions).mockResolvedValue({ ...empty, items: [version, older] });
+  vi.mocked(api.getVersion).mockResolvedValue(older);
+  vi.mocked(getProjectBriefing).mockResolvedValueOnce({ needs_review_count: 2 } as ProjectBriefing);
+  show(api);
+  await selectDocument(user);
+  expect(screen.getByText("有 2 份归档资料的源会议已更新，建议复核确认")).toBeVisible();
+  expect(screen.getAllByText("报告等待财务复核")).toHaveLength(2);
+  expect(screen.getAllByText("财务")).toHaveLength(2);
+  await user.selectOptions(screen.getByLabelText("查看资料版本"), "older");
+  await waitFor(() => expect(screen.getByLabelText("转换文本")).toHaveValue("历史文本"));
+  expect(screen.getAllByText("报告等待财务复核")).toHaveLength(1);
+});
+
+it("links the five project views and opens a meeting from a paginated, retryable list", async () => {
+  const meeting: ProjectMeeting = {
+    meeting_id: "m2", title: "周会第二场", status: "ended", created_at_ms: 1700000000000,
+    open_action_count: 2, archived_document_id: document.id, archived_at_ms: 1700000000500,
+    transcript_segment_count: 3, has_minutes: true, has_user_final: true,
+  };
+  vi.mocked(listProjectMeetings).mockRejectedValueOnce(new Error("network"))
+    .mockResolvedValueOnce({ items: [meeting], next_cursor: "older", has_more: true })
+    .mockResolvedValueOnce({ items: [{ ...meeting, title: "上周例会", meeting_id: "m1", archived_document_id: null }], next_cursor: null, has_more: false });
+  const { onOpenMeeting } = show(apiFixture(), { projectApi: {} as ProjectOutcomesApi, memoryApi: {} as import("../../api/memory").MemoryApi });
+  const user = userEvent.setup();
+  const tabs = within(screen.getByRole("navigation", { name: "资料库工作视图" }));
+  expect(tabs.getAllByRole("button").map((button) => button.textContent)).toEqual(["项目资料", "关联会议", "决策与待办", "项目 Wiki", "术语偏好"]);
+  await user.click(tabs.getByRole("button", { name: "关联会议" }));
+  await user.click(await screen.findByRole("button", { name: "重试" }));
+  expect(await screen.findByRole("button", { name: /周会第二场.*已结束.*已归档.*未完成待办 2/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "下一页" }));
+  await user.click(await screen.findByRole("button", { name: /上周例会.*未归档/ }));
+  expect(listProjectMeetings).toHaveBeenLastCalledWith(project.id, expect.objectContaining({ cursor: "older" }), expect.any(AbortSignal));
+  expect(onOpenMeeting).toHaveBeenCalledExactlyOnceWith("m1");
+});
+
+it("resolves the linked project even when the selector initially returns a different page", async () => {
+  const api = apiFixture();
+  const linked = { ...project, id: "linked", name: "目标项目" };
+  vi.mocked(api.listProjects).mockResolvedValueOnce({ items: [project], nextCursor: "more", hasMore: true })
+    .mockResolvedValueOnce({ ...empty, items: [linked] });
+  show(api, { initialProjectId: linked.id });
+  await waitFor(() => expect(screen.getByLabelText("选择项目")).toHaveValue(linked.id));
+  expect(api.listDocuments).toHaveBeenCalledWith(expect.objectContaining({ projectId: linked.id }), expect.any(AbortSignal));
+  expect(getProjectBriefing).toHaveBeenCalledWith(linked.id, expect.any(AbortSignal));
+});
+
+it("retains loaded documents and the active editor on a repeated selection of the same project", async () => {
+  const user = userEvent.setup();
+  show();
+  await selectDocument(user);
+  await user.selectOptions(screen.getByLabelText("选择项目"), project.id);
+  expect(screen.queryByLabelText("转换文本")).toHaveValue(version.content);
+  expect(screen.queryByRole("button", { name: /预算方案/ })).toBeVisible();
 });

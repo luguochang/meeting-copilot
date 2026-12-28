@@ -4,7 +4,7 @@ import { useAsrEngine } from "./useAsrEngine";
 import { asrPreparationBlocker, parseAsrRuntimeStatus } from "../../api/schema";
 
 const path = "/providers/asr/engine";
-const snapshot = { requested_engine: "sherpa_xasr_960", status: "ready", process_running: true };
+const snapshot = { legacy_funasr_visible: true, requested_engine: "sherpa_xasr_960", status: "ready", process_running: true };
 const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 function Control() {
   const state = useAsrEngine(true, "status");
@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllGlobals());
 it("loads status without loading models, switches explicitly and releases an idle worker", async () => {
   const backend = vi.fn().mockResolvedValueOnce(reply(snapshot))
     .mockResolvedValueOnce(reply({ ...snapshot, requested_engine: "funasr_pytorch" }))
-    .mockResolvedValueOnce(reply({ requested_engine: "funasr_pytorch", status: "idle_unloaded", released: true }));
+    .mockResolvedValueOnce(reply({ legacy_funasr_visible: true, requested_engine: "funasr_pytorch", status: "idle_unloaded", released: true }));
   vi.stubGlobal("fetch", backend);
   render(<Control />);
   const selector = await screen.findByLabelText("实时语音引擎");

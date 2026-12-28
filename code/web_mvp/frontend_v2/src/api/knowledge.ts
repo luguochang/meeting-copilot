@@ -13,6 +13,7 @@ export interface KnowledgeDocument {
   id: string; projectId: string; folderId: string | null; kind: string; title: string;
   sourceMeetingId: string | null; filename: string | null; activeVersionId: string | null;
   status: KnowledgeDocumentStatus; importStatus: string; errorCode: string | null; errorMessage: string | null; revision: number;
+  summaryText?: string; keyTerms?: string[]; summarySource?: string; summaryVersionId?: string;
   sourceStatus?: KnowledgeSourceStatus; sourceBinding?: { sourceKind: string; sourceId: string } | null;
 }
 export interface KnowledgeLocator { type: string; page?: number; paragraph?: number; [key: string]: unknown }
@@ -71,7 +72,13 @@ function parseFolder(value: unknown): KnowledgeFolder { const x = record(value, 
 function parseDocument(value: unknown): KnowledgeDocument {
   const x = record(value, "document"); const status = string(x.status, "document.status");
   if (!["draft", "active", "disabled", "deleted"].includes(status)) throw new ContractError("未知资料状态");
-  return { sourceStatus: sourceStatus(x.source_status), sourceBinding: sourceBinding(x.source_binding), id: string(x.id, "document.id"), projectId: string(x.project_id, "document.project_id"), folderId: nullable(x.folder_id), kind: string(x.kind, "document.kind"), title: string(x.title, "document.title"), sourceMeetingId: nullable(x.source_meeting_id), filename: nullable(x.filename), activeVersionId: nullable(x.active_version_id), status: status as KnowledgeDocumentStatus, importStatus: string(x.import_status, "document.import_status"), errorCode: nullable(x.error_code), errorMessage: nullable(x.error_message), revision: number(x.revision, "document.revision") };
+  const summary = x.summary && typeof x.summary === "object" ? record(x.summary, "document.summary") : {};
+  return {
+    summaryText: typeof x.summary_text === "string" ? x.summary_text : undefined,
+    keyTerms: Array.isArray(x.key_terms) ? [...new Set(x.key_terms.filter((term): term is string => typeof term === "string" && !!term.trim()))] : undefined,
+    summarySource: typeof x.summary_source === "string" ? x.summary_source : undefined,
+    summaryVersionId: typeof summary.version_id === "string" ? summary.version_id : undefined,
+    sourceStatus: sourceStatus(x.source_status), sourceBinding: sourceBinding(x.source_binding), id: string(x.id, "document.id"), projectId: string(x.project_id, "document.project_id"), folderId: nullable(x.folder_id), kind: string(x.kind, "document.kind"), title: string(x.title, "document.title"), sourceMeetingId: nullable(x.source_meeting_id), filename: nullable(x.filename), activeVersionId: nullable(x.active_version_id), status: status as KnowledgeDocumentStatus, importStatus: string(x.import_status, "document.import_status"), errorCode: nullable(x.error_code), errorMessage: nullable(x.error_message), revision: number(x.revision, "document.revision") };
 }
 function parseVersionMetadata(value: unknown): KnowledgeVersionMetadata { const x = record(value, "version"); return { id: string(x.id, "version.id"), documentId: string(x.document_id, "version.document_id"), number: number(x.number, "version.number"), origin: string(x.origin, "version.origin"), confirmedAtMs: timestamp(x.confirmed_at_ms) }; }
 function parseVersion(value: unknown): KnowledgeVersion {

@@ -1,3 +1,4 @@
+import { useNoteDraftSave } from "./useNoteDraftSave";
 import type { KnowledgeApi } from "../../api/knowledge";
 import type { DocumentSourceEvidence } from "../../domain/events";
 import { DraftConflictDialog } from "../knowledge-library/DraftConflictDialog";
@@ -65,14 +66,9 @@ export function NotesCenter({
   const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
   const [loading, setLoading] = useState(true);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [saveTick, setSaveTick] = useState(0); const saveInFlight = useRef(false);
   const [latestCompared, setLatestCompared] = useState<MeetingNote | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const titleRef = useRef(title);
-  const bodyRef = useRef(body);
   const hydratedNoteIdRef = useRef<string | null>(null);
-  titleRef.current = title;
-  bodyRef.current = body;
 
   const selectedNote = useMemo(
     () => notes.find((note) => note.noteId === selectedNoteId) ?? null,
@@ -157,40 +153,13 @@ export function NotesCenter({
     setSaveState(keepLocal ? "idle" : "saved");
   };
 
-  const guard = (action: (() => void) | undefined) => {
-    if (dirtyRef.current || saveInFlight.current || saveState === "saving") {
-      if (saveState !== "error") setError("请补全标题和正文，等待当前笔记保存成功后再切换。");
-      return;
-    }
-    action?.();
-  };
-
-  useEffect(() => {
-    if (!dirty || !selectedNote || !api.updateNote || saveInFlight.current || saveState === "error") return;
-    const updateNote = api.updateNote.bind(api);
-    const noteId = selectedNote.noteId;
-    const expectedVersion = selectedNote.version;
-    const nextTitle = title.trim();
-    const nextBody = body.trim();
-    if (!nextTitle || !nextBody) return;
-    const timer = window.setTimeout(() => {
-      saveInFlight.current = true;
-      setSaveState("saving");
-      void updateNote(noteId, expectedVersion, { title: nextTitle, body: nextBody })
-        .then((updated) => {
-          setNotes((current) => current.map((note) => note.noteId === updated.noteId ? updated : note));
-          const matches = titleRef.current.trim() === nextTitle && bodyRef.current.trim() === nextBody;
-          if (matches) { setDirty(false); setError(null); }
-          setSaveState(matches ? "saved" : "idle");
-        })
-        .catch((saveError) => {
-          setSaveState("error");
-          setError(saveError instanceof Error ? saveError.message : "自动保存失败");
-          if (saveError?.status === 409) void readLatest();
-        }).finally(() => { saveInFlight.current = false; setSaveTick((x) => x + 1); });
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [api, body, dirty, readLatest, saveState, saveTick, selectedNote, title]);
+  const guard = useNoteDraftSave({
+    api, selectedNote, title, body, dirty, saveState, setSaveState, setError, readLatest,
+    onSaved(updated, complete) {
+      setNotes(current => current.map(note => note.noteId === updated.noteId ? updated : note));
+      if (complete) setDirty(false);
+    },
+  });
 
   const updateStatus = async (nextStatus: MeetingNoteStatus) => {
     if (!selectedNote || !api.updateNote) return;

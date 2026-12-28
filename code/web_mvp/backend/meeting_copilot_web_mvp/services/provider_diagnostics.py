@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import platform
 from typing import Any
 
@@ -22,6 +23,13 @@ from .live_history import _realtime_asr_providers
 from .provider_policy import _realtime_provider_identity
 
 
+def _probe_realtime_providers(data_dir):
+    # Older embedders supply a zero-argument provider probe via the app facade.
+    if not inspect.signature(_realtime_asr_providers).parameters:
+        return _realtime_asr_providers()
+    return _realtime_asr_providers(data_dir)
+
+
 class ProviderDiagnosticsMixin:
     def providers_health(self) -> dict[str, Any]:
         llm_config = llm_service.LlmConfig.from_env()
@@ -37,7 +45,7 @@ class ProviderDiagnosticsMixin:
         )
         (
             realtime_asr_providers,
-            batch_file_asr_available,
+            file_provider,
             resident_file_asr_available,
             file_asr_available,
             degradation_status,
@@ -58,8 +66,8 @@ class ProviderDiagnosticsMixin:
             "realtime_circuit": realtime_circuit,
             "asr": {
                 "file_provider": (
-                    "local_funasr_batch"
-                    if batch_file_asr_available
+                    file_provider
+                    if file_provider
                     else "local_funasr_resident_file"
                     if resident_file_asr_available
                     else "unavailable"
@@ -133,9 +141,12 @@ class ProviderDiagnosticsMixin:
         }
 
     def _asr_and_degradation_health(self, realtime_circuit):
-        realtime_asr_providers = _realtime_asr_providers()
-        batch_file_asr_available = batch_transcribe.is_available()
-        resident_file_asr_available = asr_refiner.refinement_capability().get("status") == "ready"
+        realtime_asr_providers = _probe_realtime_providers(self.data_dir_path)
+        batch_file_asr_available, provider = batch_transcribe.inspect_file_asr(self.data_dir_path)
+        resident_file_asr_available = (
+            not batch_file_asr_available and provider == "local_funasr_batch"
+            and asr_refiner.refinement_capability().get("status") == "ready"
+        )
         file_asr_available = batch_file_asr_available or resident_file_asr_available
         degradation_status = get_degradation_controller().to_status_dict()
         if realtime_circuit.get("state") != "closed":
@@ -149,7 +160,7 @@ class ProviderDiagnosticsMixin:
             }
         return (
             realtime_asr_providers,
-            batch_file_asr_available,
+            provider if batch_file_asr_available else None,
             resident_file_asr_available,
             file_asr_available,
             degradation_status,
@@ -189,7 +200,7 @@ class ProviderDiagnosticsMixin:
         try:
             provider_status = self.providers_health()
         except (OSError, RuntimeError, ValueError):
-            realtime_asr_providers = _realtime_asr_providers()
+            realtime_asr_providers = _probe_realtime_providers(self.data_dir_path)
             provider_status = {
                 "llm": {
                     "configured": False,
@@ -198,7 +209,7 @@ class ProviderDiagnosticsMixin:
                     "api_style": "invalid_config",
                 },
                 "asr": {
-                    "file_asr_available": batch_transcribe.is_available(),
+                    "file_asr_available": batch_transcribe.inspect_file_asr(self.data_dir_path)[0],
                     "realtime_asr_available": bool(realtime_asr_providers),
                 },
             }
@@ -260,7 +271,7 @@ class ProviderDiagnosticsMixin:
                 },
                 "file_asr": {
                     "kind": "file_asr",
-                    "provider": "local_funasr_batch",
+                    "provider": asr_status.get("file_provider", "unavailable"),
                     "available": bool(asr_status.get("file_asr_available")),
                     "supports_file_asr": bool(asr_status.get("file_asr_available")),
                     "mode": "local",

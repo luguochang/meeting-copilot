@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { UserGuideLauncher } from "../features/onboarding/UserGuideDialog";
 import { BrandMark } from "./BrandMark";
 
 type NavigationPage = "meetings" | "live" | "notes" | "knowledge" | "capabilities";
@@ -201,6 +202,7 @@ function ProductNavigationBody({
       </nav>
 
       <div className="product-nav-controls" aria-label="侧栏显示设置">
+        <UserGuideLauncher />
         <button
           className="product-nav-control"
           type="button"

@@ -473,6 +473,13 @@ describe("HttpMeetingApi", () => {
     expect(form.get("file")).toBeInstanceOf(File);
   });
 
+  it("preserves the lightweight model setup prompt for imports", async () => {
+    const message = "请先在「离线能力」下载或导入 128 MB 轻量语音模型，再导入录音。";
+    const result = { state: "unavailable", reason: "sherpa_model_missing", message };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(result)));
+    expect(await new HttpMeetingApi().getImportReadiness("wav")).toEqual(result);
+  });
+
   it("checks file readiness without uploading and sends deferred transcription only when the user chooses it", async () => {
     const fetchSpy = vi.fn().mockResolvedValueOnce(response({ state: "unavailable", reason: "asr_capacity_unavailable", message: "本机可用内存资源不足" }))
       .mockResolvedValueOnce(response({ meeting_id: "retained", import_job: { status: "deferred", source_available: true, retryable: true } }));

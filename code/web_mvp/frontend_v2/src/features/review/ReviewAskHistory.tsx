@@ -66,7 +66,7 @@ export function ReviewAskHistory({ api, meetingId, knowledgeApi, onEvidence, onK
                     {message.status !== "completed" && <p>本次回答未完成。</p>}
                     {stale && <p>回答依据已变化，旧回答仅供核对。</p>}
                     {message.evidenceStatus === "unknown" && !stale && <p>这一历史回答的依据版本未完整记录，请核对原文。</p>}
-                    <SourceEvidenceList evidence={message.evidence} api={knowledgeApi} meetingId={meetingId}
+                    <SourceEvidenceList showBadges evidence={message.evidence} api={knowledgeApi} meetingId={meetingId}
                       onTranscript={onEvidence} onDocument={onKnowledgeSource} stale={stale} />
                     <footer><SaveAskNoteButton api={api} message={message} alreadySaved={savedNotes.has(message.messageId)} /></footer>
                   </>

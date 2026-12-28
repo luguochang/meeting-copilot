@@ -5,6 +5,7 @@ import type { MemoryApi } from "../../api/memory";
 import { MemoryPanel } from "../memory/MemoryPanel";
 import { isTranscriptEvidence } from "../../api/sourceEvidence";
 import { MeetingKnowledgeScope } from "../knowledge-library/MeetingKnowledgeScope";
+import { ProjectBriefingCard } from "./ProjectBriefingCard";
 import { SourceEvidenceList } from "../knowledge-library/SourceEvidenceList";
 import { Check, ChevronDown, ChevronUp, Clock3, FileCheck2, ListTodo, LoaderCircle, MessageSquareText, Plus, Quote, Save, Send, Target } from "lucide-react";
 import { SaveAskNoteButton } from "../notes/SaveAskNoteButton";
@@ -108,7 +109,8 @@ export function AiWorkspace({
   const [scope, setScope] = useState<AskAiScope>("recent");
   const [includeKnowledge, setIncludeKnowledge] = useState(true);
   const [knowledgeRefresh, setKnowledgeRefresh] = useState(0);
-  const [memoryProjectId, setMemoryProjectId] = useState<string | null>(null);
+  const [boundProject, setBoundProject] = useState<{ meetingId: string; projectId: string | null }>();
+  const memoryProjectId = boundProject?.meetingId === meetingId ? boundProject.projectId : null;
   const [recentMinutes, setRecentMinutes] = useState<1 | 3 | 5 | 10>(3);
   const [recentContextOpen, setRecentContextOpen] = useState(true);
   const [recentContextExpanded, setRecentContextExpanded] = useState(false);
@@ -135,11 +137,13 @@ export function AiWorkspace({
   const questionRef = useRef<HTMLTextAreaElement | null>(null);
   const workspaceId = useId();
   useEffect(() => {
-    if (!memoryApi || !knowledgeApi) return;
+    if (!knowledgeApi || tab !== "context") return;
     const controller = new AbortController();
-    void knowledgeApi.getMeetingContext(meetingId, controller.signal).then((context) => { if (!controller.signal.aborted) setMemoryProjectId(context.projectId); }).catch(() => { if (!controller.signal.aborted) setMemoryProjectId(null); });
+    void knowledgeApi.getMeetingContext(meetingId, controller.signal).then((context) => {
+      if (!controller.signal.aborted) setBoundProject({ meetingId, projectId: context.projectId });
+    }).catch(() => { if (!controller.signal.aborted) setBoundProject(undefined); });
     return () => controller.abort();
-  }, [knowledgeApi, knowledgeRefresh, meetingId, memoryApi]);
+  }, [knowledgeApi, knowledgeRefresh, meetingId, tab]);
   const addProjectCandidate = projectApi ? async (factType: "decision" | "action_item", factId: string) => {
     const fact = (factType === "decision" ? railProps.decisionCandidates : railProps.actionItems).find((value) => value.id === factId);
     try {
@@ -340,7 +344,7 @@ export function AiWorkspace({
         text: message.content,
         sourceMessageId: message.messageId,
         evidence: message.evidence.filter(isTranscriptEvidence),
-        sourceEvidence: message.evidence.filter((item) => item.sourceType === "document"),
+        sourceEvidence: message.evidence.filter((item) => item.sourceType === "document" || item.sourceType === "project_state"),
       });
       setSavedEntityKeys((current) => new Set(current).add(key));
       onEntitiesChanged?.();
@@ -536,6 +540,7 @@ export function AiWorkspace({
           aria-labelledby={`${workspaceId}-tab-context`}
           tabIndex={0}
         >
+          {memoryProjectId && <ProjectBriefingCard projectId={memoryProjectId} currentMeetingId={meetingId} />}
           {api.getMeetingPreparation ? <><header>
             <div><span>会中上下文</span><strong>会议目标</strong></div>
             <small>{preparation ? `版本 ${preparation.version} · 共 ${Math.max(preparationVersionCount, preparation.version)} 个版本` : "正在加载"}</small>
@@ -629,7 +634,7 @@ export function AiWorkspace({
                 <span>{message.role === "user" ? "你" : "AI"}</span>
                 <div><ReactMarkdown>{message.content || (message.status === "failed" ? "本次回答失败，请重试。" : "")}</ReactMarkdown></div>
                 {message.role === "assistant" && (message.evidenceStatus === "stale" || message.errorClass === "EvidenceSuperseded") ? <p className="inline-error" role="status">回答依据已变化或移出范围，此回答已过期，保留内容仅供历史核对。请重新提问。</p> : message.role === "assistant" && message.evidenceStatus === "unknown" ? <p>这一历史回答的依据版本未完整记录，请核对原文。</p> : null}
-                {message.role === "assistant" ? <SourceEvidenceList evidence={message.evidence} api={knowledgeApi} meetingId={meetingId} onTranscript={onEvidence} onDocument={onKnowledgeSource} stale={message.evidenceStatus === "stale" || message.errorClass === "EvidenceSuperseded"} /> : null}
+                {message.role === "assistant" ? <SourceEvidenceList showBadges evidence={message.evidence} api={knowledgeApi} meetingId={meetingId} onTranscript={onEvidence} onDocument={onKnowledgeSource} stale={message.evidenceStatus === "stale" || message.errorClass === "EvidenceSuperseded"} /> : null}
                 {message.role === "assistant" && message.status === "completed" && message.evidenceStatus !== "stale" && message.errorClass !== "EvidenceSuperseded" ? (
                   <footer>
                     <button type="button" onClick={() => assistantEvidence(message) && onEvidence(assistantEvidence(message)!)} disabled={!assistantEvidence(message)}>

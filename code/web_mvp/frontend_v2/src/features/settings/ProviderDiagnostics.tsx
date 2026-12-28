@@ -120,13 +120,15 @@ function piStatus(panel: ProviderPanel) {
 
 function ProviderLanes({ panel }: { panel: ProviderPanel }) {
   const { providerStatus } = panel;
-  if (!providerStatus.provider_lanes) return null;
+  if (!providerStatus.provider_lanes && panel.showExperimentalPi) return null;
+  const missingStatus = panel.phase === "unconfigured" ? "未配置" : "状态未知";
   return (
     <section className="provider-lane-status" aria-label="AI 功能通道状态">
       <strong>各功能当前状态</strong>
-      <p className="provider-settings-note">连接测试验证通用模型的文字响应。开启 Pi 后可单独测试实时模型的工具调用。</p>
+      <p className="provider-settings-note">连接测试验证通用模型的文字响应。{panel.showExperimentalPi && "开启 Pi 后可单独测试实时模型的工具调用。"}</p>
       <dl>
         {Object.entries(laneNames).map(([name, label]) => {
+          if (!panel.showExperimentalPi && (name === "pi_realtime" || name === "pi_deep")) return null;
           const lane = providerStatus.provider_lanes?.[name as keyof typeof laneNames];
           return <div key={name}>
             <dt>{label}</dt>
@@ -135,7 +137,7 @@ function ProviderLanes({ panel }: { panel: ProviderPanel }) {
               {lane.active_count !== null && lane.active_count > 0 ? ` · ${lane.admission_group === "realtime" ? "实时共享通道" : "当前通道"}处理中 ${lane.active_count}` : ""}
               {lane.pending_count !== null && lane.pending_count > 0 ? ` · 等待 ${lane.pending_count}` : ""}
               {lane.last_result ? <p className="provider-settings-note">本次运行最近请求：{resultLabels[lane.last_result.outcome] ?? "结果未知"}；不代表当前配置已验证</p> : null}
-            </> : "状态未知"}</dd>
+            </> : missingStatus}</dd>
           </div>;
         })}
       </dl>
@@ -146,7 +148,7 @@ function ProviderLanes({ panel }: { panel: ProviderPanel }) {
 export function ProviderDiagnostics({ panel }: { panel: ProviderPanel }) {
   const { config, busy, providerStatus, costStats, confirmingClear, setConfirmingClear,
     diagnosticsOpen, setDiagnosticsOpen } = panel;
-  const realtimeReadinessLabel = piStatus(panel);
+  const realtimeReadinessLabel = panel.showExperimentalPi ? piStatus(panel) : null;
   return (
     <details className="provider-advanced provider-diagnostics" onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}>
       <summary>诊断与用量</summary>

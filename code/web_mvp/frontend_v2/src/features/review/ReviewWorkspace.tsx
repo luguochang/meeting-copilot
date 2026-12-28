@@ -53,7 +53,7 @@ import { segmentDomId } from "../live-meeting/domIds";
 import type { KnowledgeApi } from "../../api/knowledge";
 import type { ProjectOutcomesApi } from "../../api/projectOutcomes";
 import type { ProjectReconcileApi } from "../../api/projectReconcile";
-import { ReviewProjectActions } from "./ReviewProjectActions";
+import { ReviewArchiveArea, ReviewArchiveButton } from "./ReviewArchiveArea";
 import { ReviewAskHistory } from "./ReviewAskHistory";
 import type { DocumentSaveState } from "./useReviewDocumentDraft";
 import type { TranscriptRecoveryApi } from "../../api/transcriptRecovery";
@@ -67,6 +67,7 @@ interface ReviewWorkspaceProps {
   recoveryApi?: TranscriptRecoveryApi;
   knowledgeApi?: KnowledgeApi; projectApi?: ProjectOutcomesApi; reconcileApi?: ProjectReconcileApi;
   onKnowledgeSource?: (source: DocumentSourceEvidence, meetingId?: string) => void;
+  onOpenProject?: (projectId: string) => void;
   onOpenKnowledgeDocument?: (target: { documentId: string; projectId: string }) => void; onOpenProjectProposals?: (projectId: string) => void;
   state: MeetingViewState;
   onReloadTranscript(): Promise<void> | void;
@@ -136,8 +137,7 @@ function audioErrorMessage(errorClass: string | null): string {
 
 const PROVIDER_NOT_CONFIGURED_ERROR = "ProviderRuntimeNotConfiguredDeferred";
 
-function correctionRetryHint(availability: unknown): string | null {
-  const data = availability && typeof availability === "object" ? availability as Record<string, unknown> : {};
+function correctionRetryHint(data: Record<string, unknown>): string | null {
   switch (data.state) {
     case "closed": return null;
     case "disabled": return "请在右上角的 AI 设置中开启「大模型校对」，再返回本场重试。";
@@ -358,7 +358,7 @@ function matchingArtifactOutput(job: ReviewJob | undefined, artifactJobId: strin
 }
 
 function retainedProductNotice(job: ReviewJob | undefined): string | null {
-  if (!job) return null;
+  if (!job || (job.status === "retry_wait" && providerNotConfigured(job))) return null;
   if (["failed", "cancelled"].includes(job.status)) return "本轮未完成，已保留内容请核对。";
   if (["pending", "running", "retry_wait"].includes(job.status)) return "本轮正在处理，当前展示已保留内容。";
   if (job.status === "unknown") return "本轮任务状态需核对，当前展示已保留内容。";
@@ -809,7 +809,7 @@ function StructuredRevisionHistory({
 export function ReviewWorkspace({
   api,
   recoveryApi,
-  knowledgeApi, projectApi, reconcileApi, onOpenKnowledgeDocument, onOpenProjectProposals,
+  knowledgeApi, projectApi, reconcileApi, onOpenKnowledgeDocument, onOpenProjectProposals, onOpenProject,
   onKnowledgeSource,
   state,
   onReloadTranscript,
@@ -842,7 +842,7 @@ export function ReviewWorkspace({
   });
   const refreshAction = onRefresh ?? (() => undefined);
   const [activeTab, setActiveTab] = useState<ReviewTab>("review");
-  const [openedProjectMeeting, setOpenedProjectMeeting] = useState<string | null>(null);
+  const [archiveMeeting, setArchiveMeeting] = useState<string | null>(null);
   const [minutesSaveState, setMinutesSaveState] = useState<DocumentSaveState>("saved");
   const [pendingEvidence, setPendingEvidence] = useState<string | null>(null);
   const [evidenceReturnTab, setEvidenceReturnTab] = useState<ReviewTab | null>(null);
@@ -860,7 +860,9 @@ export function ReviewWorkspace({
   const [retryingTranscriptCorrection, setRetryingTranscriptCorrection] = useState(false);
   const [transcriptCorrectionError, setTranscriptCorrectionError] = useState<string | null>(null);
   const [correctionReceipt, setCorrectionReceipt] = useState<{ meetingId: string; message: string } | null>(null);
-  const retryHint = correctionRetryHint(state.diagnostics.correction_availability);
+  const availability = state.diagnostics.correction_availability;
+  const correctionService = availability && typeof availability === "object" ? availability as Record<string, unknown> : {};
+  const retryHint = correctionRetryHint(correctionService);
   const [jobErrors, setJobErrors] = useState<Partial<Record<ReviewJobKind, string>>>({});
   const [revisionHistoryKind, setRevisionHistoryKind] = useState<ReviewDocumentKind | null>(null);
   const [documentRevisions, setDocumentRevisions] = useState<ReviewDocumentRevision[]>([]);
@@ -898,6 +900,7 @@ export function ReviewWorkspace({
     () => summarizeTranscriptCorrection(transcript),
     [transcript],
   );
+  const waitingForAiSetup = transcriptCorrection.state === "processing" && correctionService.state === "unconfigured";
   const keptSuggestions = state.suggestions.filter(
     (suggestion) => suggestion.status === "committed" && suggestion.feedback === "kept",
   );
@@ -912,6 +915,12 @@ export function ReviewWorkspace({
       && state.diagnostics.degradation_reasons.includes("asr_semantic_quality_blocked")));
   const reviewQuestions = mergeOpenQuestions(minutesActionData.openQuestions, pendingQuestions);
   const minutesJob = state.reviewJobs.minutes;
+  const expiredBeforeSetup = useMemo(() => {
+    const missingAi = state.importJob?.status === "succeeded" && correctionService.state === "unconfigured";
+    const expired = (job?: ReviewJob) => missingAi && !qualityPaused && job?.status === "cancelled"
+      && job.attempts === 0 && job.errorClass === "deadline_exceeded";
+    return { minutes: expired(state.reviewJobs.minutes), approach: expired(state.reviewJobs.approach), index: false };
+  }, [correctionService.state, qualityPaused, state.importJob?.status, state.reviewJobs]);
   const minutesOutput = matchingArtifactOutput(minutesJob, state.minutes?.jobId);
   const minutesQuality = minutesOutput?.degraded === false ? "complete"
     : minutesOutput?.degraded === true ? "degraded" : "unknown";
@@ -1205,13 +1214,13 @@ export function ReviewWorkspace({
     () => (["minutes", "approach", "index"] as const).map((kind) => ({
       kind,
       job: state.reviewJobs[kind],
-      state: jobState(state.reviewJobs[kind], qualityPaused),
+      state: expiredBeforeSetup[kind] ? { text: "需配置 AI", tone: "warning" } : jobState(state.reviewJobs[kind], qualityPaused),
       blockedByQuality: needsSource(state.reviewJobs[kind]) || (qualityPaused && (kind === "minutes" || kind === "approach")),
     })),
-    [qualityPaused, state.reviewJobs],
+    [expiredBeforeSetup, qualityPaused, state.reviewJobs],
   );
   const failedReviewJobNames = reviewJobEntries
-    .filter(({ job, blockedByQuality }) => (
+    .filter(({ kind, job, blockedByQuality }) => !expiredBeforeSetup[kind] && (
       job && ["failed", "cancelled"].includes(job.status) && !blockedByQuality
     ))
     .map(({ kind }) => {
@@ -1454,14 +1463,14 @@ export function ReviewWorkspace({
           <div
             key={kind}
             className={`review-progress-item review-progress-item--${status.tone}`}
-            title={job && (providerNotConfigured(job) || ["failed", "cancelled"].includes(job.status)) ? reviewJobError(job) : undefined}
+            title={!expiredBeforeSetup[kind] && job && (providerNotConfigured(job) || ["failed", "cancelled"].includes(job.status)) ? reviewJobError(job) : undefined}
           >
             {status.tone === "success" ? <Check size={16} /> : status.tone === "error" ? <AlertCircle size={16} /> : <CircleEllipsis size={16} />}
             <span>
               {jobNames[kind]}：{status.text}
               {job?.attempts && !blockedByQuality ? `（${job.attempts}${job.maxAttempts ? `/${job.maxAttempts}` : ""} 次）` : ""}
             </span>
-            {job && ["failed", "cancelled"].includes(job.status) && !blockedByQuality ? (
+            {!expiredBeforeSetup[kind] && job && ["failed", "cancelled"].includes(job.status) && !blockedByQuality ? (
               <button
                 className="review-job-retry"
                 type="button"
@@ -1515,16 +1524,17 @@ export function ReviewWorkspace({
           className={transcriptCorrection.state === "failed" ? "inline-error" : transcriptCorrection.state === "skipped" ? "review-empty" : "inline-warning"}
           role={transcriptCorrection.state === "failed" ? "alert" : "status"}
         >
-          <strong>
+          <strong className="review-correction-title">
             {transcriptCorrection.state === "failed"
               ? transcriptCorrection.verified > 0 ? "部分文字仍为原始 ASR" : "当前文字是原始 ASR"
               : transcriptCorrection.state === "processing"
-                ? "AI 正在校对会议文字"
+                ? waitingForAiSetup ? "AI 校对待配置" : "AI 正在校对会议文字"
                 : transcriptCorrection.state === "skipped" ? "本场未开启大模型校对" : "会议文字尚未完成校对"}
           </strong>
           <span>
             {transcriptCorrection.state === "failed"
               ? `已校对 ${transcriptCorrection.verified}/${transcriptCorrection.total} 段；${transcriptCorrection.failureReason ?? "原始文字已保留。"}`
+              : waitingForAiSetup ? `已保留识别文字，${transcriptCorrection.pending} 段待校对。`
               : transcriptCorrection.state === "processing"
                 ? `已校对 ${transcriptCorrection.verified}/${transcriptCorrection.total} 段，剩余 ${transcriptCorrection.pending} 段处理中。${transcriptCorrection.failureReason ?? ""}`
                 : transcriptCorrection.state === "skipped" ? "识别文字已保存。" : "当前没有可用的 AI 校对结果，页面仍展示原始识别文字。"}
@@ -1597,6 +1607,7 @@ export function ReviewWorkspace({
           })}
         </div>
         <div className="review-export-wrap">
+          {knowledgeApi && <ReviewArchiveButton onOpen={() => setArchiveMeeting(state.meetingId)} />}
           <button
             ref={exportMenu.triggerRef}
             className="review-export-button"
@@ -1634,16 +1645,11 @@ export function ReviewWorkspace({
       ) : null}
 
       {knowledgeApi && (
-        <details className="review-project-disclosure" key={`project:${state.meetingId}`}
-          onToggle={(event) => { if (event.currentTarget.open) setOpenedProjectMeeting(state.meetingId); }}>
-          <summary>项目归档与资料复用</summary>
-          {openedProjectMeeting === state.meetingId && (
-            <ReviewProjectActions knowledgeApi={knowledgeApi} projectApi={projectApi} reconcileApi={reconcileApi}
-              meetingId={state.meetingId} documents={state.documents ?? {}}
-              saveStates={{ minutes: minutesSaveState, decisions: decisionsEditor.saveState, action_items: actionsEditor.saveState, risks: risksEditor.saveState, transcript: transcriptEditor.saveState }}
-              onOpenDocument={onOpenKnowledgeDocument} onOpenProposals={onOpenProjectProposals} />
-          )}
-        </details>
+        <ReviewArchiveArea key={`project:${state.meetingId}`} open={archiveMeeting === state.meetingId} onClose={() => setArchiveMeeting(null)}
+          knowledgeApi={knowledgeApi} projectApi={projectApi} reconcileApi={reconcileApi}
+          meetingId={state.meetingId} documents={state.documents ?? {}} onRefresh={onRefresh} onOpenProject={onOpenProject}
+          saveStates={{ minutes: minutesSaveState, decisions: decisionsEditor.saveState, action_items: actionsEditor.saveState, risks: risksEditor.saveState, transcript: transcriptEditor.saveState }}
+          onOpenDocument={onOpenKnowledgeDocument} onOpenProposals={onOpenProjectProposals} />
       )}
       <section
         className={`review-tab-panel${activeTab === "transcript" ? " review-tab-panel--transcript" : ""}`}
@@ -1691,7 +1697,7 @@ export function ReviewWorkspace({
                 fallbackMarkdown={state.minutes?.markdown ?? ""}
                 generationQuality={minutesQuality}
                 correctionDegraded={minutesCorrectionDegraded}
-                taskNotice={retainedProductNotice(minutesJob)}
+                taskNotice={expiredBeforeSetup.minutes ? null : retainedProductNotice(minutesJob)}
                 lateArrivalNotice={lateArrivalNotice(minutesJob, state.minutes?.jobId, state.minutes?.updatedAtMs)}
                 onSave={(revision, content) => saveDocument("minutes", revision, content)}
                 onLoadRevisions={() => loadDocumentRevisions("minutes")}
@@ -1717,8 +1723,8 @@ export function ReviewWorkspace({
                   : "本次没有形成可确认的会议文字，补充有效音频后可重新整理。"}</p>
               ) : !state.minutes && !state.documents?.minutes ? (
                 <div className="review-empty">
-                  <p>{emptyReviewProductText("minutes", minutesJob)}</p>
-                  {hasAnyTranscript && onRetryReviewJob && canRequestReviewProduct(minutesJob) ? <button type="button" className="secondary-button compact-button" disabled={retryingJobs.minutes} onClick={() => void retryReviewJob("minutes")}>
+                  <p>{expiredBeforeSetup.minutes ? "纪要任务已过期。配置 AI 后可手动生成会议纪要。" : emptyReviewProductText("minutes", minutesJob)}</p>
+                  {hasAnyTranscript && onRetryReviewJob && !expiredBeforeSetup.minutes && canRequestReviewProduct(minutesJob) ? <button type="button" className="secondary-button compact-button" disabled={retryingJobs.minutes} onClick={() => void retryReviewJob("minutes")}>
                     {retryingJobs.minutes ? "正在提交纪要任务…" : minutesJob ? "手动重新生成会议纪要" : "生成会议纪要"}
                   </button> : null}
                 </div>
@@ -1732,7 +1738,7 @@ export function ReviewWorkspace({
                   <h2 id="considerations-heading">分析建议</h2>
                 </div>
               </div>
-              {state.approach.cards.length > 0 && retainedProductNotice(state.reviewJobs.approach) ? (
+              {state.approach.cards.length > 0 && !expiredBeforeSetup.approach && retainedProductNotice(state.reviewJobs.approach) ? (
                 <p className="inline-warning" role="status">{retainedProductNotice(state.reviewJobs.approach)}</p>
               ) : null}
               {state.approach.cards.length > 0 && lateArrivalNotice(state.reviewJobs.approach, state.approach.jobId, state.approach.updatedAtMs) ? (
@@ -1759,8 +1765,8 @@ export function ReviewWorkspace({
                 <p className="inline-warning">本次没有形成可确认的会议文字，暂时没有可生成的分析建议。</p>
               ) : (
                 <div className="review-empty">
-                  <p>{state.reviewJobs.approach?.status === "succeeded" && state.approach.updatedAtMs !== null ? "本次没有生成补充分析建议。" : emptyReviewProductText("approach", state.reviewJobs.approach)}</p>
-                  {hasAnyTranscript && onRetryReviewJob && canRequestReviewProduct(state.reviewJobs.approach) ? <button type="button" className="secondary-button compact-button" disabled={retryingJobs.approach} onClick={() => void retryReviewJob("approach")}>
+                  <p>{expiredBeforeSetup.approach ? "分析任务已过期。配置 AI 后可手动生成分析建议。" : state.reviewJobs.approach?.status === "succeeded" && state.approach.updatedAtMs !== null ? "本次没有生成补充分析建议。" : emptyReviewProductText("approach", state.reviewJobs.approach)}</p>
+                  {hasAnyTranscript && onRetryReviewJob && !expiredBeforeSetup.approach && canRequestReviewProduct(state.reviewJobs.approach) ? <button type="button" className="secondary-button compact-button" disabled={retryingJobs.approach} onClick={() => void retryReviewJob("approach")}>
                     {retryingJobs.approach ? "正在提交分析任务…" : state.reviewJobs.approach ? "重新生成分析建议" : "生成分析建议"}
                   </button> : null}
                 </div>
@@ -1988,7 +1994,7 @@ export function ReviewWorkspace({
                     : transcriptCorrection.state === "corrected"
                       ? "AI 修正版"
                       : transcriptCorrection.state === "processing"
-                        ? "AI 校对中"
+                        ? waitingForAiSetup ? "识别原文（待配置 AI）" : "AI 校对中"
                         : transcriptCorrection.state === "failed"
                           ? transcriptCorrection.verified > 0
                             ? `部分已校对（${transcriptCorrection.verified}/${transcriptCorrection.total}）`

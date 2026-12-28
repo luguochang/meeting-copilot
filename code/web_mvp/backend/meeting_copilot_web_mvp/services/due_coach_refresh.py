@@ -132,7 +132,7 @@ class DueCoachRefreshMixin:
                     if direct_participation:
                         recent = self.v2_persistence.get_snapshot(meeting_id, segment_limit=3)["segments"]
                         query = " ".join(str(item.get("normalized_text") or item.get("text") or "") for item in recent)[-200:]
-                    evidence = retrieve_meeting_knowledge(self.knowledge_repository, meeting_id, query, include_attachments=True, prefer_complete_attachments=True) if self.knowledge_repository is not None else []
+                    evidence = retrieve_meeting_knowledge(self.knowledge_repository, meeting_id, query, include_attachments=True, prefer_complete_attachments=True, include_fallback=False) if self.knowledge_repository is not None else []
                     enqueue = (self.v2_persistence.enqueue_realtime_participation if direct_participation
                                else self.v2_persistence.enqueue_discussion_update)
                     automatic_job = await asyncio.to_thread(enqueue,

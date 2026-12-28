@@ -10,16 +10,18 @@ from meeting_copilot_web_mvp.degradation_controller import get_degradation_contr
 from meeting_copilot_web_mvp.meeting_preparation import normalize_correction_mode
 
 from ..asr.engine_lifecycle import EngineBusy
-from ..asr.engine_registry import EngineError
+from ..asr.engine_registry import EngineError, legacy_funasr_visible
+from .models import mount_models
 
 
 class ProviderRuntimeMixin:
     def asr_runtime_status(self) -> dict[str, Any]:
-        engine = self.engines.status()
+        engine = self.engine_status()
         return {
             "schema_version": "asr_runtime_status.v1",
             "lazy_loading": True,
             "engine": engine,
+            "legacy_funasr_visible": engine["legacy_funasr_visible"],
             "realtime_available": engine["status"] != "failed",
             "resident_enabled": asr_stream._funasr_resident_enabled(),
             "resident": self.engines.resident() or asr_stream.funasr_resident_status(),
@@ -55,11 +57,11 @@ class ProviderRuntimeMixin:
         return get_degradation_controller().to_status_dict()
 
     def engine_status(self) -> dict[str, Any]:
-        return self.engines.status()
+        return {**self.engines.status(), "legacy_funasr_visible": legacy_funasr_visible()}
 
     def _change_engine(self, operation, *args) -> dict[str, Any]:
         try:
-            return operation(*args)
+            return {**operation(*args), "legacy_funasr_visible": legacy_funasr_visible()}
         except EngineBusy as exc:
             raise HTTPException(409, detail={"message": str(exc)}) from None
         except EngineError as exc:
@@ -75,6 +77,7 @@ class ProviderRuntimeMixin:
         return self._change_engine(self.engines.select, payload.get("engine"))
 
     def register_provider_runtime(self, router: APIRouter) -> None:
+        mount_models(self)
         router.get("/providers/asr/engine")(self.engine_status)
         router.post("/providers/asr/engine/prepare")(self.prepare_engine)
         router.post("/providers/asr/engine/release")(self.release_engine)

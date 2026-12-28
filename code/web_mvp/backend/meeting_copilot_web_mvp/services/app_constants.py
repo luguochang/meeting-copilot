@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from datetime import timedelta, timezone
-from pathlib import Path
 
 from meeting_copilot_web_mvp import asr_refiner, provider_config_runtime, runtime_paths
 from meeting_copilot_web_mvp.logging_config import get_logger
@@ -60,7 +59,7 @@ REALTIME_COACH_PI_PRIORITY_SEMANTIC_STATUS = "deferred_for_pi_priority"
 # Each workload owns its Provider availability state. A short realtime Pi turn
 # must not suppress a user-requested deep analysis before that lane has tried.
 REALTIME_PROVIDER_AVAILABILITY_POLICY_VERSION = "scoped_realtime_provider.v2"
-FRONTEND_V2_DIST_DIR = Path(__file__).resolve().parents[3] / "frontend_v2" / "dist"
+FRONTEND_V2_DIST_DIR = runtime_paths.frontend_dist()
 SOURCE_REPO_ROOT = runtime_paths.SOURCE_REPO_ROOT
 REPO_ROOT = SOURCE_REPO_ROOT
 DEFAULT_RUNTIME_DATA_DIR = runtime_paths.DEFAULT_RUNTIME_DATA_DIR

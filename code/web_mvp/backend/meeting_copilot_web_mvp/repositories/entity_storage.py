@@ -235,8 +235,8 @@ class EntityStorageMixin:
             ).fetchone()
             if source_message is not None:
                 verified_source_message_id = source_message["message_id"]
-                document_sources = [item for item in json.loads(source_message["evidence_json"] or "[]") if item.get("source_type") in {"document", "meeting_attachment"}]
-        if len(document_sources) > 6 or any(not isinstance(item, Mapping) or item.get("source_type") not in {"document", "meeting_attachment"} for item in document_sources):
+                document_sources = [item for item in json.loads(source_message["evidence_json"] or "[]") if item.get("source_type") in {"document", "meeting_attachment", "project_state"}]
+        if len(document_sources) > 6 or any(not isinstance(item, Mapping) or item.get("source_type") not in {"document", "meeting_attachment", "project_state"} for item in document_sources):
             raise ValueError("entity sources must contain at most 6 typed document references")
         if document_sources and source_evidence_state(self._conn, meeting_id, document_sources) != "valid":
             raise ValueError("资料来源已经变化，请重新核对后保存")

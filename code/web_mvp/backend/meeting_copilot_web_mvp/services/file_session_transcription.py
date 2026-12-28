@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import uuid
 from pathlib import Path
@@ -17,16 +18,19 @@ from meeting_copilot_web_mvp.asr_semantic_quality import (
 )
 from meeting_copilot_web_mvp.transcript_normalizer import normalize as _normalize_text
 
+from . import file_asr_profile, sherpa_batch_transcribe
 from .app_constants import _log
 from .live_history import _post_meeting_asr_profile
 
 
 class FileSessionTranscriptionMixin:
     async def transcribe_file_session(self, file: UploadFile = File(...)) -> dict[str, Any]:
-        """Meeting recording file conversion: upload audio -> FunASR batch transcribe
-        (more accurate, 0.86 recall) -> session -> cards/minutes."""
-        if not batch_transcribe.is_available():
-            raise HTTPException(status_code=422, detail="FunASR venv not found — file conversion unavailable")
+        """Upload, run the local file recognizer and persist a review session."""
+        ready, provider = await asyncio.to_thread(batch_transcribe.inspect_file_asr, self.data_dir_path)
+        if not ready:
+            message = (sherpa_batch_transcribe.MISSING_MODEL_MESSAGE
+                       if provider == sherpa_batch_transcribe.PROVIDER else "file conversion unavailable")
+            raise HTTPException(status_code=422, detail=message)
         import tempfile
 
         suffix = Path(file.filename or "").suffix or ".wav"
@@ -77,7 +81,8 @@ class FileSessionTranscriptionMixin:
                 uploaded_file.write(chunk)
             uploaded_file.flush()
             _os.fsync(uploaded_file.fileno())
-        asr_report = batch_transcribe.transcribe_file_report(tmp)  # L1 high-quality offline ASR raw
+        with file_asr_profile.workspace(self.data_dir_path):
+            asr_report = await asyncio.to_thread(batch_transcribe.transcribe_file_report, tmp)
         raw_text = str(asr_report.get("text") or "")
         if self.data_dir_path is not None:
             audio_asset = audio_assets.persist_uploaded_audio_asset_from_path(
@@ -113,7 +118,7 @@ class FileSessionTranscriptionMixin:
                 )
         return corrected_text, correction_degraded, budget_error
 
-    def _store_file_transcript(self, text, session_id, post_meeting_asr_profile, audio_asset, live_events):
+    def _store_file_transcript(self, text, session_id, post_meeting_asr_profile, audio_asset, live_events, provider):
         semantic_quality = (
             evaluate_semantic_quality(text)
             if text.strip()
@@ -142,7 +147,7 @@ class FileSessionTranscriptionMixin:
         self.asr_live_repo.create(
             {
                 "session_id": session_id,
-                "provider": "local_funasr_batch",
+                "provider": provider,
                 "provider_mode": "real",
                 "is_mock": False,
                 "asr_fallback_used": False,
@@ -170,9 +175,10 @@ class FileSessionTranscriptionMixin:
     ):
         text = _normalize_text(corrected_text)
         post_meeting_asr_profile = _post_meeting_asr_profile(asr_report)
+        provider = asr_report.get("provider") or "local_funasr_batch"
         live_events = build_asr_live_events(
             session_id=session_id,
-            provider="local_funasr_batch",
+            provider=provider,
             streaming_events=[
                 {
                     "event_type": "final",
@@ -187,7 +193,7 @@ class FileSessionTranscriptionMixin:
             is_mock=False,
         )
         try:
-            self._store_file_transcript(text, session_id, post_meeting_asr_profile, audio_asset, live_events)
+            self._store_file_transcript(text, session_id, post_meeting_asr_profile, audio_asset, live_events, provider)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         _log.info("transcribe.file.session", session_id=session_id, chars=len(text), events=len(live_events))
@@ -205,7 +211,7 @@ class FileSessionTranscriptionMixin:
             raise HTTPException(status_code=budget_error.status_code, detail=detail)
         return {
             "session_id": session_id,
-            "provider": "local_funasr_batch",
+            "provider": provider,
             "transcript": text,
             "raw_transcript": raw_text,
             "corrected": corrected_text != raw_text,

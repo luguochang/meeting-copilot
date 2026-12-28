@@ -226,7 +226,7 @@ class MeetingCoachMixin:
                     meeting_id,
                     query[:200],
                     include_attachments=True,
-                    prefer_complete_attachments=True,
+                    prefer_complete_attachments=True, include_fallback=False,
                 )
             job = await asyncio.to_thread(
                 self._require_v2_persistence().enqueue_user_coach_request,

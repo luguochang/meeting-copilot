@@ -5,7 +5,7 @@ const footerGroups = [
   {
     title: '产品',
     links: [
-      { label: '核心能力', href: '/#product' },
+      { label: '产品界面', href: '/#product-preview' },
       { label: '工作方式', href: '/#workflow' },
       { label: '使用场景', href: '/#scenarios' },
     ],
@@ -34,7 +34,7 @@ export function SiteFooter() {
       <div className="site-footer__inner">
         <div className="site-footer__brand">
           <Brand inverse />
-          <p>本地优先的会议记录与知识整理工具。让重要问题在散会前被看见。</p>
+          <p>免费本地转写，按项目保存会议纪要与资料。</p>
           <span>{site.stage}</span>
         </div>
         <div className="site-footer__links">
@@ -57,8 +57,8 @@ export function SiteFooter() {
         </div>
       </div>
       <div className="site-footer__legal">
-        <p>© 2026 luguochang. 言迹 Talktrace Windows 0.1.0 公开预览版。</p>
-        <p>产品截图使用脱敏演示数据，实际功能以安装包为准。</p>
+        <p>© 2026 luguochang. 言迹 Talktrace · <a href={site.externalLinks.repository + '/blob/main/LICENSE'}>Talktrace Source License</a> · <a href={site.externalLinks.repository + '/blob/main/NOTICE'}>第三方声明</a></p>
+        <p>官网已从 meeting.codexai.club 迁至 <a href={site.publicUrl}>talktrace.codexai.club</a></p>
       </div>
     </footer>
   )

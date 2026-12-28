@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, FileText, Folder, FolderPlus, Library, LoaderCircle, Plus, RefreshCw, Upload } from "lucide-react";
 import type { KnowledgeApi, KnowledgeDetail, KnowledgeDocument, KnowledgeFolder, KnowledgeJob, KnowledgeLocator, KnowledgeProject, KnowledgeSource, KnowledgeVersion, KnowledgeVersionMetadata } from "../../api/knowledge";
+import { DocumentSummary } from "./DocumentSummary";
+import { ProjectMeetingsPanel } from "./ProjectMeetingsPanel";
+import { ProjectNavigation, type LibraryView } from "./ProjectNavigation";
 import { DraftConflictDialog } from "./DraftConflictDialog";
 import { ProductNavigation, type ActiveMeetingNavigation } from "../../components/ProductNavigation";
 import "./knowledgeLibrary.css";
@@ -67,8 +70,8 @@ function folderOptions(folders: KnowledgeFolder[]): { folder: KnowledgeFolder; d
 }
 
 export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocumentId, api, projectApi, memoryApi, memoryReconcileApi, onOpenMeetings, onOpenNotes, onOpenCapabilities, onOpenMeeting, activeMeeting, onOpenActiveMeeting, initialSourceId, initialProjectId, initialMeetingId, initialContextRevision, initialVersionId, initialContentHash }: Props) {
-  const [libraryView, setLibraryView] = useState<"documents" | "project" | "memories">(initialProjectTab ? "project" : "documents");
-  const [projectView, setProjectView] = useState<"state" | "proposals" | "wiki" | "jobs">(initialProjectTab ?? "state");
+  const [libraryView, setLibraryView] = useState<LibraryView>(initialProjectTab === "wiki" ? "wiki" : initialProjectTab ? "project" : "documents");
+  const [showProjectTools, setShowProjectTools] = useState(false);
   const [projectEditing, setProjectEditing] = useState(false);
   const [projects, setProjects] = useState<KnowledgeProject[]>([]); const [projectReload, setProjectReload] = useState(0); const [projectCursor, setProjectCursor] = useState<string | null>(null);
   const [projectId, setProjectId] = useState<string | null>(initialProjectId ?? null); const [showArchived, setShowArchived] = useState(false);
@@ -105,9 +108,26 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
 
   useEffect(() => {
     const controller = new AbortController();
-    void api.listProjects(null, controller.signal).then((page) => { if (controller.signal.aborted) return; setProjects(page.items); setProjectCursor(page.hasMore ? page.nextCursor : null); setProjectId((id) => id ?? page.items.find((x) => x.archivedAtMs === null)?.id ?? null); }).catch((e) => { if (!controller.signal.aborted) setError(message(e)); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    void (async () => {
+      const items: KnowledgeProject[] = [];
+      const seen = new Set<string>();
+      let cursor: string | null = null;
+      do {
+        const page = await api.listProjects(cursor, controller.signal);
+        if (controller.signal.aborted) return;
+        items.push(...page.items);
+        cursor = page.hasMore ? page.nextCursor : null;
+        if (cursor && seen.has(cursor)) throw new Error("项目分页未能继续，请刷新资料库。");
+        if (cursor) seen.add(cursor);
+      } while (cursor && initialProjectId && !items.some((item) => item.id === initialProjectId));
+      setProjects(items);
+      setProjectCursor(cursor);
+      if (items.some((item) => item.id === initialProjectId && item.archivedAtMs !== null)) setShowArchived(true);
+      setProjectId((id) => id ?? items.find((item) => item.archivedAtMs === null)?.id ?? null);
+    })().catch((e) => { if (!controller.signal.aborted) setError(message(e)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [api, projectReload]);
+  }, [api, initialProjectId, projectReload]);
   useEffect(() => {
     if (!form && !confirmation) return;
     const keydown = (event: KeyboardEvent) => {
@@ -201,6 +221,7 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
     setName(kind === "project-edit" ? project?.name ?? "" : kind === "folder-edit" ? folder?.name ?? "" : kind === "document-edit" ? detail?.document.title ?? "" : "");
     setDescription(kind === "project-edit" ? project?.description ?? "" : ""); setTargetFolder(kind === "folder-edit" ? folder?.parentId ?? "" : kind === "document-edit" ? detail?.document.folderId ?? "" : folderId ?? ""); setFile(null); setText(""); setSourceMeetingId(""); setError(null); setForm(kind);
   };
+  const startProject = () => guard(() => openForm("project"));
   const submitForm = async () => {
     await act(async () => {
       if (form === "project") { const value = await api.createProject(name.trim(), description.trim()); setProjects((x) => [...x, value]); setProjectId(value.id); setFolderId(null); setSelectedId(null); resetPage(); }
@@ -285,19 +306,24 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
   return <div className="product-app product-app--knowledge">
     <ProductNavigation active="knowledge" onOpenMeetings={() => guard(onOpenMeetings)} onOpenNotes={() => guard(onOpenNotes)} onOpenCapabilities={() => guard(onOpenCapabilities)} activeMeeting={activeMeeting} onOpenActiveMeeting={onOpenActiveMeeting ? () => guard(onOpenActiveMeeting) : undefined} />
     <div className="knowledge-shell">
-      <header className="knowledge-header"><div><span className="eyebrow">本地资料</span><h1><Library size={25} />资料库</h1><p>按项目整理资料。转换内容经你检查确认后，才能作为后续会议的背景。</p></div><button type="button" onClick={() => guard(() => openForm("project"))}><Plus size={16} />新建项目</button></header>
+      <header className="knowledge-header"><div><span className="eyebrow">本地资料</span><h1><Library size={25} />资料库</h1><p>按项目整理资料。转换内容经你检查确认后，才能作为后续会议的背景。</p></div><button type="button" onClick={startProject}><Plus size={16} />新建项目</button></header>
       {error && !form ? <div className="knowledge-alert" role="alert">{error}<button type="button" onClick={() => guard(() => { setError(null); setProjectReload((x) => x + 1); setDetailReload((x) => x + 1); refreshList(); })}>刷新重试</button></div> : null}
       {notice ? <div className="knowledge-notice" role="status">{notice}<button type="button" aria-label="关闭提示" onClick={() => setNotice(null)}>×</button></div> : null}
-      {projectApi || memoryApi ? <nav className="knowledge-view-tabs" aria-label="资料库工作视图"><button type="button" aria-pressed={libraryView === "documents"} onClick={() => guard(() => setLibraryView("documents"))}>资料</button>{projectApi ? <button type="button" aria-pressed={libraryView === "project"} onClick={() => guard(() => setLibraryView("project"))}>项目状态与 Wiki</button> : null}{memoryApi ? <button type="button" aria-pressed={libraryView === "memories"} onClick={() => guard(() => setLibraryView("memories"))}>术语与偏好</button> : null}</nav> : null}
+      <ProjectNavigation view={libraryView} onSelect={(view) => guard(() => setLibraryView(view))}
+        projectId={project?.archivedAtMs === null ? project.id : undefined} refresh={refresh}
+        hasOutcomes={!!projectApi} hasMemory={!!memoryApi} />
       <main className="knowledge-layout">
         <aside className="knowledge-tree" aria-label="项目与文件夹">
           <label>项目<select aria-label="选择项目" value={projectId ?? ""} onChange={(e) => {
             const nextProjectId = e.currentTarget.value || null;
+            if (nextProjectId === projectId) return;
             guard(() => {
               setProjectId(nextProjectId); setFolderId(null); setSelectedId(null);
               setFolders([]); setDocuments([]); resetPage();
             });
           }}><option value="">选择项目</option>{projects.filter((x) => showArchived || x.archivedAtMs === null).map((x) => <option key={x.id} value={x.id}>{x.name}{x.archivedAtMs !== null ? "（已归档）" : ""}</option>)}</select></label>
+          <button type="button" className="library-tools-toggle" aria-expanded={showProjectTools}
+            onClick={() => setShowProjectTools((shown) => !shown)}>{showProjectTools ? "收起" : "管理"}</button>
           <label className="knowledge-check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />显示归档项目</label>
           {projectCursor ? <button type="button" disabled={busy} onClick={() => void act(async () => { const page = await api.listProjects(projectCursor); setProjects((x) => [...x, ...page.items]); setProjectCursor(page.hasMore ? page.nextCursor : null); })}>加载更多项目</button> : null}
           {project ? <><div className="knowledge-actions"><button type="button" onClick={() => openForm("project-edit")}>编辑项目</button><button type="button" disabled={busy || dirty || projectEditing} onClick={() => setConfirmation({ text: project.archivedAtMs === null ? "归档此项目？资料会保留。" : "恢复此项目？", action: () => void act(async () => { const value = await api.updateProject(project.id, project.revision, { archived: project.archivedAtMs === null }); setProjects((x) => x.map((p) => p.id === value.id ? value : p)); setShowArchived(true); }) })}>{project.archivedAtMs === null ? "归档" : "恢复"}</button></div>{project.description ? <p className="knowledge-muted">{project.description}</p> : null}
@@ -307,15 +333,23 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
             {orderedFolders.map(({ folder: item, depth }) => <button key={item.id} type="button" className={`knowledge-folder${folderId === item.id ? " is-selected" : ""}`} style={{ paddingLeft: `${12 + depth * 14}px` }} onClick={() => guard(() => { setFolderId(item.id); resetPage(); })}><Folder size={16} />{item.name}</button>)}
             {folder ? <button type="button" onClick={() => openForm("folder-edit")}>改名或移动当前文件夹</button> : null}</> : <p className="knowledge-muted">新建或选择项目后，可以整理不同主题的资料。</p>}
         </aside>
-        {libraryView === "memories" && memoryApi ? <MemoryPanel key={projectId ?? "global"} api={memoryApi} reconcileApi={memoryReconcileApi} projectApi={projectApi} projectId={projectId} onDocument={openProjectDocument} onEditingChange={setProjectEditing} /> : libraryView === "project" && projectApi ? projectId ? <ProjectWorkspace key={projectId} api={projectApi} reconcileApi={reconcileApi} initialView={projectView} projectId={projectId} archived={project?.archivedAtMs !== null} onDocument={openProjectDocument} onMeeting={(id) => guard(() => onOpenMeeting(id))} onEditingChange={setProjectEditing} /> : <section className="project-workspace"><p>选择项目后查看已确认事项、候选和 Wiki。</p></section> : <><section className="knowledge-index" aria-label="资料列表">
+        {libraryView === "meetings" ? <ProjectMeetingsPanel key={projectId} projectId={projectId}
+          onOpenMeeting={(id) => guard(() => onOpenMeeting(id))} />
+        : libraryView === "memories" && memoryApi ? <MemoryPanel key={projectId ?? "global"} api={memoryApi} reconcileApi={memoryReconcileApi} projectApi={projectApi} projectId={projectId} onDocument={openProjectDocument} onEditingChange={setProjectEditing} />
+        : (libraryView === "project" || libraryView === "wiki") && projectApi ? projectId ?
+          <ProjectWorkspace embedded key={projectId + libraryView} api={projectApi} reconcileApi={reconcileApi}
+            initialView={libraryView === "wiki" ? "wiki" : initialProjectTab === "wiki" ? "state" : initialProjectTab}
+            projectId={projectId} archived={project?.archivedAtMs !== null} onDocument={openProjectDocument} onMeeting={(id) => guard(() => onOpenMeeting(id))} onEditingChange={setProjectEditing} /> : <section className="project-workspace"><p>选择项目后查看已确认事项、候选和 Wiki。</p></section> : <><section className="knowledge-index" aria-label="资料列表">
           <div className="knowledge-list-controls"><h2>{folder?.name ?? "项目资料"}</h2><div className="knowledge-actions"><button type="button" disabled={!projectId || project?.archivedAtMs !== null} onClick={() => guard(() => openForm("file"))}><Upload size={15} />导入文件</button><button type="button" disabled={!projectId || project?.archivedAtMs !== null} onClick={() => guard(() => openForm("text"))}><Plus size={15} />添加文本</button><button type="button" aria-label="刷新资料" onClick={refreshList}><RefreshCw size={15} /></button></div><input aria-label="搜索资料" placeholder="搜索资料标题" value={query} onChange={(e) => { setQuery(e.target.value); resetPage(); }} /></div>
           {loading ? <p className="knowledge-muted" role="status"><LoaderCircle className="spin" size={16} />正在加载资料</p> : !documents.length ? <p className="knowledge-muted">没有匹配资料。可导入 TXT、MD、DOCX 或文本 PDF，也可粘贴已修正的会议文稿。</p> : null}
-          <div className="knowledge-document-list">{documents.map((item) => <button type="button" key={item.id} title={[item.title, item.filename].filter(Boolean).join(" · ")} className={`knowledge-document${selectedId === item.id ? " is-selected" : ""}`} onClick={() => guard(() => { setSelectedId(item.id); setSource(null); })}><FileText size={18} /><span><strong>{item.title}</strong><small>{statusLabel(item)}{item.filename ? ` · ${item.filename}` : ""}</small></span></button>)}</div>
+          <div className="knowledge-document-list">{documents.map((item) => <button type="button" key={item.id} title={[item.title, item.filename].filter(Boolean).join(" · ")} className={`knowledge-document${selectedId === item.id ? " is-selected" : ""}`} onClick={() => guard(() => { setSelectedId(item.id); setSource(null); })}><FileText size={18} /><span><strong>{item.title}</strong><DocumentSummary compact item={item} /><small>{statusLabel(item)}{item.filename ? ` · ${item.filename}` : ""}</small></span></button>)}</div>
           <div className="knowledge-pagination"><button type="button" disabled={!previousCursors.length || loading} onClick={() => { setCursor(previousCursors.at(-1) ?? null); setPreviousCursors((x) => x.slice(0, -1)); }}>上一页</button><span>第 {previousCursors.length + 1} 页</span><button type="button" disabled={!nextCursor || loading} onClick={() => { setPreviousCursors((x) => [...x, cursor]); setCursor(nextCursor); }}>下一页</button></div>
         </section>
         <section key={selectedId} className="knowledge-editor" aria-label="资料预览与确认">
           {detailLoading ? <p role="status">正在读取资料…</p> : !detail ? <div className="knowledge-empty"><FileText size={28} /><p>选择一份资料，检查转换文本与版本。</p></div> : <>
             <header className="knowledge-editor-heading"><div><h2>{detail.document.title}</h2><p>{statusLabel(detail.document)}{detail.document.filename ? ` · ${detail.document.filename}` : ""}</p></div><button type="button" disabled={busy || dirty || project?.archivedAtMs !== null} onClick={() => openForm("document-edit")}>改名 / 移动</button></header>
+            {version && !dirty && !previewSourceStale && version.id === (detail.document.summaryVersionId ?? detail.document.activeVersionId ?? detail.latestDraftVersionId)
+              ? <DocumentSummary item={detail.document} /> : null}
             <div className="knowledge-actions"><button type="button" disabled={busy || project?.archivedAtMs !== null || detail.document.status === "deleted" || !detail.document.activeVersionId} onClick={() => guard(() => void updateStatus(detail.document.status === "disabled" ? "active" : "disabled"))}>{detail.document.status === "disabled" ? "重新启用" : "禁用资料"}</button><button type="button" disabled={busy || dirty || project?.archivedAtMs !== null || detail.document.status === "deleted"} onClick={() => setConfirmation({ text: "删除这份资料及其所有版本？删除后不再用于后续会议。", action: () => { setDirty(false); void updateStatus("deleted"); } })}>删除资料</button>{detail.document.sourceMeetingId ? <button type="button" onClick={() => guard(() => onOpenMeeting(detail.document.sourceMeetingId!))}>打开来源会议</button> : null}</div>
             {job ? <div className="knowledge-job" role="status"><strong>{job.status === "queued" ? "等待转换" : job.status === "running" ? "正在转换" : job.status === "succeeded" ? "转换已完成" : job.status === "cancelled" ? "转换已取消" : "转换未完成"}</strong><span>{progressLabel(job.progress)}</span>{job.errorMessage ? <span>{job.errorMessage}</span> : null}{job.status === "failed" || job.status === "cancelled" ? <button type="button" disabled={busy || dirty} onClick={() => void act(async () => { setJob(await api.retryJob(job.id)); setDetailReload((x) => x + 1); refreshList(); })}>重试转换</button> : !inactiveJob(job) ? <button type="button" disabled={busy || dirty} onClick={() => void act(async () => { setJob(await api.cancelJob(job.id)); setDetailReload((x) => x + 1); refreshList(); })}>取消转换</button> : null}</div> : null}
             {["needs_ocr", "unavailable", "failed"].includes(detail.document.importStatus) ? <p className="knowledge-alert">{detail.document.importStatus === "needs_ocr" ? "这份 PDF 没有可提取的文字，可能是扫描件。请提供文字版文件，或将识别出的内容粘贴为文本资料。" : detail.document.importStatus === "unavailable" ? "当前未能使用该格式的转换能力。请稍后重试，或改用 TXT / MD 文本。" : "文件转换失败。可以重试，或改用文字版文件。"}</p> : null}
@@ -326,7 +360,7 @@ export function KnowledgeLibrary({ reconcileApi, initialProjectTab, initialDocum
               {detail.document.status === "active" && version.id === detail.document.activeVersionId && !dirty && !previewSourceStale ? <section className="knowledge-reuse-next" aria-label="已确认资料的下一步">
                 <p>这版资料已确认可用。它是会议背景，项目决策与待办仍需单独确认后才进入 Wiki。</p>
                 <p>下次开会时选择同一项目和需要的文件夹或资料；会前可查看上次决定与未完成待办。</p>
-                {projectApi ? <button type="button" onClick={() => guard(() => { setProjectView("wiki"); setLibraryView("project"); })}>查看本项目 Wiki</button> : null}
+                {projectApi ? <button type="button" onClick={() => guard(() => setLibraryView("wiki"))}>查看本项目 Wiki</button> : null}
               </section> : null}
               <div className="knowledge-actions"><button type="button" disabled={busy || project?.archivedAtMs !== null || !dirty || !content.trim() || detail.document.status === "deleted"} onClick={() => void save(false)}>保存修改为草稿</button><button type="button" className="knowledge-primary" disabled={busy || project?.archivedAtMs !== null || detail.document.status === "disabled" || !content.trim() || detail.document.status === "deleted" || previewSourceStale || (!dirty && version.id === detail.document.activeVersionId)} onClick={() => void save(true)}>{busy ? "正在保存…" : "确认这一版可用"}</button></div>
               {version.spans.length ? <details className="knowledge-sources"><summary>原文定位 · {version.spans.length} 段</summary>{version.spans.map((span) => <button type="button" key={span.id} disabled={busy} onClick={() => locate(span.id)}><strong>{sourceLocation(span.locator)} · 段落 {span.ordinal + 1}</strong><span>{span.text}</span></button>)}</details> : null}

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ..runtime_paths import venv_python_path
+from ..runtime_paths import SHERPA_MODEL_FOLDER, profile_model_path, venv_python_path
 from .model_verification import SHERPA_XASR_FILES, verify_model
 
 
@@ -16,14 +16,18 @@ def apply_daily_defaults(env: dict[str, str], profile: str) -> None:
         "MEETING_COPILOT_REALTIME_REFINER_POLICY", "on_demand"
     )
     env["MEETING_COPILOT_PI_BRIDGE_PREWARM"] = os.environ.get("MEETING_COPILOT_PI_BRIDGE_PREWARM", "0")
-    env["MEETING_COPILOT_REALTIME_COACH_ENABLED"] = os.environ.get("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
+    if "MEETING_COPILOT_REALTIME_COACH_ENABLED" in os.environ:
+        env["MEETING_COPILOT_REALTIME_COACH_ENABLED"] = os.environ["MEETING_COPILOT_REALTIME_COACH_ENABLED"]
+    else:
+        env.pop("MEETING_COPILOT_REALTIME_COACH_ENABLED", None)
 
 
 def verify_profile(model_root: Path, data_dir: Path, specs: dict, *, full: bool) -> dict[str, list[str]]:
     files = {name: spec["files"] for name, spec in specs.items()}
-    files["sherpa-xasr-960"] = SHERPA_XASR_FILES
+    files[SHERPA_MODEL_FOLDER] = SHERPA_XASR_FILES
     return {
-        name: verify_model(model_root / name, required, data_dir, force=full, defer_new=not full)
+        name: verify_model(profile_model_path(model_root, data_dir, name), required, data_dir,
+                           force=full, defer_new=not full)
         for name, required in files.items()
     }
 

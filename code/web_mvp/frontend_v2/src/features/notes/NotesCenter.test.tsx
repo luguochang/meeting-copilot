@@ -189,3 +189,38 @@ it("pauses autosaves after 409 and lets the writer explicitly keep the newer not
   expect(body).toHaveValue("标签二保存的内容");
   expect(api.updateNote).toHaveBeenCalledTimes(1);
 });
+
+it("flushes before switching notes and waits for the server revision before navigating", async () => {
+  const second = { ...note(), noteId: "note-2", title: "跟进安排", body: "核对发布窗口。" };
+  let finish!: (saved: MeetingNote) => void;
+  const updateNote = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ ...second, version: 2, body: "立即保存" });
+  const api = { listMeetings: vi.fn().mockResolvedValue({ meetings: [] }),
+    listNotes: vi.fn().mockResolvedValue([note(), second]), updateNote } as unknown as MeetingApi;
+  const onOpenMeeting = vi.fn();
+  render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={onOpenMeeting} onOpenEvidence={vi.fn()} />);
+  const field = await screen.findByRole("textbox", { name: "笔记正文" });
+  fireEvent.change(field, { target: { value: "切换前编辑" } });
+  fireEvent.click(screen.getByRole("button", { name: /跟进安排/ }));
+  expect(updateNote).toHaveBeenCalledWith("note-1", 1, { title: note().title, body: "切换前编辑" });
+  expect(field).toHaveValue("切换前编辑");
+  await act(async () => finish({ ...note(), body: "切换前编辑", version: 2 }));
+  await waitFor(() => expect(field).toHaveValue(second.body));
+  fireEvent.change(field, { target: { value: "立即保存" } });
+  fireEvent.click(document.querySelector(".note-meeting-link")!);
+  expect(updateNote).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(onOpenMeeting).toHaveBeenCalledWith(second.meetingId));
+});
+
+it("stays on the unsaved draft when immediate save fails", async () => {
+  const api = { listMeetings: vi.fn().mockResolvedValue({ meetings: [] }),
+    listNotes: vi.fn().mockResolvedValue([note()]), updateNote: vi.fn().mockRejectedValue(new Error("写入失败")) } as unknown as MeetingApi;
+  const onOpenMeeting = vi.fn();
+  render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={onOpenMeeting} onOpenEvidence={vi.fn()} />);
+  const field = await screen.findByRole("textbox", { name: "笔记正文" });
+  fireEvent.change(field, { target: { value: "未落盘" } });
+  fireEvent.click(document.querySelector(".note-meeting-link")!);
+  expect(await screen.findByText("写入失败")).toBeVisible();
+  expect(onOpenMeeting).not.toHaveBeenCalled();
+  expect(field).toHaveValue("未落盘");
+});

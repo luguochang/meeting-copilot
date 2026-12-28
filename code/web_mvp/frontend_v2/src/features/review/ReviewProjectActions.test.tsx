@@ -21,16 +21,16 @@ it("explains independent document and Wiki confirmations without starting paid w
   await screen.findByText(/使用已保存的第 2 版/);
   const guide = within(screen.getByRole("region", { name: "会后内容复用步骤" }));
   expect(guide.getByText(/资料文本与项目事项分别确认/)).toBeVisible();
-  expect(guide.getByText(/明确点击 Pi 核对才调用模型/)).toBeVisible();
+  expect(guide.getByText(/明确点击 AI 提取才会发起核对/)).toBeVisible();
   expect(guide.getByText(/下次会议选择同项目与范围/)).toBeVisible();
   expect(api.reconcileApi.create).not.toHaveBeenCalled(); expect(api.reconcileApi.retry).not.toHaveBeenCalled();
   expect(api.knowledgeApi.importFinal).not.toHaveBeenCalled();
 });
 it("only creates a guarded job for the exact saved manual final and supports local unsaved gating", async () => {
-  const api = fixture(); const view = render(<ReviewProjectActions {...api} meetingId="meeting" documents={{ minutes: final }} saveStates={{ minutes: "unsaved" }} />); await screen.findByText(/所选文稿尚未形成/); expect(screen.getByRole("button", { name: "让 Pi 核对项目变化" })).toBeDisabled(); expect(api.reconcileApi.create).not.toHaveBeenCalled(); view.rerender(<ReviewProjectActions {...api} meetingId="meeting" documents={{ minutes: final }} saveStates={{ minutes: "saved" }} />); fireEvent.click(screen.getByRole("button", { name: "让 Pi 核对项目变化" })); await waitFor(() => expect(api.reconcileApi.create).toHaveBeenCalledWith("meeting", "minutes", 7, 2)); await screen.findByRole("button", { name: "取消本次核对" });
+  const api = fixture(); const view = render(<ReviewProjectActions {...api} meetingId="meeting" documents={{ minutes: final }} saveStates={{ minutes: "unsaved" }} />); await screen.findByText(/所选文稿尚未形成/); expect(screen.getByRole("button", { name: "AI 提取项目决策与待办" })).toBeDisabled(); expect(api.reconcileApi.create).not.toHaveBeenCalled(); view.rerender(<ReviewProjectActions {...api} meetingId="meeting" documents={{ minutes: final }} saveStates={{ minutes: "saved" }} />); fireEvent.click(screen.getByRole("button", { name: "AI 提取项目决策与待办" })); await waitFor(() => expect(api.reconcileApi.create).toHaveBeenCalledWith("meeting", "minutes", 7, 2)); await screen.findByRole("button", { name: "取消本次核对" });
 });
 it("refuses a source that changed rather than auto-substituting its new version", async () => {
-  const api = fixture(); vi.mocked(api.reconcileApi.getCurrentFinal).mockResolvedValue({ ...final, userVersion: 3 }); render(<ReviewProjectActions {...api} meetingId="meeting" documents={{ minutes: final }} saveStates={{ minutes: "saved" }} />); await screen.findByText(/使用已保存的第 2 版/); fireEvent.click(screen.getByRole("button", { name: "让 Pi 核对项目变化" })); await screen.findByText(/人工终稿已更新/); expect(api.reconcileApi.create).not.toHaveBeenCalled();
+  const api = fixture(); vi.mocked(api.reconcileApi.getCurrentFinal).mockResolvedValue({ ...final, userVersion: 3 }); render(<ReviewProjectActions {...api} meetingId="meeting" documents={{ minutes: final }} saveStates={{ minutes: "saved" }} />); await screen.findByText(/使用已保存的第 2 版/); fireEvent.click(screen.getByRole("button", { name: "AI 提取项目决策与待办" })); await screen.findByText(/人工终稿已更新/); expect(api.reconcileApi.create).not.toHaveBeenCalled();
 });
 it("opens source import using true review document/version rather than copying displayed fallback", async () => {
   const api = fixture(); render(<ReviewProjectActions {...api} meetingId="meeting" documents={{ minutes: final }} saveStates={{ minutes: "saved" }} />); await screen.findByText(/使用已保存的第 2 版/); fireEvent.click(screen.getByRole("button", { name: "把已保存人工终稿加入资料库" })); await waitFor(() => expect(screen.getByRole("button", { name: "导入当前原文为草稿" })).toBeEnabled()); fireEvent.click(screen.getByRole("button", { name: "导入当前原文为草稿" })); await waitFor(() => expect(api.knowledgeApi.importFinal).toHaveBeenCalledWith("meeting", { documentKind: "minutes", expectedSourceVersion: 2, folderId: null }));

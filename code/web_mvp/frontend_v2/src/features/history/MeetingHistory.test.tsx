@@ -480,3 +480,43 @@ it("delivery P0 gives incomplete and empty recordings priority over stale job st
   expect(screen.getByText("录音不完整 · 请核对")).toBeVisible();
   expect(screen.queryByText("会后整理中")).toBeNull();
 });
+
+it("keeps the project scope through pagination, resets cursors, and ignores late pages", async () => {
+  window.sessionStorage.clear();
+  const user = userEvent.setup();
+  const project = { projectId: "a", projectName: "北辰计划" };
+  const projectApi = { listProjects: vi.fn().mockResolvedValue({
+    items: [{ id: "a", name: project.projectName }, { id: "b", name: "空项目" }], hasMore: false,
+  }) };
+  const cursor = { beforeUpdatedAtMs: 2_000, beforeMeetingId: "first" };
+  const page = { meetings: [{ ...meeting("first", "首场评审", 2_000), ...project }], hasMore: true, nextCursor: cursor };
+  let finish!: (value: typeof page) => void;
+  const listMeetingsPage = vi.fn().mockResolvedValueOnce(page).mockResolvedValueOnce(page)
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValue({ meetings: [], hasMore: false, nextCursor: null });
+  const api = { ...apiWithPages(), listMeetingsPage };
+  render(<MeetingHistory api={api} knowledgeApi={projectApi} onOpenMeeting={vi.fn()} />);
+  const button = await screen.findByRole("button", { name: "打开会议：首场评审" });
+  expect(within(button).getByText("北辰计划")).toBeVisible();
+  const select = screen.getByRole("combobox", { name: "按项目筛选" });
+  await user.selectOptions(select, "a");
+  await user.click(await screen.findByRole("button", { name: "加载更多" }));
+  expect(listMeetingsPage).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: "a", cursor }), undefined);
+  await user.selectOptions(select, "b");
+  expect(listMeetingsPage).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: "b", cursor: null }), expect.anything());
+  await act(async () => finish(page));
+  expect(await screen.findByText("没有符合条件的会议")).toBeVisible();
+  expect(screen.queryByText("加载更多")).toBeNull();
+});
+
+it("sends project_id with the meeting query and reads optional project fields", async () => {
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+    meetings: [{ id: "one", state: "ended", project_id: "p-1", project_name: "北辰计划" }],
+    has_more: false, next_cursor: null,
+  }));
+  try {
+    const result = await new HttpMeetingApi().listMeetingsPage({ projectId: "p-1" });
+    expect(fetcher.mock.calls[0][0]).toContain("project_id=p-1");
+    expect(result.meetings[0]).toMatchObject({ projectId: "p-1", projectName: "北辰计划" });
+  } finally { fetcher.mockRestore(); }
+});

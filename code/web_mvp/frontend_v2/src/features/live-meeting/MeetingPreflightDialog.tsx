@@ -1,4 +1,5 @@
 import { EMPTY_KNOWLEDGE_SELECTION, type KnowledgeApi, type MeetingKnowledgeSelection } from "../../api/knowledge";
+import { ProjectBriefingCard } from "./ProjectBriefingCard";
 import { KnowledgeScopePicker } from "../knowledge-library/KnowledgeScopePicker";
 import { MeetingAttachments } from "./MeetingAttachments";
 import type { MaterialsApi, MaterialSet } from "../../api/materials";
@@ -521,7 +522,10 @@ export function MeetingPreflightDialog({
   const [providers, setProviders] = useState<ProviderHealth | null>(null);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus | null>(null);
   const [asrRuntime, setAsrRuntime] = useState<AsrRuntimeStatus | null>(null);
-  const [correctionMode, setCorrectionMode] = useState<MeetingCorrectionMode>(initialCorrectionMode);
+  const [selectedCorrectionMode, setCorrectionMode] = useState<MeetingCorrectionMode>(initialCorrectionMode);
+  const legacyVisible = asrRuntime?.legacyFunasrVisible === true;
+  const resumeLockedMode = !legacyVisible && liveAnalysisProfileLocked && initialCorrectionMode === "local_and_llm";
+  const correctionMode = legacyVisible ? selectedCorrectionMode : "llm_only";
   const [correctionCapability, setCorrectionCapability] = useState<MeetingCorrectionCapability | null>(null);
   const [correctionChecking, setCorrectionChecking] = useState(false);
   const [asrPreparing, setAsrPreparing] = useState(false);
@@ -609,15 +613,20 @@ export function MeetingPreflightDialog({
   const dialogRef = useModalDialog(open, closeDialog, busy);
   const lazy = asrRuntime?.lazyLoading === true;
   const { engine, busy: engineBusy, actionError, unavailable, run } = useAsrEngine(open && lazy && !loading, "prepare");
-  const engineLabel = engine ? engineNames[engine.actual ?? engine.requested] : "实时转写";
+  const currentEngine = engine?.actual ?? engine?.requested;
+  const engineLabel = !currentEngine ? "实时转写" : !legacyVisible && currentEngine === "funasr_pytorch"
+    ? "当前本地引擎" : engineNames[currentEngine];
   const failed = engine?.status === "failed";
-  const engineError = lazy ? actionError || (unavailable ? "暂时无法确认语音引擎状态。" : "")
+  const engineIssue = lazy ? actionError || (unavailable ? "暂时无法确认语音引擎状态。" : "")
     || (failed ? engine?.message || "本地语音引擎加载失败，请在离线能力页检查或切换引擎。" : "") : "";
+  const engineError = !legacyVisible && /FunASR|精修|内存/i.test(engineIssue)
+    ? "当前本地引擎不可用，请在「离线能力」检查并启用轻量语音模型。" : engineIssue;
   const engineStatus = engineError ? "准备异常" : engineBusy || !engine ? "准备中" : engineStatusLabel(engine);
   const localAsrAvailable = lazy ? !engineError : providers?.asr?.realtime_asr_available ?? (asrRuntime?.onlineReady === true);
   const realtimeProcessReady = lazy || asrRuntime?.residentEnabled !== true || asrRuntime.onlineReady !== false;
   const needsLocalPreparation = correctionMode === "local_and_llm";
-  const inputIssue = Boolean(engineError) || (localAsrAvailable && !realtimeProcessReady);
+  const statusUnknown = selectedCorrectionMode === "local_and_llm" && !loading && asrRuntime?.residentEnabled == null && !!providers;
+  const inputIssue = Boolean(engineError) || (localAsrAvailable && !realtimeProcessReady) || statusUnknown;
   const transcriptionDetails = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
@@ -1061,7 +1070,7 @@ export function MeetingPreflightDialog({
           : selectedDevice?.label || (nativeDesktop ? "系统默认麦克风" : null),
         noticeAcknowledged: true,
         liveAnalysisProfile,
-        correctionMode,
+        correctionMode: resumeLockedMode ? initialCorrectionMode : correctionMode,
         ...(presetId !== "general" ? { presetId } : {}),
         ...(meetingGoal.trim() ? { meetingGoal: meetingGoal.trim() } : {}),
         ...(participantRole.trim() ? { participantRole: participantRole.trim() } : {}),
@@ -1329,14 +1338,14 @@ export function MeetingPreflightDialog({
               && inputCheck === "error"
               && error?.includes("麦克风权限请求超时") ? (
               <p className="preflight-help" role="note">
-                当前页面可能无法弹出系统授权（应用内预览尤其常见）。请改用本机 Chrome/Safari 或完整桌面端重试；若“文件转写”已就绪，也可以先用“导入录音”验证转写和 Pi 链路。
+                当前页面可能无法弹出麦克风授权。请改用本机浏览器重试，或通过「导入录音」转写已有文件。
               </p>
             ) : null}
             {message ? <p className="inline-success" role="status">{message}</p> : null}
           </div>
 
           <details ref={transcriptionDetails} className="preflight-optional-settings preflight-disclosure">
-            <summary><span>转写设置</span><small>{lazy && `${engineLabel} ${engineStatus} · `}{CORRECTION_MODE_LABELS[correctionMode]}</small></summary>
+            <summary><span>转写设置</span><small>{lazy && `${engineLabel} ${engineStatus} · `}{resumeLockedMode ? "沿用本场设置" : CORRECTION_MODE_LABELS[correctionMode]}</small></summary>
             <div className="preflight-disclosure-body">
               {!loading && <div id="preflight-asr-preparation" tabIndex={-1} className="preflight-system-audio-summary" aria-label="识别准备">
                 <Mic size={18} />
@@ -1346,7 +1355,7 @@ export function MeetingPreflightDialog({
                   <button className="secondary-button" type="button" disabled={busy || engineBusy} onClick={() => void run("prepare")}>重新加载语音引擎</button>
                 </>}
                 <strong>本场转写方式</strong>
-                <div className="preflight-source-segmented preflight-correction-modes" role="radiogroup" aria-label="本场文字校对模式">
+                {legacyVisible && <div className="preflight-source-segmented preflight-correction-modes" role="radiogroup" aria-label="本场文字校对模式">
                   {(["llm_only", "local_and_llm"] as const).map((mode) => <button key={mode} type="button" role="radio" aria-checked={correctionMode === mode} className={correctionMode === mode ? "is-selected" : ""} disabled={busy || liveAnalysisProfileLoading || liveAnalysisProfileLocked || (mode === "local_and_llm" && (asrPreparing || asrChecking))} onClick={() => {
                     if (mode === "llm_only") {
                       asrObservation.current.controller?.abort();
@@ -1356,9 +1365,17 @@ export function MeetingPreflightDialog({
                     setAsrPreparationError(null);
                     setCorrectionMode(mode);
                   }}>{CORRECTION_MODE_LABELS[mode]}</button>)}
-                </div>
-                {liveAnalysisProfileLocked && <small>本场已有录音或会议文字，沿用已保存的校对模式。</small>}
-                {!needsLocalPreparation && !correctionCapability ? <p>使用实时转写，原文会持续保存。</p>
+                </div>}
+                {legacyVisible && liveAnalysisProfileLocked && <small>本场已有录音或会议文字，沿用已保存的校对模式。</small>}
+                {resumeLockedMode ? <p>本场已有录音或会议文字，沿用已保存的转写设置。</p>
+                  : !legacyVisible ? <div className="preflight-correction-result">
+                    <p>本地轻量转写，原文会持续保存。</p>
+                    <p>{!correctionCapability ? "可在「AI 设置」中选择是否开启大模型校对。"
+                      : !correctionCapability.llmCorrection.enabled ? "大模型校对已关闭。"
+                      : !correctionCapability.llmCorrection.configured ? "要使用大模型校对，请先配置 AI 服务。"
+                      : "大模型校对已启用，原文先保存，再在后台校对。"}</p>
+                  </div>
+                  : !needsLocalPreparation && !correctionCapability ? <p>使用实时转写，原文会持续保存。</p>
                   : correctionChecking ? <p role="status">正在检查本地精修资源…</p>
                   : !correctionCapability ? <p role="alert">未取得校对模式和资源检查结果，请重新检查识别状态。</p>
                   : <div className="preflight-correction-result">
@@ -1389,7 +1406,7 @@ export function MeetingPreflightDialog({
                       : "离线精修方式待确认"}</p>}
                   </>}
                 {needsLocalPreparation && <p>此操作只准备本地识别，不会启动录音。</p>}
-                {correctionCapability?.effectiveMode === "local_and_llm" && correctionCapability.localRefinement.available && asrRuntime?.residentEnabled === true && asrRuntime.offlinePolicy === "prewarm" && <button type="button" className="button secondary-button" disabled={busy || asrPreparing || asrChecking || correctionChecking} onClick={() => void observeAsr(true)}>
+                {legacyVisible && correctionCapability?.effectiveMode === "local_and_llm" && correctionCapability.localRefinement.available && asrRuntime?.residentEnabled === true && asrRuntime.offlinePolicy === "prewarm" && <button type="button" className="button secondary-button" disabled={busy || asrPreparing || asrChecking || correctionChecking} onClick={() => void observeAsr(true)}>
                   {asrPreparing ? "正在准备离线识别…" : asrPreparationError || correctionCapability.localRefinement.recoveryRequired ? "重新准备" : "准备离线识别"}
                 </button>}
                 {(needsLocalPreparation || !realtimeProcessReady) && <button type="button" className="button secondary-button" disabled={busy || asrPreparing || asrChecking || (needsLocalPreparation && correctionChecking)} onClick={() => void observeAsr(false)}>{asrChecking ? "正在检查识别状态…" : "重新检查识别状态"}</button>}
@@ -1454,6 +1471,7 @@ export function MeetingPreflightDialog({
           {materialsApi ? <MeetingAttachments api={materialsApi} meetingId={materialSet?.meeting_id ?? null} materialSet={materialSet} onSetChange={onMaterialSetChange} onRecoveryPending={setMaterialRecoveryPending} /> : null}
           {knowledgeApi ? <details className="preflight-optional-settings"><summary>项目资料与会前准备</summary>
           {knowledgeApi ? <KnowledgeScopePicker api={knowledgeApi} value={knowledgeSelection} onChange={setKnowledgeSelection} disabled={busy} /> : null}
+          {open && knowledgeSelection.projectId ? <ProjectBriefingCard projectId={knowledgeSelection.projectId} /> : null}
           {knowledgeApi && projectApi ? <MeetingProjectBrief api={projectApi} selection={knowledgeSelection} open={open} /> : null}
           {knowledgeApi && projectApi?.preparation ? <PreparationBriefPanel api={projectApi.preparation} projectApi={projectApi} input={{ selection: knowledgeSelection, goal: meetingGoal, role: participantRole, focus: parseFocusPoints(focusPointsText).slice(0, 8), scene: presetId }} open={open} /> : null}
           </details> : null}

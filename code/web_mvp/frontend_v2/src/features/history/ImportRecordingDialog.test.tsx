@@ -24,15 +24,35 @@ afterEach(() => {
 });
 
 describe("ImportRecordingDialog", () => {
-  it("checks only the selected format and can save the original during a pending or failed check", async () => {
+  it("guides the user to install the lightweight model before selecting a recording", async () => {
+    const user = userEvent.setup();
+    const message = "请先在「离线能力」下载或导入 128 MB 轻量语音模型，再导入录音。";
+    const readiness = { getImportReadiness: vi.fn().mockResolvedValue({
+      state: "unavailable", reason: "sherpa_model_missing", message,
+    }) };
+    render(<ImportRecordingDialog open onClose={vi.fn()} onOpenMeeting={vi.fn()} onReadImportJob={vi.fn()}
+      onRetryImport={vi.fn()} onImport={vi.fn()} readinessApi={readiness} />);
+    expect(await screen.findByText(message)).toBeVisible();
+    await user.upload(screen.getByLabelText("选择要导入的录音文件"), new File(["sample"], "会议.mp3"));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByRole("button", { name: "开始导入" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存原件，稍后转写" })).toBeEnabled();
+    readiness.getImportReadiness.mockResolvedValueOnce({ state: "ready", message: "转写可用" });
+    await user.click(screen.getByRole("button", { name: "重新检查文件转写" }));
+    expect(await screen.findByText("转写可用")).toBeVisible();
+    expect(screen.getByRole("button", { name: "开始导入" })).toBeEnabled();
+  });
+
+  it("checks the model on open and the selected format after choosing a file and can save the original during a pending or failed check", async () => {
     const user = userEvent.setup();
     let complete!: (value: {state: string; message: string}) => void;
-    const readiness = { getImportReadiness: vi.fn().mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }))
+    const readiness = { getImportReadiness: vi.fn().mockResolvedValueOnce({ state: "ready", message: "可用" })
+      .mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }))
       .mockRejectedValueOnce(new Error("状态查询失败")) };
     const onImport = vi.fn().mockResolvedValue({ meetingId: "import-meeting-1", job: job({ status: "deferred" }) });
     render(<ImportRecordingDialog open onClose={vi.fn()} onOpenMeeting={vi.fn()} onReadImportJob={vi.fn()}
       onRetryImport={vi.fn()} onImport={onImport} readinessApi={readiness} />);
-    expect(readiness.getImportReadiness).not.toHaveBeenCalled();
+    expect(readiness.getImportReadiness).toHaveBeenCalledWith("wav", expect.any(AbortSignal));
     await user.upload(screen.getByLabelText("选择要导入的录音文件"), new File(["one"], "第一.wav"));
     expect(screen.getByRole("button", { name: "保存原件，稍后转写" })).toBeEnabled();
     const second = new File(["two"], "第二.mp3");

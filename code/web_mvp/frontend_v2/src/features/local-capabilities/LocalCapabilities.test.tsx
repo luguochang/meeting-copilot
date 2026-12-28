@@ -3,6 +3,11 @@ import userEvent from "@testing-library/user-event";
 import type { LocalCapabilityStatus, MeetingApi } from "../../api/client";
 import { LocalCapabilities } from "./LocalCapabilities";
 
+vi.mock("./useAsrEngine", () => {
+  const legacy = { legacyFunasrVisible: true, engine: null, busy: false, unavailable: false, run: vi.fn() };
+  return { useAsrEngine: () => legacy };
+});
+
 function status(overrides: Partial<LocalCapabilityStatus> = {}): LocalCapabilityStatus {
   return {
     schemaVersion: "meeting_copilot.local_capability_status.v1",

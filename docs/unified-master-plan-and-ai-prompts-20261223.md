@@ -3,7 +3,7 @@
 > **文档定位**：本文件记录「2026-12-23 统一重构与轻量化总纲」。截至 **2026-12-27**，本文规划的 **Step 0、Step 1A/1B/1C、Step 2A、Step 2B、Step 2C 已全部验收 `PASS`**。  
 > **最新后续路线图（M1 本地封版 → M2 v1.0 无 Pi 轻量瘦包 → M3 v1.1 SQLite FTS5 轻量资料库真闭环 → M4 v1.5 可选助手重塑）** 已正式升级并固化至：[roadmap-v1-to-v1.5-and-staged-prompts-20261227.md](./roadmap-v1-to-v1.5-and-staged-prompts-20261227.md)，后续所有阶段执行与验收均以该文档为准。  
 > **分工模式**：由本机其他 AI 严格按阶段逐个执行；**验收方（我）只做架构把关与逐阶段独立复测（PASS / REJECT）**。  
-> **唯一仓库目录**：`E:\project\study\codex\meeting-copilot\source`（分支：`feat/pi-realtime-coach-agent-loop`）
+> **唯一仓库目录**：以 `git rev-parse --show-toplevel` 输出的仓库根目录为准（分支：`feat/pi-realtime-coach-agent-loop`）
 
 ---
 
@@ -95,7 +95,7 @@
 ## 五、分阶段发给本机其他 AI 的完整任务提示词
 
 > **使用顺序**：先只复制发送 **Step 0 提示词** → 等它交卷给我验收 PASS → 再发 **Step 1** → 验收 PASS → 再发 **Step 2** → 用户真机验收网页版后再发 **Step 3**。
-> 各阶段详细技术细则同时参考本目录中的 [asr-lightweight-architecture-and-execution-plan-20261223.md](file:///E:/project/study/codex/meeting-copilot/source/docs/asr-lightweight-architecture-and-execution-plan-20261223.md) 与 [delivery-architecture-and-governance-20261217.md](file:///E:/project/study/codex/meeting-copilot/source/docs/delivery-architecture-and-governance-20261217.md)。
+> 各阶段详细技术细则同时参考本目录中的 [asr-lightweight-architecture-and-execution-plan-20261223.md](asr-lightweight-architecture-and-execution-plan-20261223.md) 与 [delivery-architecture-and-governance-20261217.md](delivery-architecture-and-governance-20261217.md)。
 
 ### Step 0 提示词（现在就发这个）
 见本轮回复中直接提供的可复制代码块（含完整约束、免外放 WAV 回归门禁 + 轻量引擎盲测要求）。

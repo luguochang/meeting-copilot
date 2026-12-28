@@ -88,6 +88,12 @@ describe("MeetingPreflightDialog", () => {
     vi.stubGlobal("AudioContext", FakeProbeAudioContext);
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/v2/knowledge/projects/project/briefing")) return Promise.resolve(response({
+        project: { id: "project", name: "会前项目" }, confirmed_decisions: [],
+        latest_meeting: { meeting_id: "previous", title: "预算评审", summary_text: "先落实人员再发布。" },
+        open_action_items: [1, 2, 3, 4].map((id) => ({ id, text: `清单 ${id}`, owner: "小王", deadline: "本周五" })),
+        key_documents: [{ title: "发布计划" }], document_count: 7, needs_review_count: 2,
+      }));
       if (url.startsWith("/providers/asr/correction-capability?")) return Promise.resolve(response(correctionCapabilityFixture(requestedCorrectionMode(url))));
       if (url.endsWith("/v2/storage/preflight")) {
         return Promise.resolve(response({
@@ -229,6 +235,15 @@ describe("MeetingPreflightDialog", () => {
     fireEvent.click(screen.getByText("项目资料与会前准备"));
     await screen.findByRole("option", { name: "会前项目" }); fireEvent.change(screen.getByLabelText("会议资料项目"), { target: { value: "project" } });
     expect(await screen.findByText("上次已确认需法务审核")).toBeVisible(); expect(screen.getByText(/项目第 12 版/)).toBeVisible();
+    const briefing = await screen.findByRole("region", { name: "项目背景与上次遗留" });
+    await waitFor(() => expect(briefing).toHaveTextContent("上次会议 · 预算评审"));
+    expect(briefing).toHaveTextContent("先落实人员再发布。");
+    expect(briefing).toHaveTextContent("清单 3小王 · 截止 本周五");
+    expect(briefing).not.toHaveTextContent("清单 4");
+    expect(briefing).toHaveTextContent("已确认核心资料 1 份");
+    expect(briefing).toHaveTextContent("2 份待复核");
+    fireEvent.change(screen.getByLabelText("会议资料项目"), { target: { value: "" } });
+    expect(briefing).not.toBeInTheDocument();
     expect(projectApi.previewBrief).toHaveBeenCalledWith({ projectId: "project", folderId: null, documentIds: null }, expect.any(AbortSignal));
     expect(onStart).not.toHaveBeenCalled(); expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/providers/llm/probe"))).toBe(false);
   });

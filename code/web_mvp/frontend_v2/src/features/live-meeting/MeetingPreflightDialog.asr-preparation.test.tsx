@@ -8,7 +8,7 @@ function response(body: unknown, status = 200) {
 }
 
 function runtime(options: { online?: boolean; offline?: boolean; resident?: boolean; mode?: string } = {}) {
-  return { schema_version: "asr_runtime_status.v1", realtime_available: true,
+  return { schema_version: "asr_runtime_status.v1", legacy_funasr_visible: true, realtime_available: true,
     resident_enabled: options.resident ?? true,
     resident: { spawned: true, process_running: true, process_ready: options.online ?? true },
     offline_refinement: { capability: { status: "ready", realtime_policy: { mode: options.mode ?? "prewarm", prewarm_enabled: (options.mode ?? "prewarm") === "prewarm" } },
@@ -57,6 +57,43 @@ function panel() {
 function postCalls() { return fetchMock.mock.calls.filter(([url, init]) => url === "/providers/asr/prewarm" && init?.method === "POST"); }
 
 describe("explicit local ASR preparation", () => {
+  it.each([false, undefined])("uses lightweight transcription when the legacy flag is %s", async (flag) => {
+    runtimeReply = async () => response({ ...runtime(), legacy_funasr_visible: flag });
+    panel();
+    const details = await screen.findByText("本地轻量转写，原文会持续保存。");
+    fireEvent.click(screen.getByText("转写设置").closest("summary")!);
+    expect(details).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/本地精修|内存|FunASR|离线精修|8 GiB/i);
+    expect(screen.queryByRole("radiogroup", { name: "本场文字校对模式" })).toBeNull();
+    const requests = fetchMock.mock.calls.filter(([url]) => url.includes("correction-capability"));
+    expect(requests.map(([url]) => requestedCorrectionMode(url))).toEqual(["llm_only"]);
+    expect(postCalls()).toHaveLength(0);
+  });
+
+  it.each([true, false])("only keeps a previously saved mode for locked meetings (locked=%s)", async (locked) => {
+    runtimeReply = async () => response({ ...runtime(), legacy_funasr_visible: false });
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      close = vi.fn().mockResolvedValue(undefined);
+      createAnalyser = () => ({ fftSize: 1024, getFloatTimeDomainData: (values: Float32Array) => values.fill(0.05) });
+      createMediaStreamSource = () => ({ connect: vi.fn() });
+    });
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockResolvedValue({
+      getAudioTracks: () => [{ readyState: "live" }], getTracks: () => [{ stop: vi.fn() }],
+    } as unknown as MediaStream);
+    render(<MeetingPreflightDialog open busy={false} initialCorrectionMode="local_and_llm"
+      liveAnalysisProfileLocked={locked} onCancel={onCancel} onStart={onStart} />);
+    await screen.findByText(locked ? /沿用已保存的转写设置/ : /本地轻量转写，原文会持续保存/);
+    expect(document.body).not.toHaveTextContent(/本地精修|内存|FunASR|离线精修|8 GiB/i);
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "检查麦克风" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2600); });
+    vi.useRealTimers();
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ correctionMode: locked ? "local_and_llm" : "llm_only" }));
+  });
+
   it.each(["preparing", "failed"])("prepares on demand without blocking recording while %s", async (status) => {
     const previous = fetchMock.getMockImplementation() as typeof fetch;
     runtimeReply = async () => response({ ...runtime({ online: false }), lazy_loading: true });

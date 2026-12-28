@@ -43,7 +43,7 @@ function AdvancedModels({ panel }: { panel: ProviderPanel }) {
           />
         </label>
       </div>
-      {config.realtime_model_warning === "realtime_model_inherits_general_model"
+      {panel.showExperimentalPi && config.realtime_model_warning === "realtime_model_inherits_general_model"
         && !realtimeModel.trim() ? (
           <p className="inline-warning" role="status">
             实时教练当前继承通用模型 {model}。建议单独配置已通过延迟门禁的实时模型。

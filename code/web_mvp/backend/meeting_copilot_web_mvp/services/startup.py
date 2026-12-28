@@ -28,6 +28,8 @@ class StartupMixin:
         )
         if legacy_client_injected:
             self.app.state.provider_lane_legacy_client_injection = True
+        # The portable launcher uses a single trust store. Keep all five pools and their limits independent.
+        tls = getattr(self.app.state, "provider_ssl_context", None)
         for lane, attribute in (
             ("general", "streaming_llm_client"),
             ("realtime", "realtime_llm_client"),
@@ -39,13 +41,16 @@ class StartupMixin:
                 continue
             if getattr(self.app.state, attribute, None) is not None:
                 continue
+            options = llm_service.provider_httpx_options()
+            if tls is not None:
+                options["verify"] = tls
             max_connections = self.provider_lane_client_limits[lane]
             setattr(
                 self.app.state,
                 attribute,
                 httpx.AsyncClient(
                     timeout=60.0,
-                    **llm_service.provider_httpx_options(),
+                    **options,
                     limits=httpx.Limits(
                         max_connections=max_connections,
                         max_keepalive_connections=max_connections,

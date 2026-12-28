@@ -14,6 +14,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { LocalCapabilityStatus, LocalRuntimeCapability, MeetingApi } from "../../api/client";
 import { ProductNavigation, type ActiveMeetingNavigation } from "../../components/ProductNavigation";
+import { ModelManagerPanel } from "./ModelManagerPanel";
+import { useModelCatalog } from "./useModelCatalog";
+import { RecordingImportRow } from "./RecordingImportRow";
 import { RealtimeEngineRow } from "./RealtimeEngineRow";
 import { useAsrEngine } from "./useAsrEngine";
 
@@ -85,6 +88,10 @@ export function LocalCapabilities({
   activeMeeting,
   onOpenActiveMeeting,
 }: LocalCapabilitiesProps) {
+  const portable = document.documentElement.dataset.talktraceEdition === "thin";
+  const engineState = useAsrEngine(true, "status");
+  const { engine } = engineState;
+  const lightweight = portable || !engineState.legacyFunasrVisible;
   const [status, setStatus] = useState<LocalCapabilityStatus | null>(null);
   const [modelProfile, setModelProfile] = useState("live");
   const [copyMessage, setCopyMessage] = useState("");
@@ -97,6 +104,7 @@ export function LocalCapabilities({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (lightweight) return;
     const controller = new AbortController();
     if (!api.getLocalCapabilities) {
       setError("当前版本不支持离线能力包管理");
@@ -114,7 +122,7 @@ export function LocalCapabilities({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [api]);
+  }, [api, lightweight]);
 
   const chooseFile = (file: File | null) => {
     if (!file) return;
@@ -151,27 +159,33 @@ export function LocalCapabilities({
   };
 
   const downloadUrl = safeDownloadUrl(status?.downloadPageUrl);
-  const installed = status?.installed === true;
   const importReady = status?.importAvailable === true && Boolean(api.importLocalCapabilityPackage);
-  const engineState = useAsrEngine(Boolean(status), "status");
-  const { engine } = engineState;
+  const modelState = useModelCatalog(engineState.run);
+  const model = lightweight || engine?.requested === "sherpa_xasr_960" ? modelState.catalog?.model : null;
+  const installed = lightweight ? model?.status === "ready" : status?.installed === true;
+  const installLabel = !model || model.status === "ready" ? null
+    : modelState.downloading ? "正在安装轻量模型"
+    : model.status === "failed" ? "轻量模型未就绪" : "轻量模型未下载";
   const runtime = status?.runtimeCapabilities;
   const isUsable = (item: LocalRuntimeCapability) => item.available === true && ["ready", "available"].includes(item.state);
   const usable = runtime && [runtime.realtimeAsr, runtime.fileAsr].every(isUsable);
   const someUsable = runtime && [runtime.realtimeAsr, runtime.fileAsr].some(isUsable);
-  const runtimeHasProblem = runtime && [runtime.realtimeAsr, runtime.fileAsr, runtime.offlineRefinement].some((item) => ["failed", "unknown"].includes(item.state));
-  const stateLabel = loading ? "正在检查" : !status ? "状态检查失败"
-    : engineState.unavailable && engine ? "语音引擎状态未知"
-    : engine?.status === "failed" ? "语音引擎加载失败"
+  const runtimeHasProblem = lightweight ? engineState.unavailable || engine?.status === "failed" || model?.status === "failed"
+    : runtime && [runtime.realtimeAsr, runtime.fileAsr, runtime.offlineRefinement].some((item) => ["failed", "unknown"].includes(item.state));
+  const checking = lightweight ? !engine && !engineState.unavailable : loading;
+  const stateLabel = checking ? "正在检查" : !lightweight && !status ? "状态检查失败"
+    : engineState.unavailable && (engine || lightweight) ? "语音引擎状态未知"
     : engine?.status === "preparing" ? "正在加载语音引擎"
+    : installLabel ? installLabel
+    : engine?.status === "failed" ? "语音引擎加载失败"
     : engine?.status === "idle_unloaded" ? "实时转写按需启动"
     : engine?.status === "ready" ? "实时转写已就绪"
     : runtime ? [runtime.realtimeAsr, runtime.fileAsr].every((item) => item.state === "unknown") ? "状态未知"
       : usable && !runtimeHasProblem ? "本地能力可用" : someUsable ? "部分本地能力可用" : "本地能力未就绪"
-    : installed ? "完整能力已安装" : status.baseAppReady ? "基础版可用" : "基础运行时未就绪";
+    : installed ? "完整能力已安装" : status?.baseAppReady ? "基础版可用" : "基础运行时未就绪";
   const legacyLabel = (ready: boolean | undefined) => !status ? "状态未知" : ready
     ? status.restartRequired ? "重启后启用" : "已安装" : "未安装";
-  const rows = [
+  const rows = lightweight ? [] : [
     { name: "实时转写", description: "会议进行中的中文语音识别", capability: runtime?.realtimeAsr, legacyReady: status?.realtimeAsrReady },
     { name: "录音转写", description: "导入本地录音并生成会议文字", capability: runtime?.fileAsr, legacyReady: status?.fileAsrReady },
     ...(runtime ? [{ name: "离线精修", description: "在本机修正实时识别结果", capability: runtime.offlineRefinement, legacyReady: undefined }] : []),
@@ -189,24 +203,27 @@ export function LocalCapabilities({
       <main className="capabilities-shell">
         <header className="capabilities-header">
           <div>
-            <span className="eyebrow">本地运行时</span>
+            <span className="eyebrow">{portable ? "轻量便携版" : "本地运行时"}</span>
             <h1>离线能力</h1>
-            <p>查看实际运行能力，管理本地语音识别所需的完整能力包。</p>
+            <p>{lightweight ? "实时转写和导入录音共用轻量模型，录音保存在本机。" : "管理本地语音模型与转写引擎。录音留在本机。"}</p>
           </div>
           <div className={`capabilities-state${installed && !runtimeHasProblem ? " is-installed" : ""}`}>
-            {loading ? <LoaderCircle className="spin" size={20} aria-hidden="true" />
+            {checking ? <LoaderCircle className="spin" size={20} aria-hidden="true" />
               : runtimeHasProblem ? <TriangleAlert size={20} aria-hidden="true" />
               : installed ? <CheckCircle2 size={20} aria-hidden="true" />
                 : <HardDrive size={20} aria-hidden="true" />}
             <div>
               <strong>{stateLabel}</strong>
-              <span>{runtime ? status?.deploymentMode === "source" ? "当前使用源码配置的本地运行时" : "当前本机运行时"
+              <span>{lightweight ? "X-ASR 960 ms · 本地运行"
+                : runtime ? status?.deploymentMode === "source" ? "当前使用源码配置的本地运行时" : "当前本机运行时"
                 : installed ? status?.packageVersion || "版本已校验" : status ? "等待导入完整包" : "请重新打开此页面检查"}</span>
             </div>
           </div>
         </header>
 
-        {status?.restartRequired ? (
+        <ModelManagerPanel state={modelState} engine={engineState} />
+
+        {!lightweight && status?.restartRequired ? (
           <div className="capabilities-notice capabilities-notice--restart" role="status">
             <RefreshCw size={19} aria-hidden="true" />
             <div>
@@ -216,7 +233,7 @@ export function LocalCapabilities({
           </div>
         ) : null}
 
-        {status?.errors.includes("active_runtime_invalid") ? (
+        {!lightweight && status?.errors.includes("active_runtime_invalid") ? (
           <div className="capabilities-notice capabilities-notice--warning" role="alert">
             <TriangleAlert size={19} aria-hidden="true" />
             <div>
@@ -235,7 +252,9 @@ export function LocalCapabilities({
             <span className="capabilities-local-badge"><ShieldCheck size={15} />仅保存在本机</span>
           </div>
           <div className="capability-rows">
-            {engine && <RealtimeEngineRow state={engineState} />}
+            {lightweight && !engine && <p role="status">{checking ? "正在检查语音引擎…" : "语音服务暂不可用，正在重新检查。"}</p>}
+            {engine && <RealtimeEngineRow state={engineState} installLabel={installLabel} thin={lightweight} modelReady={model?.status === "ready"} />}
+            {lightweight && <RecordingImportRow key={modelState.catalog?.models_dir} api={api} installLabel={installLabel} />}
             {rows.map((row) => {
               if (engine && row.name === "实时转写") return null;
               const ready = row.capability ? ["ready", "available"].includes(row.capability.state) : row.legacyReady === true && !status?.restartRequired;
@@ -252,12 +271,12 @@ export function LocalCapabilities({
           </div>
         </section>
 
-        {status?.deploymentMode === "source" && !importReady ? (
+        {lightweight ? null : status?.deploymentMode === "source" && !importReady ? (
           <section className="capabilities-import" aria-labelledby="source-models-title">
             <div className="capabilities-section-heading">
               <div>
                 <h2 id="source-models-title">源码版 · 安装 FunASR 模型</h2>
-                <p>以下命令只安装 FunASR 相关模型。X-ASR 需要单独部署，不随此命令下载。</p>
+                <p>仅在使用兼容引擎、录音导入或本地精修时需要安装。轻量实时转写无需运行此命令。</p>
               </div>
             </div>
             <div className="capabilities-profile-cards" aria-label="模型档位说明">
@@ -299,7 +318,7 @@ export function LocalCapabilities({
               }}>复制启动命令</button>
             </div>
             {copyMessage ? <span role="status">{copyMessage}</span> : null}
-            <p>默认模型目录为 <code>data/local_runtime/web-models</code>。已有同结构模型可在命令末尾添加 <code>--model-root "D:/Talktrace/models" --local-only</code>。录音与运行环境另占空间。</p>
+            <p>默认模型目录为 <code>data/local_runtime/web-models</code>。已有同结构模型可在命令末尾添加 <code>--model-root "./models" --local-only</code>。录音与运行环境另占空间。</p>
           </section>
         ) : (
         <section className="capabilities-import" aria-labelledby="capability-import-title">

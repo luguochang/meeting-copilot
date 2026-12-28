@@ -12,6 +12,7 @@ from meeting_copilot_web_mvp.coach_ui_render_receipt import current_publication_
 from meeting_copilot_web_mvp.degradation_controller import get_degradation_controller
 from meeting_copilot_web_mvp.storage_governance import UnsafeManagedPathError, preflight_meeting_storage
 
+from ..asr.engine_registry import legacy_funasr_visible
 from ..services.app_constants import _log
 from ..services.live_history import _realtime_asr_providers
 
@@ -102,8 +103,8 @@ class WorkbenchMixin:
         except Exception as exc:
             mic_error = str(exc)
             _log.warning("audio.check.mic_failed", error=str(exc))
-        file_asr_available = batch_transcribe.is_available()
-        realtime_asr_providers = _realtime_asr_providers()
+        file_asr_available, file_provider = batch_transcribe.inspect_file_asr(self.data_dir_path)
+        realtime_asr_providers = _realtime_asr_providers(self.data_dir_path)
         realtime_asr_available = bool(realtime_asr_providers)
         degradation = get_degradation_controller()
         recording_only = degradation.can_record_audio() and not degradation.can_run_asr()
@@ -121,7 +122,8 @@ class WorkbenchMixin:
             "asr_readiness_summary": "realtime_ready"
             if realtime_asr_available
             else ("file_only" if file_asr_available else "unavailable"),
-            "funasr_available": file_asr_available,
+            "funasr_available": file_asr_available and file_provider == "local_funasr_batch",
+            "legacy_funasr_visible": legacy_funasr_visible(),
             "sherpa_available": "sherpa_xasr_960" in realtime_asr_providers,
             "llm_configured": bool(llm_service.LlmConfig.from_env()),
             "degradation": degradation.to_status_dict(),

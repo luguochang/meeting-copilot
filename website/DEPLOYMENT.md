@@ -43,14 +43,14 @@ server {
 
 ## 下载清单
 
-`public/releases/latest.json` 是官网展示下载按钮的唯一来源。只有 `status` 和平台 `availability` 均为 `public` 且 URL 非空时才应提供下载。
+`public/releases/latest.json` 记录平台、版本、签名状态和下载地址。下载区会核对公开状态及 URL。请同步更新 `src/content/site.ts` 中供站头、首屏和文档使用的直链，确认版本、ZIP 与校验文件地址一致。
 
-基础安装资产托管在项目 GitHub Release。大型离线能力包必须先确认全部组件的公开再分发许可，并使用适合大文件的独立托管；不得直接提交到 Git，超过 GitHub Release 单文件限制的资产也不得写入清单。更新清单前应确认：
+Windows 便携版通过 GitHub Release 分发 ZIP 与校验文件，X-ASR 模型单独下载。上线前请核对 [第三方声明](THIRD_PARTY_NOTICES.md) 与随包 FFmpeg 的对应源码获取安排，并完成以下检查。
 
 - 文件名、版本和平台正确
 - HTTPS 地址可访问
-- SHA-256 文件与安装包一致
-- 安装包已经过预期平台的安装验证
+- SHA-256 文件与便携 ZIP 一致
+- 便携包已经过预期平台的解压、启动及转写验证
 - GitHub Release 已创建且公开 URL 可实际下载
 - 未发布平台保持不可用状态
 

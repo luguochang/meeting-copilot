@@ -150,6 +150,7 @@ export interface ProviderStatus {
 }
 
 export interface AsrRuntimeStatus {
+  legacyFunasrVisible?: boolean;
   lazyLoading?: boolean;
   residentEnabled: boolean | null;
   onlineReady: boolean | null;
@@ -173,6 +174,7 @@ export function parseAsrRuntimeStatus(value: unknown): AsrRuntimeStatus | null {
   const capability = record(offline.capability);
   const policy = record(capability.realtime_policy).mode;
   return {
+    ...(row.legacy_funasr_visible === true && { legacyFunasrVisible: true }),
     lazyLoading: row.lazy_loading === true,
     residentEnabled: row.resident_enabled,
     onlineReady: ready(row.resident),
@@ -2084,6 +2086,8 @@ function parseHistoryItem(value: unknown, index: number): MeetingHistoryItem {
   const item = record(value, `meetings[${index}]`);
   return {
     meetingId: requiredString(first(item, "id", "meeting_id", "meetingId"), `meetings[${index}].id`),
+    projectId: optionalString(first(item, "project_id", "projectId")),
+    projectName: optionalString(first(item, "project_name", "projectName")),
     title: optionalString(item.title),
     titleSource: parseTitleSource(first(item, "title_source", "titleSource")),
     phase: parseMeetingPhase(first(item, "state", "phase")),

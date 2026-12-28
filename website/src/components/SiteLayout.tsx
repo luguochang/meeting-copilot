@@ -6,12 +6,12 @@ import { site } from '../content/site'
 
 const pageMetadata: Record<string, { title: string; description: string }> = {
   '/': {
-    title: '言迹 Talktrace · 本地优先的 AI 会议工作台',
-    description: '让每一次技术会议，都更接近一个可执行的决定。',
+    title: '言迹 Talktrace · 免费本地转写与 AI 会议纪要',
+    description: site.description,
   },
   '/docs': {
     title: '产品文档 · 言迹 Talktrace',
-    description: '了解言迹 Talktrace 当前能力、OpenAI-compatible 分析服务、隐私与发布边界。',
+    description: '言迹 v1.1.0 使用指南，涵盖 Windows 便携 ZIP 校验、安装语音模型、导入录音、AI 设置、归档和备份。',
   },
   '/changelog': {
     title: '更新日志 · 言迹 Talktrace',
@@ -46,13 +46,23 @@ function ScrollManager() {
   const { pathname, hash } = useLocation()
 
   useEffect(() => {
-    if (hash) {
-      window.requestAnimationFrame(() => {
-        document.querySelector(hash)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      })
+    if (!hash) {
+      window.scrollTo({ top: 0, behavior: 'instant' })
       return
     }
-    window.scrollTo({ top: 0 })
+    function scrollToTarget() {
+      const target = document.getElementById(hash.slice(1))
+      if (!target) return false
+      target.scrollIntoView({ block: 'start', behavior: 'instant' })
+      return true
+    }
+    if (scrollToTarget() || !document.querySelector('.route-loading')) return
+    // A deep link can arrive before the lazily loaded guide has mounted.
+    const observer = new MutationObserver(() => {
+      if (scrollToTarget() || !document.querySelector('.route-loading')) observer.disconnect()
+    })
+    observer.observe(document.getElementById('root')!, { childList: true, subtree: true })
+    return () => observer.disconnect()
   }, [pathname, hash])
 
   return null

@@ -238,6 +238,10 @@ class ApplicationSetupMixin:
         )
         if self.knowledge_repository is not None:
             self.sqlite_repositories.append(self.knowledge_repository)
+        from ..routers.knowledge_closure import mount_knowledge_closure
+        from .knowledge_summary import configure_summary
+
+        configure_summary(self.app, self.knowledge_repository, context=self)
         mount_knowledge_api(self.app, self.knowledge_repository, self.data_dir_path)
         mount_project_outcomes_api(self.app, self.knowledge_repository)
         mount_project_export_api(self.app, self.knowledge_repository)
@@ -252,3 +256,4 @@ class ApplicationSetupMixin:
         from ..transcript_recovery_api import mount_transcript_recovery_api
 
         mount_transcript_recovery_api(self.app, self.v2_persistence, self.data_dir_path)
+        mount_knowledge_closure(self)

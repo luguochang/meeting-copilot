@@ -75,6 +75,7 @@ export interface MeetingCreateOptions { materialSetId?: string; expectedMaterial
 export interface DiscussionWorkItem { id: string; title: string; state: string; version: number; context: Record<string, unknown>; analysis_basis_revision?: number }
 
 export interface ImportReadiness {
+  reason?: "sherpa_model_missing";
   state: "ready" | "unavailable" | "unknown";
   message: string;
 }
@@ -266,6 +267,7 @@ export interface MeetingApi {
 export type MeetingExportFormat = "markdown" | "docx" | "json";
 
 export interface MeetingHistoryQuery {
+  projectId?: string;
   query?: string;
   status?: "all" | "live" | "processing" | "ready" | "failed";
   limit?: number;
@@ -416,7 +418,7 @@ function parseAskEvidence(value: unknown): AskAiMessage["evidence"] {
   if (!Array.isArray(value)) return [];
   return value.flatMap<AskAiMessage["evidence"][number]>((raw) => {
     const item = apiRecord(raw, "Ask AI evidence");
-    if (item.source_type === "document" || item.source_type === "meeting_attachment") return [parseDocumentSourceEvidence(item)];
+    if (item.source_type === "document" || item.source_type === "project_state" || item.source_type === "meeting_attachment") return [parseDocumentSourceEvidence(item)];
     const segmentId = typeof item.segment_id === "string" ? item.segment_id : "";
     if (!segmentId) return [];
     return [{
@@ -748,7 +750,10 @@ export class HttpMeetingApi implements MeetingApi {
   async getImportReadiness(extension: string, signal?: AbortSignal): Promise<ImportReadiness> {
     const item = apiRecord(await this.request(`/v2/recording-import/readiness?extension=${encodeURIComponent(extension)}`, { signal }), "文件转写检查");
     if (item.state !== "ready" && item.state !== "unavailable" && item.state !== "unknown") throw new ContractError("未知文件转写状态");
-    return { state: item.state, message: apiString(item.message, "文件转写状态说明") };
+    return {
+      state: item.state, message: apiString(item.message, "文件转写状态说明"),
+      ...(item.reason === "sherpa_model_missing" && { reason: item.reason }),
+    };
   }
 
   async importRecording(file: File, title?: string, signal?: AbortSignal, deferTranscription = false): Promise<ImportRecordingResult> {
@@ -870,6 +875,7 @@ export class HttpMeetingApi implements MeetingApi {
     });
     const normalizedQuery = options.query?.trim();
     if (normalizedQuery) query.set("query", normalizedQuery);
+    if (options.projectId) query.set("project_id", options.projectId);
     if (options.cursor) {
       query.set("before_updated_at_ms", String(Math.max(0, Math.trunc(options.cursor.beforeUpdatedAtMs))));
       query.set("before_meeting_id", options.cursor.beforeMeetingId);

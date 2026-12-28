@@ -358,7 +358,7 @@ class RowConversionMixin:
                 source = self._conn.execute("SELECT evidence_json FROM ask_messages WHERE message_id=? AND meeting_id=?", (row["source_message_id"], row["meeting_id"])).fetchone()
                 if source is not None:
                     original_sources = json.loads(source["evidence_json"] or "[]")
-                    document_sources = [item for item in original_sources if item.get("source_type") in {"document", "meeting_attachment"}]
+                    document_sources = [item for item in original_sources if item.get("source_type") in {"document", "meeting_attachment", "project_state"}]
                     state = source_evidence_state(self._conn, row["meeting_id"], original_sources)
         return {
             "note_id": row["note_id"],

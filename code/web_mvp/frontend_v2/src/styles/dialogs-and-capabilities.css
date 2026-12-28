@@ -209,6 +209,10 @@
   line-height: 1.55;
 }
 
+.provider-features > .provider-feature-row:only-child {
+  grid-column: 1 / -1;
+}
+
 .provider-feature-row > button {
   margin-top: 8px;
 }
@@ -455,6 +459,220 @@
   margin: 0;
   font-size: 14px;
   color: var(--tt-ink-muted);
+}
+
+.model-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-block: 18px;
+}
+
+.model-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+  padding: 18px 22px;
+  border-radius: 20px;
+  color: var(--tt-ink-muted);
+  background: var(--tt-surface-subtle);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.model-card-heading,
+.model-card-content,
+.model-location-form,
+.model-card .model-alert {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.model-card-heading > svg {
+  color: var(--tt-accent);
+}
+
+.model-card-heading h2 {
+  margin: 0 auto 0 0;
+  color: var(--tt-ink);
+  font-size: 17px;
+  line-height: 30px;
+  letter-spacing: -0.02em;
+}
+
+.model-card .secondary-button {
+  color: var(--tt-ink);
+  background: var(--tt-surface);
+  box-shadow: var(--tt-shadow-xs);
+}
+
+.model-card-content {
+  gap: 12px;
+  flex: 1;
+}
+
+.model-card-content > div {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.model-card-content strong,
+.model-path {
+  color: var(--tt-ink);
+  font-size: 14px;
+}
+
+.model-card p {
+  margin: 0;
+}
+
+.model-card-content p {
+  margin-top: 5px;
+}
+
+.model-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.model-card .model-success,
+.model-state[data-state="ready"] {
+  color: var(--tt-success);
+}
+
+.model-card .model-alert,
+.model-state[data-state="failed"] {
+  color: var(--danger-strong);
+}
+
+.model-alert .secondary-button {
+  margin-left: auto;
+}
+
+.model-transfer progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin-top: 8px;
+  accent-color: var(--tt-accent);
+}
+
+.model-transfer p {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.model-install-controls,
+.model-install-controls label {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.model-install-controls label {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  color: var(--tt-ink);
+  font-weight: 550;
+}
+
+.model-install-controls select {
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  font-weight: 400;
+  font-size: 13px;
+}
+
+.model-install-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.model-install-actions button {
+  flex: 1 1 auto;
+}
+
+.model-manual {
+  min-width: 0;
+  font-size: 12px;
+}
+
+.model-manual summary {
+  width: fit-content;
+  color: var(--tt-accent);
+  cursor: pointer;
+}
+
+.model-manual > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  margin-block: 10px;
+}
+
+.model-manual a {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  color: var(--tt-ink-secondary);
+  user-select: all;
+}
+
+.model-manual a:hover {
+  color: var(--tt-accent);
+}
+
+@media (max-width: 520px) {
+  .model-install-controls label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+
+  .model-install-controls select,
+  .model-install-actions button {
+    font-size: 12px;
+    padding-left: 8px;
+  }
+}
+
+.model-location-form input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--tt-line-strong);
+  border-radius: 10px;
+  color: var(--tt-ink);
+  background: var(--tt-surface);
+}
+
+.model-location-form input:focus-visible {
+  border-color: var(--tt-accent);
+  outline: 3px solid var(--tt-accent-soft);
+}
+
+@media (max-width: 1080px) {
+  .model-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .model-card {
+    padding: 16px;
+  }
 }
 
 .capabilities-overview,

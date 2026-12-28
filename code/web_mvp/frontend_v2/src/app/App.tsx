@@ -143,12 +143,13 @@ export function App() {
     setView("notes");
   }, []);
 
-  const openKnowledge = useCallback(() => {
+  const openKnowledge = useCallback((projectId?: string) => {
     const url = new URL(window.location.href);
     url.searchParams.set("view", "knowledge");
     url.searchParams.delete("document_id");
     url.searchParams.delete("project_tab");
     for (const alias of ["meeting_id", "meeting", "session_id", "session", "evidence", "source", "project_id"]) url.searchParams.delete(alias);
+    if (typeof projectId === "string") url.searchParams.set("project_id", projectId);
     window.history.pushState(window.history.state, "", url);
     for (const field of ["source_meeting_id", "source_context_revision", "source_version_id", "source_content_hash"]) url.searchParams.delete(field);
     window.history.replaceState(window.history.state, "", url);
@@ -327,6 +328,7 @@ export function App() {
       recoveryApi={recoveryApi}
       onOpenKnowledgeDocument={openKnowledgeDocument}
       onOpenProjectProposals={openProjectProposals}
+      onOpenProject={openKnowledge}
       onKnowledgeSource={openKnowledgeSource}
       transport={transport}
       asrBaseUrl={apiBase}

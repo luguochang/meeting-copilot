@@ -54,5 +54,6 @@ export function useAsrEngine(enabled: boolean, initial: "prepare" | "status") {
     return () => window.clearInterval(timer);
   }, [enabled, engine?.status, run]);
 
-  return { engine: enabled ? engine : null, pending, busy: pending !== null, unavailable, actionError, run };
+  const legacyFunasrVisible = enabled && engine?.legacyFunasrVisible === true;
+  return { legacyFunasrVisible, engine: enabled ? engine : null, pending, busy: pending !== null, unavailable, actionError, run };
 }
