@@ -40,7 +40,7 @@
     - **项目与资料**：跨多场会议长期沉淀的背景文档、共同决策、待办和项目 Wiki。
 
 ### 断层 2：会后沉淀门坎过高（“5 步迷宫”让用户以为入库没生效）
-- **前端位置**：[ReviewProjectActions.tsx:20-48](file:///E:/project/study/codex/meeting-copilot/source/code/web_mvp/frontend_v2/src/features/review/ReviewProjectActions.tsx#L20-L48)
+- **前端位置**：[ReviewProjectActions.tsx:20-48](../code/web_mvp/frontend_v2/src/features/review/ReviewProjectActions.tsx)
 - **现状逻辑问题**：
   1. `ready` 条件硬编码要求 `document.source === "user_final" && document.userVersion > 0`——即使用户非常满意 AI 生成的纪要，**不点一次“编辑 → 保存”变成人工终稿，就不允许归档入库！**
   2. 归档入库后只生成“待确认草稿”，用户还得切到资料库页面 → 找到文档 → 再点一次“确认这一版可用”，下一场会才能引用。
@@ -58,9 +58,9 @@
 
 ### 断层 4：已定位的前后端数据安全与边界 Bug
 1. **新建项目静默丢失未保存资料编辑**：
-   - 前端：[KnowledgeLibrary.tsx:193, 235](file:///E:/project/study/codex/meeting-copilot/source/code/web_mvp/frontend_v2/src/features/knowledge-library/KnowledgeLibrary.tsx#L193) —— 点击「新建项目」直接调用 `openForm("project")` 未走 `guard()`，提交后执行 `setSelectedId(null)` 直接清掉未保存的资料草稿。
+   - 前端：[KnowledgeLibrary.tsx:193, 235](../code/web_mvp/frontend_v2/src/features/knowledge-library/KnowledgeLibrary.tsx) —— 点击「新建项目」直接调用 `openForm("project")` 未走 `guard()`，提交后执行 `setSelectedId(null)` 直接清掉未保存的资料草稿。
 2. **笔记 700ms 自动保存窗口内跳转可能丢字**：
-   - 前端：[NotesCenter.tsx:140-165, 306](file:///E:/project/study/codex/meeting-copilot/source/code/web_mvp/frontend_v2/src/features/notes/NotesCenter.tsx#L140-L165) —— 需在跳转前立即 flush 保存，而非只靠 700ms 防抖定时器。
+   - 前端：[NotesCenter.tsx:140-165, 306](../code/web_mvp/frontend_v2/src/features/notes/NotesCenter.tsx) —— 需在跳转前立即 flush 保存，而非只靠 700ms 防抖定时器。
 3. **来源变更后的陈旧引用闭环**：
    - 当原会议文稿或笔记修改后，下游已入库资料会被标记 `sourceStatus = "needs_review"`，前端应在项目空间里集中给出“待复核提醒”，避免用户不知情地用旧资料开会。
 

@@ -83,7 +83,7 @@
 
 ### 阶段 2：网页版核心缺陷修复 + 新前端样式与交互交付
 
-在阶段 1 重构验收通过后，精准修复实测硬伤并交付新版 UI/UX（详见 [ux-audit-and-redesign-spec-20261217.md](file:///E:/project/study/codex/meeting-copilot/source/docs/ux-audit-and-redesign-spec-20261217.md)）：
+在阶段 1 重构验收通过后，精准修复实测硬伤并交付新版 UI/UX（详见 [ux-audit-and-redesign-spec-20261217.md](./ux-audit-and-redesign-spec-20261217.md)）：
 
 | 优先级 | 修复项 | 验收硬指标 |
 |---|---|---|

@@ -6,7 +6,7 @@
 
 | 核对项 | 结果 |
 |---|---|
-| 仓库 | 首次执行 `git rev-parse --show-toplevel` 得到 `E:/project/study/codex/meeting-copilot/source` |
+| 仓库 | 首次执行 `git rev-parse --show-toplevel` 定位到仓库根目录 |
 | 分支 / HEAD | `feat/pi-realtime-coach-agent-loop` / `675ad415803853ff7eadfc0b3912abfdd70c694e`，2026-12-19 |
 | 固定输入 | [all-before.txt](../artifacts/tmp/asr_lightweight_bakeoff/evidence/all-before.txt)，175,584 字节，SHA-256 `54a98ed22855a26e7d3f0107e894bc1e3b8b58a2ab2a943e9d60b74f4b80f17d` |
 | 生成口径 | 上述输入来自 `git -c core.longpaths=true status --short --untracked-files=all -z`。按 NUL 分割，一项保留一个原路径和两字符 XY 状态，保留前导空格。忽略项本就不进入该状态命令 |
