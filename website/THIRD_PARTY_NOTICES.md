@@ -9,11 +9,10 @@
 | 网页渲染 | [React、React DOM](https://github.com/facebook/react) | MIT |
 | 页面路由 | [React Router、React Router DOM](https://github.com/remix-run/react-router) | MIT |
 | 图标 | [Lucide React](https://github.com/lucide-icons/lucide) | ISC，源自 Feather 的图标适用 MIT |
-| 网页字体 | [Noto Sans SC](https://github.com/notofonts/noto-cjk/tree/main/Sans) | [SIL Open Font License 1.1](https://github.com/notofonts/noto-cjk/blob/main/Sans/LICENSE) |
 | 构建与检查 | [Vite](https://github.com/vitejs/vite)、[Vite React 插件](https://github.com/vitejs/vite-plugin-react)、[Oxlint](https://github.com/oxc-project/oxc) | MIT |
 | 类型检查 | [TypeScript](https://github.com/microsoft/TypeScript) | Apache-2.0 |
 
-官网字体文件 [talktrace-sans-sc.woff2](public/fonts/talktrace-sans-sc.woff2) 来自 Noto Sans SC 可变字体。项目通过[字体子集脚本](scripts/subset-font.sh)提取网页所需字符与 400–750 字重范围，转换为 WOFF2，在样式中称为 Talktrace Sans。字体子集沿用 [OFL-1.1](licenses/Noto-CJK-LICENSE.txt)。部署及再分发时请保留字体版权、许可与各软件包附带的声明。官网构建工具无需用户另行安装。
+官网使用设备自带的系统字体，不再分发字体子集。
 
 ## Windows x64 便携包
 

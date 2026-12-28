@@ -9,24 +9,40 @@
 - **闲置 < 100 MB** · 会中约 600 MB，会后自动释放语音模型，8 GB 内存轻薄本可用。
 - **默认 100% 本地** · 录音、转写和项目资料留在自己的电脑。本地转写无需密钥。
 
-## Windows 3 分钟上手（下载即用）
+## Windows 3 分钟上手
 
-[**下载 Windows 便携版 ZIP · v1.1.0**](https://github.com/luguochang/meeting-copilot/releases/download/v1.1.0/talktrace-web-v1.1.0-win-x64.zip)　[下载校验文件 .sha256](https://github.com/luguochang/meeting-copilot/releases/download/v1.1.0/talktrace-web-v1.1.0-win-x64.zip.sha256)
+| [直接下载 ZIP · v1.1.0](https://github.com/luguochang/meeting-copilot/releases/download/v1.1.0/talktrace-web-v1.1.0-win-x64.zip) | 一行命令 / 复制给 AI 安装 |
+| --- | --- |
+| 完整解压到新文件夹，双击 `启动言迹.bat`。 | 任选下方一种方式，自动下载、安装到 `%USERPROFILE%\Talktrace` 并启动。 |
 
-将两个文件放在同一目录，在该目录打开 PowerShell。以下命令会比较 ZIP 与校验文件，显示 `True` 才继续。若显示 `False` 或报错，请检查来源和文件名，重新下载后再核对。
+**在 PowerShell 运行**（可先[查看安装脚本](https://talktrace.codexai.club/install.ps1)，确认信任后再运行）
+
+```powershell
+irm https://talktrace.codexai.club/install.ps1 | iex
+```
+
+**或复制给能在本机执行命令的 AI**（Claude / Codex / Cursor）
+
+```text
+请帮我运行 irm https://talktrace.codexai.club/install.ps1 | iex 安装并启动「言迹」免费本地 AI 会议助手，安装完成后告诉我本机访问地址。
+```
+
+保留启动窗口，浏览器会自动打开工作台。在「离线能力」确认语音模型已就绪，尚未安装时点「在线下载」。取得参会者同意后点「开始会议」，或直接「导入录音」。只录音和转写无需密钥，想生成纪要再按[指南连接 AI](https://talktrace.codexai.club/docs#provider)。
+
+<details>
+<summary>进阶校验（可选）</summary>
+
+本版尚未签名，Windows SmartScreen 可能提示风险。请先确认文件来自官方发布页。要核对 SHA-256，请在 ZIP 所在目录保存[同名校验文件](https://github.com/luguochang/meeting-copilot/releases/download/v1.1.0/talktrace-web-v1.1.0-win-x64.zip.sha256)，保留两个原文件名，再在该目录打开 PowerShell 运行以下命令。
 
 ```powershell
 $zip = "talktrace-web-v1.1.0-win-x64.zip"
-$expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(" ")[0]
+$expected = ((Get-Content -LiteralPath "$zip.sha256" -First 1) -split '\s+')[0]
 (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -eq $expected
 ```
 
-> 本版尚未进行代码签名，Windows SmartScreen 可能提示风险。仅在确认来源可信、校验一致且系统允许时，选择「更多信息 → 仍要运行」。
+显示 `True` 表示校验值一致。显示 `False` 或报错时请勿运行，核对文件名和来源，重新下载后再试。
 
-1. **启动工作台**　把 ZIP 完整解压到有写入权限的新文件夹，双击 `启动言迹.bat`。保留启动窗口，浏览器会自动打开本机网页。
-2. **启用转写**　进入「离线能力 → 在线下载」。默认优先使用主站加速，失败后自动回退到 GitHub 官方源。也可用「导入本地模型包」选择未解压的 `.tar.bz2` 或 `.zip` 文件。模型校验通过后立即可用，无需重启。
-3. **按需连接 AI**　只录音、转写可跳过。需要校对、问答或纪要时，在「AI 设置」核对服务地址和模型，填写自己的密钥。推荐 DeepSeek 官方 `deepseek-flash` 非思考模式，也可使用 OpenAI 兼容中转。先点「保存配置」，再点「测试连接」。
-4. **记录第一场会议**　点击「开始会议」，告知参会者并取得同意，允许麦克风访问，试说一句确认音量。已有文件可直接选「导入录音」。结束后核对文稿，点击复盘页顶部「归档到项目」。还没有项目时，先去「资料库」新建。
+</details>
 
 ## 从本次讨论到下次会议
 

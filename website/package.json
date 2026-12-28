@@ -8,8 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "check": "npm run lint && npm run build",
-    "font:subset": "bash scripts/subset-font.sh"
+    "check": "npm run lint && npm run build"
   },
   "dependencies": {
     "lucide-react": "^1.25.0",

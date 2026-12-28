@@ -1,42 +1,23 @@
-@font-face {
-  font-family: 'Talktrace Sans';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 400 750;
-  src: url('/fonts/talktrace-sans-sc.woff2') format('woff2-variations');
-}
-
 :root {
-  --color-primary: #284dff;
-  --color-primary-strong: #1737c9;
-  --color-primary-soft: #eef1ff;
-  --color-primary-line: #cfd6ff;
-  --color-navy: #0f172a;
-  --color-navy-raised: #16213b;
-  --color-background: #f7f8fa;
+  --color-primary: #0071e3;
+  --color-primary-strong: #0063c6;
+  --color-background: #fff;
   --color-surface: #ffffff;
-  --color-surface-subtle: #f3f5f8;
-  --color-text: #111b34;
-  --color-text-secondary: #536079;
-  --color-text-muted: #626d82;
-  --color-border: #dfe4ee;
-  --color-border-strong: #cbd3e1;
+  --color-surface-subtle: #f5f5f7;
+  --color-text: #1d1d1f;
+  --color-text-secondary: #555860;
+  --color-text-muted: #686b73;
+  --color-border: #e3e4e8;
+  --color-border-strong: #d4d5da;
   --color-success: #087a55;
-  --color-success-soft: #eaf8f2;
-  --color-warning: #925600;
-  --color-warning-soft: #fff5df;
-  --color-danger: #cc2936;
-  --color-focus: #284dff;
+  --color-focus: #0071e3;
 
-  --font-sans: 'Talktrace Sans', 'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", sans-serif;
   --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
 
-  --container: 1320px;
-  --container-narrow: 1080px;
-  --header-height: 72px;
-  --radius-sm: 4px;
-  --radius-md: 8px;
+  --container: 1120px;
+  --header-height: 68px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
-  --shadow-product: 0 20px 48px rgba(23, 44, 105, 0.12), 0 4px 12px rgba(23, 44, 105, 0.07);
-  --shadow-menu: 0 18px 40px rgba(15, 23, 42, 0.16);
+  --shadow-product: 0 38px 78px -30px #294b8036, 0 10px 30px #23446b0d, 0 1px 3px #18233417;
 }
