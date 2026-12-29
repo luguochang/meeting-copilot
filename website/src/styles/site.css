@@ -37,10 +37,14 @@
 .mobile-menu .button { width: 100%; margin-top: 12px; }
 .site-footer { color: #fff; background: #161618; padding-block: 48px 32px; }
 .footer-row { justify-content: space-between; gap: 28px; }
-.footer-row nav, .footer-small { gap: 24px; flex-wrap: wrap; font-size: 14px; color: #d2d3d8; }
+.footer-row nav { gap: 24px; flex-wrap: wrap; font-size: 14px; color: #d2d3d8; }
 .footer-row small, .footer-small { color: #a7a8b0; }
-.footer-small { margin-top: 38px; padding-top: 24px; border-top: 1px solid #ffffff20; font-size: 13px; }
-.footer-small span { margin-right: auto; }
+.footer-small { margin-top: 32px; padding-top: 18px; border-top: 1px solid #ffffff20; font-size: 13px; justify-content: space-between; gap: 16px; }
+.footer-legal, .footer-friends { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 20px; }
+.footer-small a { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; white-space: nowrap; }
+.footer-friends a { color: #d2d3d8; font-size: 14px; }
+.footer-friends svg { color: #a7a8b0; }
+.site-footer a:focus-visible { outline-color: #85bfff; }
 .site-footer a:hover { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
 
 .hero {
@@ -129,6 +133,7 @@
   .header-row nav { gap: 16px; }
   .brand small { display: none; }
   .story-intro, .footer-row { flex-direction: column; }
+  .footer-small { flex-direction: column; }
   .story-panel { gap: 30px; }
   .trio { gap: 12px; }
   .hero-window { width: 91%; }
@@ -174,6 +179,13 @@
   .privacy { padding-block: 56px; }
   .privacy h2 { font-size: 25px; }
   .download img { width: 54px; height: 54px; }
-  .footer-row nav, .footer-small { justify-content: center; gap: 14px; }
-  .footer-small span { width: 100%; text-align: center; }
+  .footer-row nav { justify-content: center; gap: 8px 14px; }
+  .footer-legal span, .footer-friends span { width: 100%; text-align: center; }
+  .footer-friends { column-gap: 14px; }
+  .footer-small a { min-height: 40px; }
+}
+@media (max-width: 389px) {
+  .footer-row nav { max-width: 16rem; }
+  .footer-friends { column-gap: 10px; }
+  .footer-friends a { font-size: 13px; }
 }

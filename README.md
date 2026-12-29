@@ -1,83 +1,222 @@
-# 言迹 Talktrace · v1.2.0
+<div align="center">
 
-**在电脑上免费转写中文会议，戴耳机也能听清对面。** 浏览器同时采集麦克风和会议声音，本机完成录音与识别。需要帮助时，实时副驾可以解释刚才的术语、梳理答题思路，或找出项目资料中的依据。
+<img src="assets/brand/talktrace-app-icon.svg" width="84" height="84" alt="Talktrace 言迹 Logo" />
 
-[官网](https://talktrace.codexai.club/) · [Windows 便携包](https://github.com/luguochang/meeting-copilot/releases/download/v1.2.0/talktrace-web-v1.2.0-win-x64.zip) · [校验文件](https://github.com/luguochang/meeting-copilot/releases/download/v1.2.0/talktrace-web-v1.2.0-win-x64.zip.sha256) · [更新记录](CHANGELOG.md) · [开发指南](docs/development.md)
+<h1>言迹 · Talktrace</h1>
 
-![会议工作台和本地会议记录](docs/assets/release-v1.2.0/talktrace-v1.2-home.webp)
+<p>
+  <strong>本地优先的开源中文会议助手与实时深度副驾</strong><br />
+  <sub>Local-First AI Meeting Assistant &amp; Real-Time Streaming Copilot — 100% Free Offline ASR, Dual-Audio Capture &amp; Project Knowledge Loop</sub>
+</p>
 
-## 第一次使用
+<p>
+  <a href="https://github.com/luguochang/meeting-copilot/releases/latest">
+    <img src="https://img.shields.io/github/v/release/luguochang/meeting-copilot?style=flat-square&color=2563EB&label=Release" alt="Release" />
+  </a>
+  <a href="https://github.com/luguochang/meeting-copilot/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/luguochang/meeting-copilot/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" />
+  </a>
+  <img src="https://img.shields.io/badge/Offline_ASR-128MB_Free-10B981?style=flat-square" alt="Offline ASR 128MB Free" />
+  <img src="https://img.shields.io/badge/Windows_Portable-74_MiB-0F172A?style=flat-square" alt="Windows Portable 74 MiB" />
+  <img src="https://img.shields.io/badge/Stack-FastAPI_%2B_React_19-6366F1?style=flat-square" alt="FastAPI + React 19" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-Talktrace_Source-64748B?style=flat-square" alt="License" />
+  </a>
+</p>
 
-| 准备项 | 需要做什么 |
-| --- | --- |
-| Windows 10/11 x64 | 下载约 74 MiB 的 ZIP，完整解压到可写的新文件夹。已包含 Python 和推理运行时，无需安装 Node.js。 |
-| 本地免费转写 | 双击 `启动言迹.bat`，在浏览器打开的工作台进入「离线能力」，下载约 128 MB 的中文语音模型。也可导入原始模型压缩包。 |
-| 可选 AI | 在「AI 设置」填写服务地址、模型和自己的 API Key，先点「保存配置」，再点「测试连接」。支持 DeepSeek 官方和 OpenAI 兼容的 Chat Completions、Responses 服务。 |
+<p>
+  <a href="https://talktrace.codexai.club/"><strong>🌐 官方网站</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/luguochang/meeting-copilot/releases/latest"><strong>⬇️ 下载 Windows 便携版</strong></a>
+  &nbsp;·&nbsp;
+  <a href="docs/architecture.md"><strong>📖 系统架构</strong></a>
+  &nbsp;·&nbsp;
+  <a href="docs/development.md"><strong>🛠️ 开发指南</strong></a>
+  &nbsp;·&nbsp;
+  <a href="CHANGELOG.md"><strong>📋 更新日志</strong></a>
+</p>
 
-录音与中文转写 **100% 在本机完成**，不收取云端识别费用。模型就绪后可以断网录音、回放、转写和导入 WAV、MP3、M4A。按需加载的 X-ASR 960ms INT8 模型在会后空闲时自动释放。
+<br />
 
-远程 AI 会收到必要的文字、提问或所选资料，可能产生费用。涉及敏感内容时先确认授权和当前配置，参阅[隐私与安全](docs/privacy-and-security.md)。
+<img src="docs/assets/release-v1.2.0/talktrace-v1.2-live.webp" width="100%" alt="Talktrace v1.2.0 双路收音与实时流式深度副驾" />
 
-### 用 PowerShell 安装
+<p><sub>▲ 浏览器原生「麦克风 + 会议声音」双路收音 · 本机免费中文转写 · 纯 Python 流式深度副驾（首字 &lt; 1s）</sub></p>
 
-先核对[安装脚本](https://talktrace.codexai.club/install.ps1)来源和内容。下列命令下载并执行官网当前 Windows 安装程序，默认准备应用、模型并启动。需要固定版本时请使用上方 ZIP。
+</div>
+
+---
+
+## 为什么做言迹（Talktrace）？
+
+大多数会议助手要么把你的原始录音上传到云端按小时计费，要么动辄打包数 GB 的 PyTorch / Electron 客户端，会中给的建议更是两行车轱辘话。
+
+**言迹 v1.2** 选择了一条完全不同的工程路径——**极轻量本地运行 + 真深度实时副驾 + 项目资料长期闭环**：
+
+| 维度 | 传统云端工具 / 重型客户端 | Talktrace 言迹 v1.2 |
+| :--- | :--- | :--- |
+| **语音转写费用与隐私** | 云端按时长计费，上传原始音频 | **100% 本机 CPU 离线免费**（128 MB Sherpa X-ASR INT8，会后空闲自动释放内存） |
+| **线上会议 / 面试收音** | 戴耳机只录自己，听不到对面提问 | **浏览器原生「麦克风 + 会议声音」双路混流**，零虚拟声卡、零客户端听清双方 |
+| **会中 AI 副驾体验** | 机械摘要两行字，或阻塞等待十余秒 | **纯 Python 流式深度副驾**（首字 `< 1s`、Markdown 分点拆解、概念科普 + 项目资料引用） |
+| **知识库与上下文串联** | 需要折腾 Docker / 向量数据库 | **零向量库，纯 SQLite FTS5 毫秒级检索（~2 ms）**，笔记、复盘与项目资料一键闭环 |
+| **安装包体量与依赖** | 数 GB 安装包或手动配 Node / PyTorch | **Windows 便携包仅 74 MiB**，解压即用，零 Node.js、零 PyTorch、零环境污染 |
+| **开源可扩展性** | 巨石脚本耦合，难以二次开发 | **4 大清晰扩展边界**（ASR 注册表 / LLM 适配器 / 副驾工具管线 / 前端领域模块） |
+
+---
+
+## ✨ 核心特性一览
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎯 划词即科普，追问不打断</h3>
+      <p>会中听到陌生架构术语或业务概念？直接划词或点段落右上角「解释」，右侧立即流式展开原理与上下文拆解；副驾卡片一键「继续追问」，无缝带入 <code>询问 AI</code> 深聊。</p>
+      <img src="docs/assets/release-v1.2.0/talktrace-v1.2-explain.webp" width="100%" alt="划词解释与追问" />
+    </td>
+    <td width="50%" valign="top">
+      <h3>📝 零噪音复盘，会中干货全保留</h3>
+      <p>点击「结束并整理」，首屏直见结构化纪要、已确认决策与行动项；会中实时副驾生成的全部深度卡片完整保留在「会中建议与问答」，支持音频回放与 Markdown / DOCX / JSON 导出。</p>
+      <img src="docs/assets/release-v1.2.0/talktrace-v1.2-review.webp" width="100%" alt="会后复盘与会议纪要" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🗂️ 资料库 × 笔记闭环，下次开会接着聊</h3>
+      <p>两栏笔记支持随时新建或一键收藏副驾卡片并直入项目资料库；三页签资料库（项目资料 / 关联会议 / 决策与待办）传完即生效，点「为此项目开始会议」把上次遗留直接带进下一场会。</p>
+      <img src="docs/assets/release-v1.2.0/talktrace-v1.2-library.webp" width="100%" alt="三页签项目资料库" />
+    </td>
+    <td width="50%" valign="top">
+      <h3>⚡ 极简本地工作台，3 秒开录</h3>
+      <p>去除冗余表单与噪音横幅，开始会议一屏搞定收音选择与项目关联；同时支持导入本地 WAV / MP3 / M4A 录音文件，所有原始音频与会议数据库默认留在你自己的硬盘里。</p>
+      <img src="docs/assets/release-v1.2.0/talktrace-v1.2-home.webp" width="100%" alt="简洁本地会议工作台" />
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🚀 快速开始
+
+### 方式 A · Windows 便携版（推荐，约 74 MiB 免配环境）
+
+在 PowerShell 中运行官网安装脚本，自动下载对应版本的便携包与 128 MB 中文语音模型并启动（建议先核对 [install.ps1](https://talktrace.codexai.club/install.ps1)）：
 
 ```powershell
 irm https://talktrace.codexai.club/install.ps1 | iex
 ```
 
-手动安装时可在下载目录计算 SHA-256，与同名 `.sha256` 中的 64 位摘要逐字符核对。当前便携包未签名，SmartScreen 可能提醒。来源或校验不符时停止运行。
+或前往 [GitHub Releases](https://github.com/luguochang/meeting-copilot/releases/latest) 手动下载 `talktrace-web-v1.2.0-win-x64.zip`：
+
+1. **解压启动**：完整解压到任意可写目录，双击 `启动言迹.bat` 自动打开工作台。
+2. **装语音模型（一次性，免费）**：进入左侧「离线能力」点击下载约 128 MB 轻量中文模型（支持主站加速与 GitHub 官方源，也支持离线导入压缩包）。
+3. **可选连接 AI**：进入右上角「AI 设置」填入 DeepSeek 官方（推荐 `deepseek-flash`）或任意 OpenAI 兼容网关 Key，**保存配置 → 测试连接** 即可开启实时流式副驾与纪要整理。不配 AI 也能 100% 离线免费录音转写。
+
+<details>
+<summary><strong>🔍 手动 SHA-256 校验、优雅停服与版本升级说明</strong></summary>
+
+<br />
+
+**校验便携包完整性**（便携包暂未做商业代码签名，SmartScreen 首次可能提示）：
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\talktrace-web-v1.2.0-win-x64.zip
 Get-Content .\talktrace-web-v1.2.0-win-x64.zip.sha256
 ```
 
-## 从开会到下次跟进
+**停止服务与无损升级**：
+- 关闭浏览器不会自动终止后台服务，退出请双击同目录 `停止言迹.bat`。
+- 升级前先停服并备份 `data/` 与 `models/` 目录，将新版本解压至新文件夹后迁入数据目录。详见 [部署、模型镜像与升级指南](docs/deployment.md)。
 
-### 让副驾听清双方
+</details>
 
-线下开会选「仅麦克风」。网页会议或在线面试选「麦克风 + 会议声音」。在新版 Edge 或 Chrome 里选择会议标签页并勾选共享音频。桌面会议软件可尝试共享整个屏幕与系统音频，具体取决于浏览器和系统。停止共享时，麦克风继续录制。请先征得参会者同意。
+### 方式 B · 开发者源码运行
 
-配置好 AI 后，内置的**纯 Python 流式实时副驾**可以在发言间隙给出分点解答，也能按你的要求回顾刚才的讨论、建议追问、组织回应或解释新概念。可以暂停自动监听，保留手动提问。
+前置环境：Python `3.12+`（推荐 [`uv`](https://docs.astral.sh/uv/)）与 Node.js `22+`（仅用于构建前端）。
 
-![双路收音下的本地转写和实时副驾](docs/assets/release-v1.2.0/talktrace-v1.2-live.webp)
+```bash
+# 1. 克隆仓库
+git clone https://github.com/luguochang/meeting-copilot.git
+cd meeting-copilot
 
-### 选中一句话，接着问
+# 2. 构建前端工作台
+cd code/web_mvp/frontend_v2
+npm ci && npm run build
 
-选中转写内容，在「询问 AI」中解释术语、比较方案或继续追问。遇到数字、时间和负责人时，先核对本场发言与引用资料。
+# 3. 安装后端依赖并启动本地服务（默认 http://127.0.0.1:8787/workbench）
+cd ../backend
+uv sync --frozen
+uv run uvicorn meeting_copilot_web_mvp.app:app --host 127.0.0.1 --port 8787
+```
 
-![选中会议文字后查看解释与追问](docs/assets/release-v1.2.0/talktrace-v1.2-explain.webp)
+更多测试分组、无 Node 回归与打包脚本说明见 [开发指南](docs/development.md)。
 
-### 会后核对结果
+---
 
-点击「结束并整理」，确认录音和文字已保存。复盘页可以核对纪要、决策和待办，在「会中建议与问答」找回副驾卡片，也能回放录音或导出 Markdown、DOCX、JSON。
+## 🏗️ 系统架构与扩展设计
 
-![会后复盘与会议纪要](docs/assets/release-v1.2.0/talktrace-v1.2-review.webp)
+言迹采用**浏览器采音交互 + 本机单用户 FastAPI 编排 + 隔离 CPU 语音进程 + SQLite FTS5 持久化**的轻量分层架构，纯 Python 内置流式副驾，无需额外常驻中间件或向量数据库。
 
-### 让资料在下一场会继续有用
+```mermaid
+flowchart LR
+    subgraph Browser["浏览器工作台 (React 19 + TypeScript)"]
+        Audio["麦克风 + 会议/网页声音<br/>Web Audio 混流 · 16kHz PCM"]
+        UI["实时转写 · 流式深答副驾<br/>复盘 · 笔记 · 项目资料库"]
+    end
 
-在两栏笔记里新建、编辑或收藏副驾建议，点「加入项目资料」。资料库的三个页签分别管理项目资料、关联会议、决策与待办。可读文件解析成功后默认生效，支持 SQLite FTS5 本地全文检索。点「为此项目开始会议」，下一场会就能带上这个项目。
+    subgraph Local["本机后端 (FastAPI · 仅监听 127.0.0.1)"]
+        WS["ASR WebSocket & 录音记账"]
+        ASR["ASR 策略注册表<br/>Sherpa X-ASR 960ms INT8"]
+        Copilot["纯 Python 流式副驾引擎<br/>Tool Registry 单轮工具管线"]
+        LLM["LLM 协议适配器<br/>Chat Completions / Responses"]
+        DB[("SQLite + FTS5<br/>会议 · 笔记 · 项目资料")]
+    end
 
-![从笔记归入项目的资料与三栏资料库](docs/assets/release-v1.2.0/talktrace-v1.2-library.webp)
+    Audio -->|WebSocket PCM16| WS
+    WS --> ASR
+    WS --> DB
+    UI <-->|HTTP & SSE Delta| Copilot
+    Copilot --> DB
+    Copilot --> LLM
+    LLM -.->|可选文本请求| Remote["DeepSeek / OpenAI 兼容网关"]
+```
 
-## 保存、退出和升级
+### 面向社区的 4 大可扩展接口
 
-- 以启动窗口显示的回环地址为准。关闭浏览器后服务可能仍在运行，退出请双击同目录的 `停止言迹.bat`。
-- 升级前先停服，备份 `data/` 和 `models/`。新版本解压到新目录，保留旧版和升级前的备份。转交他人时仅分享原始发行包。
-- [部署、模型镜像与升级](docs/deployment.md) · [安全问题私密报告](SECURITY.md) · [一般问题反馈](https://github.com/luguochang/meeting-copilot/issues)
+所有核心能力均通过显式 Protocol / Registry 解耦，新增引擎、模型协议或副驾技能无需修改主调度循环（完整可执行代码示例见 [系统架构文档](docs/architecture.md)）：
 
-## 参与开发
+| 扩展方向 | 设计模式 | 核心入口 | 典型扩展场景 |
+| :--- | :--- | :--- | :--- |
+| **本地语音引擎** | Strategy + Registry | [`asr/registry.py`](code/web_mvp/backend/meeting_copilot_web_mvp/asr/registry.py) | 接入 Whisper.cpp、SenseVoice ONNX、Apple MLX 或自定义流式识别器 |
+| **大模型协议** | Adapter | [`llm/adapters/`](code/web_mvp/backend/meeting_copilot_web_mvp/llm/adapters/) | 扩展 Anthropic / Gemini 原生协议或本地 Ollama 特殊参数 |
+| **实时副驾技能** | Tool Registry + Pipeline | [`services/copilot_tools_registry.py`](code/web_mvp/backend/meeting_copilot_web_mvp/services/copilot_tools_registry.py) | 扩展本地词表、代码库检索、联网查概念或 MCP 工具 |
+| **前端业务域** | Feature-Sliced + Barrel | [`frontend_v2/src/`](code/web_mvp/frontend_v2/src/) | `api/schemas` → `api/clients` → `domain/reducers` → `features` 分层扩展 |
 
-[系统架构](docs/architecture.md)给出四个可执行的扩展示例。[贡献指南](CONTRIBUTING.md)列出开发环境、回归命令和评审要求。
+---
 
-| 扩展点 | 实现入口 |
-| --- | --- |
-| 本地 ASR 引擎 | [策略与注册表](code/web_mvp/backend/meeting_copilot_web_mvp/asr/registry.py) |
-| LLM 协议 | [请求和响应适配器](code/web_mvp/backend/meeting_copilot_web_mvp/llm/adapters/) |
-| 实时副驾技能 | [工具注册表与选择管线](code/web_mvp/backend/meeting_copilot_web_mvp/services/copilot_tools_registry.py) |
-| 前端领域模块 | [类型、客户端、状态与界面](code/web_mvp/frontend_v2/src/) |
+## 🗺️ 路线图（Roadmap）
 
-## 许可
+- [x] **v1.0** · 100% 本地免费 `sherpa-onnx` X-ASR 960ms INT8 实时转写与 74 MiB Windows 便携包
+- [x] **v1.1** · 零向量库 SQLite FTS5 项目资料库、一键归档与 WAV/MP3/M4A 录音导入
+- [x] **v1.2** · 纯 Python 流式深答副驾（零 Node.js）、网页原生双路收音、全站去噪闭环与 4 大开源扩展架构
+- [ ] **v1.3（规划中）** · macOS（Apple Silicon）便携包、多语种/Whisper 引擎适配器、副驾外部工具 / MCP 扩展、第三方笔记导出（Obsidian / Notion）
 
-第一方代码适用 [Talktrace Source License](LICENSE)，允许个人开发、测试、教育及内部评估。再分发、公开托管、商业分发或集成至其他产品须先取得权利人书面许可。第三方依赖、模型与 FFmpeg 分别适用各自许可，详见 [NOTICE](NOTICE)。
+---
+
+## 🔒 隐私、安全与合规
+
+- **本地优先**：服务默认仅监听 `127.0.0.1`，原始录音、转写文本与 SQLite 数据库全部保存在本机；不配置远程 AI 即可完全离线使用录音、回放与转写。
+- **最小化外发**：仅在启用远程 AI 时向你自行配置的模型服务发送所需文字片段或资料摘录；全站 Markdown 渲染统一禁用原始 HTML 与外链图片。
+- **安全边界与反馈**：详见 [隐私与安全说明](docs/privacy-and-security.md) 与 [SECURITY.md](SECURITY.md)（请勿在公开 Issue 中附带真实会议内容或 API Key）。
+
+---
+
+## 🤝 参与贡献与许可
+
+欢迎提交 Bug 报告、功能建议与 Pull Request！开始前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [开发指南](docs/development.md)。
+
+- **问题反馈**：[GitHub Issues](https://github.com/luguochang/meeting-copilot/issues)
+- **源码许可**：第一方源码适用 [Talktrace Source License](LICENSE)（支持个人开发、测试、学习与内部评估；公开托管、商业分发或集成再分发需取得权利人书面许可）。第三方组件、开源语音模型与独立 FFmpeg 许可声明详见 [NOTICE](NOTICE)。
+
+<div align="center">
+  <br />
+  <sub>如果言迹帮你在会议和面试中省下了心力，欢迎点一个 ⭐ Star 支持持续演进！</sub>
+</div>
