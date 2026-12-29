@@ -53,21 +53,22 @@ function TrackWarnings({ audio }: AudioProps) {
 }
 
 function RecordingTracks({ audio }: AudioProps) {
-  const { audioTrackRows, selectedAudio, playAudioTrack } = audio;
+  const { audioTrackRows, selectedAudio, playAudioTrack, separateSystemAudio } = audio;
   return (
     <div className="audio-track-list" aria-label="会议录音轨道">
       {audioTrackRows.map(({ trackId, track, epochCount, durationMs }) => {
         const ready = track?.status === "ready" && Boolean(track.playbackUrl);
         const key = track ? `track:${track.trackId}:${track.epoch}` : null;
         const selected = key !== null && selectedAudio?.key === key;
+        const label = audioTrackLabel(trackId, separateSystemAudio);
         return (
           <div key={trackId} className={`audio-track-row ${selected ? "is-selected" : ""}`}>
             <div className="audio-track-icon" aria-hidden="true">
-              {trackId === "microphone" ? <Mic2 size={18} /> : <FileAudio size={18} />}
+              {trackId === "microphone" && separateSystemAudio ? <Mic2 size={18} /> : <FileAudio size={18} />}
             </div>
             <div className="audio-track-copy">
               <div className="audio-track-title">
-                <strong>{audioTrackLabel(trackId)}</strong>
+                <strong>{label}</strong>
                 <span className={`audio-track-status audio-track-status--${track?.status ?? "missing"}`}>
                   {audioTrackStatusLabel(track?.status ?? "missing")}
                 </span>
@@ -83,8 +84,8 @@ function RecordingTracks({ audio }: AudioProps) {
               <button
                 className="secondary-button compact-button audio-track-play"
                 type="button"
-                title={`播放${audioTrackLabel(trackId)}`}
-                aria-label={`播放${audioTrackLabel(trackId)}`}
+                title={`播放${label}`}
+                aria-label={`播放${label}`}
                 onClick={() => playAudioTrack(key)}
               >
                 <Play size={14} />
@@ -203,7 +204,8 @@ export function ReviewAudioTab(model: AudioProps) {
           <dl className="audio-facts">
             <div><dt>时长</dt><dd>{formatAudioDuration(state.audioDetail.durationMs)}</dd></div>
             <div><dt>录音分片</dt><dd>{state.audioDetail.chunkCount} 个</dd></div>
-            <div><dt>音轨</dt><dd>{state.audioDetail.tracks.join("、") || "麦克风"}</dd></div>
+            <div><dt>音轨</dt><dd>{state.audioDetail.tracks.map((track) =>
+              audioTrackLabel(track, model.audio.separateSystemAudio)).join("、") || "会议录音"}</dd></div>
           </dl>
         </>
       ) : state.audioLoadState === "error" ? null : (

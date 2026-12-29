@@ -145,8 +145,9 @@ class MeetingHistoryMixin:
             "AS segment_count, "
             "(SELECT COUNT(*) FROM suggestions s WHERE s.meeting_id = m.id "
             "AND s.status = 'committed') AS suggestion_count, "
-            "(SELECT COALESCE(SUM(a.duration_ms), 0) FROM audio_chunks a "
-            "WHERE a.meeting_id = m.id) AS audio_duration_ms, "
+            "COALESCE((SELECT SUM(a.duration_ms) FROM audio_chunks a "
+            "WHERE a.meeting_id = m.id GROUP BY a.track "
+            "ORDER BY SUM(a.duration_ms) DESC LIMIT 1), 0) AS audio_duration_ms, "
             "EXISTS(SELECT 1 FROM minutes n WHERE n.meeting_id = m.id) AS has_minutes "
             f"FROM meetings m {where} ORDER BY m.updated_at_ms DESC, m.id DESC LIMIT ?",
             (*parameters, limit + 1),

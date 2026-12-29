@@ -305,6 +305,8 @@ class EngineController:
             process = next((s for s in resident.get("workers", []) if s["process_ready"]), {})
             return {
                 "requested_engine": name, "actual_engine": name if state == "ready" else None,
+                # Distinct browser capture leases need per-track tracing and two local workers.
+                "browser_dual_track": name == SHERPA and resident.get("max_worker_count", 2) >= 2,
                 "model_version": version, "pending_engine": self._pending, "status": state,
                 "pid": resident.get("pid") if running else None, "process_running": running,
                 "active_sessions": self._active, "released": self._released, "idle_seconds": self._idle,

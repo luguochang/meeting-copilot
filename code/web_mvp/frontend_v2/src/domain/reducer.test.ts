@@ -79,6 +79,18 @@ function event(overrides: Partial<MeetingEvent> = {}): MeetingEvent {
   };
 }
 
+it("keeps both live audio sources across final events and a correction without source metadata", () => {
+  const { payload } = event();
+  const state = meetingReducer(createInitialMeetingState("meeting-1"), {
+    type: "events.received", receivedAtMs: 2_000, events: [
+      event({ payload: { ...payload, source_track: "system_audio" } }),
+      event({ seq: 3, eventId: "e3", payload: { ...payload, segment_id: "mic", transcript_seq: 3, source_track: "microphone" } }),
+      event({ seq: 4, eventId: "e4", type: "transcript.segment.revised", payload: { ...payload, revision: 2 } }),
+    ],
+  });
+  expect(state.segments.map(s => s.sourceTrack)).toEqual(["system_audio", "microphone"]);
+});
+
 function formalAiPayload(segmentId = "segment-1") {
   return {
     source: "llm_first",

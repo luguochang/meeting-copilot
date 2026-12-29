@@ -51,6 +51,7 @@ import type {
 import { segmentDomId } from "./domIds";
 import { AiWorkspace } from "./AiWorkspace";
 import { MeetingSplitPane } from "./MeetingSplitPane";
+import { savedWebMode, sharedInputNames, type WebAudioMode } from "./webAudioMixer";
 import type { WebCapture } from "./webCapture";
 import { MeetingPreflightDialog } from "./MeetingPreflightDialog";
 import { useMeetingStartGuard } from "./useMeetingStartGuard";
@@ -183,7 +184,8 @@ function localInputIndicator(
       level: null,
       detail: inputSource === "dual_track"
         ? "麦克风 + 系统音频"
-        : inputSource === "system_audio" ? "系统音频" : "系统麦克风",
+        : inputSource === "system_audio" ? "系统音频"
+        : state.webAudioMode && state.webAudioMode !== "microphone" ? sharedInputNames[state.webAudioMode] : "系统麦克风",
     };
   }
   return {
@@ -262,7 +264,7 @@ export function LiveMeetingWorkbench({
   const startAttempt = useRef<MaterialStartAttempt | null>(restoredStart);
   const [startRecovery, setStartRecovery] = useState<"reading" | "ready" | "blocked" | null>(restoredStart ? "reading" : null);
   const [startRecoveryError, setStartRecoveryError] = useState("");
-  const [profileRead, setProfileRead] = useState<{ meetingId: string; status: "reading" | "ready" | "failed"; value: LiveAnalysisProfile; correctionMode?: MeetingCorrectionMode; error: string } | null>(null);
+  const [profileRead, setProfileRead] = useState<{ meetingId: string; status: "reading" | "ready" | "failed"; value: LiveAnalysisProfile; webMode?: WebAudioMode; correctionMode?: MeetingCorrectionMode; error: string } | null>(null);
   const [profileReload, setProfileReload] = useState(0);
   const [profileReadKey, setProfileReadKey] = useState(0);
   const startRecoveryConsumed = useRef(false);
@@ -304,7 +306,7 @@ export function LiveMeetingWorkbench({
     void api.getMeetingPreparation(target, controller.signal).then((preparation) => {
       if (controller.signal.aborted) return;
       if (preparation.meetingId !== target) throw new Error("读取到的准备内容不属于本场会议，请重新核对。");
-      setProfileRead({ meetingId: target, status: "ready", value: preparation.liveAnalysisProfile ?? "legacy", correctionMode: preparation.correctionMode ?? "local_and_llm", error: "" });
+      setProfileRead({ meetingId: target, status: "ready", value: preparation.liveAnalysisProfile ?? "legacy", webMode: savedWebMode(preparation.inputDeviceName), correctionMode: preparation.correctionMode ?? "local_and_llm", error: "" });
       setProfileReadKey((value) => value + 1);
     }).catch((failure) => {
       if (controller.signal.aborted) return;
@@ -325,6 +327,8 @@ export function LiveMeetingWorkbench({
   ));
   const profilePreflightProps = {
     existingKnowledge,
+    initialWebMode: existingPreparedMeetingId && microphone.state.captureMeetingId === existingPreparedMeetingId
+      ? microphone.state.webAudioMode : profileMatches ? profileRead?.webMode : undefined,
     initialLiveAnalysisProfile: existingPreparedMeetingId ? (profileMatches ? profileRead?.value : state.liveAnalysisProfile) ?? "legacy" : "participation" as LiveAnalysisProfile,
     initialCorrectionMode: (profileMatches ? profileRead?.correctionMode : undefined)
       ?? (existingPreparedMeetingId ? "local_and_llm" : "llm_only") as MeetingCorrectionMode,
@@ -489,7 +493,7 @@ export function LiveMeetingWorkbench({
       meetingCreated = true;
       if (hasMaterials && materialsApi) setMaterialSet(await materialsApi.forMeeting(activeMeetingId));
       await api.saveMeetingPreparation(activeMeetingId, preparation);
-      if (preparation.liveAnalysisProfile) setProfileRead({ meetingId: activeMeetingId, status: "ready", value: preparation.liveAnalysisProfile, correctionMode: preparation.correctionMode, error: "" });
+      if (preparation.liveAnalysisProfile) setProfileRead({ meetingId: activeMeetingId, status: "ready", value: preparation.liveAnalysisProfile, webMode: savedWebMode(preparation.inputDeviceName), correctionMode: preparation.correctionMode, error: "" });
       if (existingKnowledge) {
         await existingKnowledge.save(activeMeetingId);
       } else if (knowledgeSelection) {
@@ -789,7 +793,7 @@ export function LiveMeetingWorkbench({
     : microphone.state.elapsedMs ?? state.runtime.elapsedMs;
   const showEndCommand = localCaptureActive && sessionState !== "ending";
   const canStartCapture = !importedRecording && ["idle", "recoverable", "error"].includes(sessionState) && !otherMeetingCapturing;
-  const candidatePartial = meetingEnded ? null
+  const candidatePartial = meetingEnded || (captureBelongsToMeeting && microphone.state.captureInterrupted) ? null
     : (captureBelongsToMeeting ? microphone.state.activePartial : null) ?? state.activePartial;
   const partial = candidatePartial && ![...state.segments, ...state.fullTranscript]
     .some((segment) => isPartialCoveredBySegment(candidatePartial, segment))
@@ -1141,6 +1145,7 @@ export function LiveMeetingWorkbench({
               </button>
             ) : null}
             <TranscriptPane
+              separateInputs={captureBelongsToMeeting && microphone.inputSource === "dual_track"}
               segments={state.segments}
               semanticParagraphs={state.semanticParagraphs}
               archivedTranscript={state.archivedTranscript}

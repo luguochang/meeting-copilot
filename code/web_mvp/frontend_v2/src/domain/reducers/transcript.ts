@@ -63,6 +63,7 @@ export function mergeTranscriptSegments(...collections: TranscriptSegment[][]): 
       const correctionWinner = selectCorrectionProjection(current, segment, textWinner);
       byId.set(segment.segmentId, {
         ...textWinner,
+        sourceTrack: textWinner.sourceTrack ?? current.sourceTrack ?? segment.sourceTrack,
         correctionStatus: correctionWinner.correctionStatus,
         correctionBeforeText: correctionWinner.correctionBeforeText,
         correctionAfterText: correctionWinner.correctionAfterText,
@@ -118,6 +119,7 @@ export function compactSegments(segments: TranscriptSegment[]) {
 
 function eventSegment(event: MeetingEvent): TranscriptSegment | null {
   const wrapper = asRecord(event.payload.segment) ?? event.payload;
+  const track = stringValue(wrapper, "source_track", "sourceTrack");
   const segmentId = stringValue(wrapper, "segment_id", "segmentId") ?? event.aggregateId;
   const text = stringValue(wrapper, "text");
   const normalizedText = stringValue(wrapper, "normalized_text", "normalizedText") ?? text;
@@ -126,6 +128,7 @@ function eventSegment(event: MeetingEvent): TranscriptSegment | null {
   return {
     meetingId: event.meetingId,
     segmentId,
+    sourceTrack: track === "microphone" || track === "system_audio" || track === "uploaded_file" ? track : null,
     finalId: stringValue(wrapper, "final_id", "finalId") ?? segmentId,
     transcriptSeq,
     text,

@@ -36,7 +36,7 @@ flowchart TB
 
 ## 沿一场会议读代码
 
-1. **准备与采集**。用户选择项目和收音方式。双路模式在建会前请求共享授权，`features/live-meeting/webAudioMixer.ts` 把两路声音送入同一音频图。停止共享时保留麦克风。浏览器把音频切成 16 kHz 单声道 PCM 帧，发送到 `/live/asr/stream/ws/{meeting_id}`。
+1. **准备与采集**。用户选择项目和收音方式。双路模式在建会前请求共享授权。默认 X-ASR 支持双轨时，`features/live-meeting/useWebDualTrack.ts` 分别向 `/live/asr/stream/ws/{meeting_id}` 建立两条连接，按来源发送 16 kHz 单声道 PCM 帧，分别等待保存回执。旧服务或不支持双轨的引擎使用兼容混音。停止共享时保留麦克风。
 2. **录音与识别**。`asr/audio_recorder.py` 独立记录录音、采样进度和缺口。`asr/engine_lifecycle.py` 按需拉起经校验的本地引擎，会后空闲释放。识别分支按段更新草稿，最终段写入数据库。识别器尾部补零只用于排空解码器。导入录音经文件转写入口，不依赖浏览器麦克风。
 3. **副驾与引用**。`services/copilot_v2_engine.py` 是当前实时副驾入口。它从近期发言和用户请求构造上下文，至多执行一个匹配工具。内置资料检索遵守本场项目范围，引用由 `CopilotTools.bind` 校验。增量正文以 `copilot_v2.delta` 经 SSE 推送，终态写入 `meeting_events`。未授权的项目资料不得作为上下文。
 4. **恢复与复盘**。刷新后从 `GET /v2/meetings/{meeting_id}/snapshot` 重建视图。会后仍可查看已持久化的副驾卡片。复盘、待办和导出依赖有效稿件及版本，人工修订后需按新版本重生成。录音状态、识别结果和文档任务分别展示，单独的导出成功不能证明音频完整。

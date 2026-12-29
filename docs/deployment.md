@@ -18,7 +18,7 @@
 
 ```powershell
 $ErrorActionPreference = "Stop"
-$version = "1.2.0"
+$version = "1.2.1"
 $out = "artifacts/tmp/release-v$version/dist"
 if (Test-Path -LiteralPath $out) { throw "输出目录已存在，请另选仓库内的新目录" }
 

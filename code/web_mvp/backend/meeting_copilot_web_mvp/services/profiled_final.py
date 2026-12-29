@@ -324,7 +324,7 @@ class ProfiledFinalMixin:
                         generation_id=generation_id,
                         monotonic_ns=audio_active_ns,
                     )
-                self.pipeline_traces.observe(
+                anchor = self.pipeline_traces.observe(
                     job_id,
                     "final_committed",
                     meeting_id=session_id,
@@ -333,10 +333,11 @@ class ProfiledFinalMixin:
                     monotonic_ns=trace_at_ns,
                     attributes={"segment_id": segment_id},
                 )
-                # Keep the ASR endpoint as an explicit provenance boundary.
-                # ``final_committed`` is recorded after SQLite accepts the
-                # authoritative text; using a separate timestamp makes a
-                # pre-commit gap measurable without fabricating Provider time.
+                # Multiple tracks can coalesce into one intelligence job.
+                # Its first committed segment owns both latency anchors and
+                # the immutable source track. Corrections keep their own jobs.
+                if anchor is None or anchor.attributes.get("segment_id") != segment_id:
+                    continue
                 self.pipeline_traces.record_provenance_stage(
                     job_id,
                     "speech_endpoint",

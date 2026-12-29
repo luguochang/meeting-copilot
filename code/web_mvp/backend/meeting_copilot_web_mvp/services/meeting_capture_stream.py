@@ -92,6 +92,11 @@ class MeetingCaptureStreamMixin:
                     reason="recording notice acknowledgement required",
                 )
                 return False
+            if preparation.input_source == "dual_track" and websocket.query_params.get("audio_source") in {
+                "browser_live_mic", "system_audio",
+            }:
+                # A shared meeting projection cannot supply an individual track's clock.
+                websocket.state.browser_dual_track = True
         return True
 
     async def _check_capture_pcm_identity(self, native_source, transport, websocket):
@@ -176,7 +181,7 @@ class MeetingCaptureStreamMixin:
 
             route_task.add_done_callback(unregister_capture_task)
 
-    def _capture_start_callback(self, capture, session_id, transport):
+    def _capture_start_callback(self, capture, session_id, transport, *, epoch_relative=False):
         def begin_capture(metadata: dict[str, Any]) -> None:
 
             capture.capture_source_type = str(metadata.get("source_type") or capture.capture_source_type)
@@ -191,10 +196,11 @@ class MeetingCaptureStreamMixin:
                     track=str(capture.capture_recording.get("track") or ""),
                     epoch=int(capture.capture_recording.get("epoch") or 0),
                 )
-                capture.capture_recording["previous_transcript_end_ms"] = self._latest_track_transcript_end_ms(
-                    session_id,
-                    str(capture.capture_recording.get("track") or ""),
-                )
+                if not epoch_relative:
+                    capture.capture_recording["previous_transcript_end_ms"] = self._latest_track_transcript_end_ms(
+                        session_id,
+                        str(capture.capture_recording.get("track") or ""),
+                    )
             capture.capture_started = True
 
         return begin_capture
@@ -415,7 +421,10 @@ class MeetingCaptureStreamMixin:
         capture.capture_started = False
         capture.capture_recording: dict[str, Any] | None = None
 
-        begin_capture = self._capture_start_callback(capture, session_id, transport)
+        state = getattr(websocket, "state", None)
+        begin_capture = self._capture_start_callback(
+            capture, session_id, transport, epoch_relative=getattr(state, "browser_dual_track", False),
+        )
 
         abort_capture_setup = self._capture_abort_callback(capture, session_id, transport)
 

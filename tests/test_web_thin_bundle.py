@@ -220,7 +220,7 @@ def test_portable_tls_preserves_five_isolated_clients_and_certificate_checks(mon
 def test_release_cli_names_checksum_and_legal_notices(tmp_path, monkeypatch, version):
     """Run publication on a small fixture, keeping real notices, ZIP writer and scanner."""
     output = tmp_path / "dist"
-    expected = version or "1.2.0"
+    expected = version or "1.2.1"
     stem = f"talktrace-web-v{expected}-win-x64"
     args = ["--output-dir", str(output)]
     if version:

@@ -8,7 +8,7 @@ import type {
   MeetingAudioWithTracks,
 } from "../../api/schema";
 import type { ReviewWorkspaceProps } from "./reviewTypes";
-import { audioTrackLabel } from "./audioLabels";
+import { audioTrackLabel, hasSeparateSystemAudio } from "./audioLabels";
 
 function useTrackList(audioDetail: MeetingAudioWithTracks | null, createdMixedAsset: MeetingAudioDerivedAsset | null) {
   const audioTrackRows = useMemo(() => {
@@ -66,6 +66,7 @@ function usePlaybackSource(
   audioDetail: MeetingAudioWithTracks | null,
   selectedAudioKey: string | null,
   { readyAudioTracks, hasContinuousReplay, mixedAsset, mixedReady }: ReturnType<typeof useTrackList>,
+  separateSystemAudio: boolean,
 ) {
   return useMemo(() => {
     if (selectedAudioKey === "continuous" && hasContinuousReplay && audioDetail?.playbackUrl) {
@@ -75,7 +76,7 @@ function usePlaybackSource(
     if (selectedTrack) {
       return {
         key: `track:${selectedTrack.trackId}:${selectedTrack.epoch}`,
-        label: audioTrackLabel(selectedTrack.trackId),
+        label: audioTrackLabel(selectedTrack.trackId, separateSystemAudio),
         sourceUrl: selectedTrack.playbackUrl,
       };
     }
@@ -89,7 +90,7 @@ function usePlaybackSource(
     if (defaultTrack) {
       return {
         key: `track:${defaultTrack.trackId}:${defaultTrack.epoch}`,
-        label: audioTrackLabel(defaultTrack.trackId),
+        label: audioTrackLabel(defaultTrack.trackId, separateSystemAudio),
         sourceUrl: defaultTrack.playbackUrl,
       };
     }
@@ -103,6 +104,7 @@ function usePlaybackSource(
     mixedReady,
     readyAudioTracks,
     selectedAudioKey,
+    separateSystemAudio,
   ]);
 }
 
@@ -140,7 +142,8 @@ export function useReviewAudio({ state, onCreateMixedAudio }: ReviewWorkspacePro
   const audioDetail = state.audioDetail as MeetingAudioWithTracks | null;
   const tracks = useTrackList(audioDetail, createdMixedAsset);
   const { bothTracksReady } = tracks;
-  const selectedAudio = usePlaybackSource(audioDetail, selectedAudioKey, tracks);
+  const separateSystemAudio = hasSeparateSystemAudio(state);
+  const selectedAudio = usePlaybackSource(audioDetail, selectedAudioKey, tracks, separateSystemAudio);
 
   useEffect(() => {
     if (state.meetingId) {
@@ -167,6 +170,6 @@ export function useReviewAudio({ state, onCreateMixedAudio }: ReviewWorkspacePro
     }
   };
 
-  return { ...tracks, audioDetail, audioRef: selection.audioRef, playbackError: selection.playbackError,
+  return { ...tracks, separateSystemAudio, audioDetail, audioRef: selection.audioRef, playbackError: selection.playbackError,
     playAudioTrack: selection.playAudioTrack, selectedAudio, createMixedReplay, creatingMixed, mixedError, mixedNotice };
 }

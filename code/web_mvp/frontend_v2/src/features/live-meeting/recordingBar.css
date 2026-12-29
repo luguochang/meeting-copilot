@@ -1,6 +1,8 @@
 .live-capture-telemetry .live-telemetry__group { gap: 12px; min-width: 0; flex-wrap: wrap; }
 .live-capture-telemetry .live-telemetry__time { font-variant-numeric: tabular-nums; }
 .live-capture-telemetry .live-telemetry__meter { flex: none; min-width: 0; }
+.web-sound-status--dual { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.web-sound-status--dual .live-telemetry__meter-track { width: clamp(30px, 3.2vw, 52px); }
 .live-capture-telemetry .live-telemetry__link { font-weight: 500; }
 .segment-meta .correction-mark.correction-mark--reviewed,
 .segment-meta .correction-mark.correction-mark--notice {

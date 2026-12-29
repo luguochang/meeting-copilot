@@ -14,6 +14,8 @@ import { fetchAsrRuntimeStatus, fetchMeetingCorrectionCapability, prepareLocalAs
 import { motionAwareScrollBehavior } from "../../app/motion";
 import { type ProviderStatus, type AsrRuntimeStatus, type MeetingCorrectionCapability, asrPreparationBlocker } from "../../api/schema";
 import type { WebCapture } from "./webCapture";
+import type { WebAudioMode } from "./webAudioMixer";
+import { useWebSoundPreview } from "./useWebSoundPreview";
 import { useWebCaptureStart } from "./useWebCaptureStart";
 import { usePreflightSound } from "./usePreflightSound";
 import {
@@ -29,6 +31,7 @@ import { useModalDialog } from "../../components/useModalDialog";
 
 interface MeetingPreflightDialogProps {
   initialProjectId?: string;
+  initialWebMode?: WebAudioMode;
   materialsApi?: MaterialsApi;
   materialSet?: MaterialSet | null;
   onMaterialSetChange?(set: MaterialSet | null): void;
@@ -99,7 +102,7 @@ function useDefaultPolicy(open: boolean, api: MemoryApi | undefined, projectId: 
 export function MeetingPreflightDialog({
   materialsApi, materialSet, onMaterialSetChange,
   memoryApi, knowledgeApi, existingKnowledge,
-  open, busy: starting, initialProjectId,
+  open, busy: starting, initialProjectId, initialWebMode,
   initialLiveAnalysisProfile = "participation",
   initialCorrectionMode = "llm_only",
   liveAnalysisProfileLoading = false,
@@ -131,9 +134,10 @@ export function MeetingPreflightDialog({
   const [asrPreparationError, setAsrPreparationError] = useState<string | null>(null);
   const asrObservation = useRef<{ generation: number; controller: AbortController | null }>({ generation: 0, controller: null });
   const {
-    device, refreshDevices, resetSource, error, message, setError, setMessage, cancelInputCheck,
+    device, refreshDevices, refreshBrowserMicrophones, resetSource, error, message, setError, setMessage, cancelInputCheck,
     startAfterProbe, sourceReady, microphoneReady, checkOnStart, finishProbe, sound, sharing,
-  } = usePreflightSound(busy);
+  } = usePreflightSound(busy, initialWebMode);
+  const preview = useWebSoundPreview(open, sound.webMode, device.inputDeviceId, setError, refreshBrowserMicrophones);
   const { nativeDesktop, inputSource, inputCheck, systemAudioCheck, dualTrackAvailable, checkInput } = sound;
   const [title, setTitle] = useState("");
   const suggestionPolicy = useDefaultPolicy(open, memoryApi, knowledgeSelection.projectId);
@@ -167,6 +171,8 @@ export function MeetingPreflightDialog({
   const lazy = asrRuntime?.lazyLoading === true;
   const { engine, busy: engineBusy, actionError, unavailable, run } = useAsrEngine(open && lazy && !loading, "prepare");
   const currentEngine = engine?.actual ?? engine?.requested;
+  const splitAudio = sound.webMode === "mic_and_meeting_audio" && currentEngine === "sherpa_xasr_960"
+    && engine?.browserDualTrack === true;
   const engineLabel = !currentEngine ? "实时转写" : !legacyVisible && currentEngine === "funasr_pytorch"
     ? "当前本地引擎" : engineNames[currentEngine];
   const failed = engine?.status === "failed";
@@ -317,7 +323,7 @@ export function MeetingPreflightDialog({
   };
 
   const submit = async () => {
-    if (busy || !sourceReady || startBlockers.length > 0) return;
+    if (busy || preview.checking || !sourceReady || startBlockers.length > 0) return;
     finishProbe();
     setError(null);
     try {
@@ -325,13 +331,14 @@ export function MeetingPreflightDialog({
         ...(title.trim() ? { title: title.trim() } : {}),
         hotwords: [],
         ...device,
+        ...(splitAudio ? { inputSource: "dual_track" as const } : {}),
         noticeAcknowledged: true,
         liveAnalysisProfile: initialLiveAnalysisProfile,
         correctionMode: resumeLockedMode ? initialCorrectionMode : correctionMode,
         ...(suggestionPolicy !== "low_frequency" ? { proactiveSuggestionPolicy: suggestionPolicy } : {}),
       };
       if (sharing) {
-        await startShared(device.inputDeviceId, (capture) =>
+        await startShared(device.inputDeviceId, sound.webMode, preview.detach(), (capture) =>
           onStart(preparation, knowledgeApi ? knowledgeSelection : undefined, capture));
       } else if (knowledgeApi) await onStart(preparation, knowledgeSelection);
       else await onStart(preparation);
@@ -399,7 +406,7 @@ export function MeetingPreflightDialog({
 
         <div className="meeting-preflight-body">
           <div className="preflight-recording-setup" aria-label="录音准备">
-            <PreflightSound {...sound} />
+            <PreflightSound {...sound} splitAudio={splitAudio} preview={preview} />
             {error ? <p className="inline-error" role="alert">{error}</p> : null}
             {inputSource === "microphone"
               && inputCheck === "error"
@@ -408,7 +415,7 @@ export function MeetingPreflightDialog({
                 当前页面可能无法弹出麦克风授权。请改用本机浏览器重试，或通过「导入录音」转写已有文件。
               </p>
             ) : null}
-            {message ? <p className="inline-success" role="status">{message}</p> : null}
+            {message && !error ? <p className="inline-success" role="status">{message}</p> : null}
           </div>
           <label className="launch-title">
             <span className="launch-label">会议名称 <small>可选</small></span>
@@ -494,13 +501,13 @@ export function MeetingPreflightDialog({
               className="primary-button"
               type="button"
               onClick={() => checkOnStart ? void checkInput(true) : void submit()}
-              disabled={busy || startBlockers.length > 0}
+              disabled={busy || preview.checking || startBlockers.length > 0}
             >
               {busy
                 ? <LoaderCircle className="spin" size={16} />
                 : inputSource === "dual_track"
                   ? <AudioLines size={16} />
-                  : inputSource === "system_audio" ? <MonitorSpeaker size={16} /> : <Mic size={16} />}
+                  : inputSource === "system_audio" || sound.webMode === "meeting_audio" ? <MonitorSpeaker size={16} /> : <Mic size={16} />}
               {requesting && !starting ? "等待共享声音" : busy ? "正在启动" : "开始会议"}
             </button>
           </div>

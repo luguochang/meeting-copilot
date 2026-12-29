@@ -31,7 +31,11 @@ class Signal {
 
   constructor(private readonly value = 0) {}
 
-  connect(target: Signal) {
+  slot = 0;
+
+  connect(target: Signal, output = 0, slot = 0) {
+    expect(output).toBe(0);
+    this.slot = slot;
     target.inputs.add(this);
     this.targets.add(target);
     return target;
@@ -47,21 +51,28 @@ class Signal {
   }
 }
 
-function fixture() {
+function fixture(micSample = 0.8, sharedSample = 0.4) {
   const local = new Track();
   const remote = new Track();
   const video = new Track();
   const mic = stream([local]);
   const display = stream([remote], [video]);
   const context = {
-    currentTime: 0.75,
-    createMediaStreamSource: vi.fn((input: MediaStream) => new Signal(input === mic ? 0.8 : 0.4)),
+    sampleRate: 16_000,
+    createChannelMerger: vi.fn(() => new Signal()),
+    createMediaStreamSource: vi.fn((input: MediaStream) => new Signal(input === mic ? micSample : sharedSample)),
     createGain: vi.fn(() => new Signal()),
   };
   const ended = vi.fn();
   const mix = (source: MediaStream | null = display) => {
-    const { output, dispose } = connectWebAudio(context as unknown as AudioContext, mic, source, ended);
-    return { output: output as unknown as Signal, dispose };
+    const graph = connectWebAudio(context as unknown as AudioContext, mic, source, ended);
+    const output = graph.output as unknown as Signal;
+    function render() {
+      const channels = [new Float32Array(1600), new Float32Array(1600)];
+      for (const input of output.inputs) channels[input.slot].fill(input.sample());
+      return graph.mix(channels[0], channels[1]);
+    }
+    return { output, render, dispose: graph.dispose };
   };
   return { local, remote, video, display, context, ended, mix };
 }
@@ -75,7 +86,7 @@ it("requests audio with no voice processing and keeps the disabled video track a
   expect(supportsWebMeetingAudio()).toBe(true);
   expect(await requestMeetingAudio()).toBe(display);
   expect(getDisplayMedia).toHaveBeenCalledWith({
-    video: true, preferCurrentTab: false,
+    video: true, preferCurrentTab: false, systemAudio: "include",
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   });
   expect(video.enabled).toBe(false);
@@ -86,7 +97,18 @@ it("requests audio with no voice processing and keeps the disabled video track a
 it("cleans up video immediately and explains how to retry without an audio track", async () => {
   const video = new Track();
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => stream([], [video]) } });
-  await expect(requestMeetingAudio()).rejects.toThrow("未检测到共享声音：请在浏览器共享窗口左下角勾选『同时共享系统音频 / 共享标签页音频』后重试，或切换为仅麦克风");
+  await expect(requestMeetingAudio()).rejects.toThrow(/未检测到共享声音.*整个屏幕.*标签页/);
+  expect(video.stop).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["window", /所选窗口.*整个屏幕.*系统音频/],
+  ["monitor", /屏幕画面.*同时分享系统音频.*共享时包含系统音频/],
+  ["browser", /标签页未共享声音.*共享标签页音频/],
+] as const)("explains how to fix a video-only %s grant", async (displaySurface, message) => {
+  const video = Object.assign(new Track(), { getSettings: () => ({ displaySurface }) });
+  vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => stream([], [video]) } });
+  await expect(requestMeetingAudio()).rejects.toThrow(message);
   expect(video.stop).toHaveBeenCalledOnce();
 });
 
@@ -117,12 +139,18 @@ it("does not expose browser capture in Tauri", async () => {
   expect(getDisplayMedia).not.toHaveBeenCalled();
 });
 
+it("does not turn quiet speech into silence when the other input is quiet", () => {
+  const { render, dispose } = fixture(0.008, 0).mix();
+  expect(render()[1599]).toBeGreaterThan(0.006);
+  dispose();
+});
+
 it("sums both sources to normalized mono and releases every track on repeated dispose", () => {
   const { mix, local, remote, video, ended } = fixture();
-  const { output, dispose } = mix();
-  expect(output.channelCount).toBe(1);
-  expect(output.channelCountMode).toBe("explicit");
-  expect(output.sample()).toBeCloseTo(0.6);
+  const { output, render, dispose } = mix();
+  const samples = render();
+  expect(samples).toHaveLength(1600);
+  expect(samples.every(value => value > 0.8 && value <= 1)).toBe(true);
   dispose();
   dispose();
   expect(output.sample()).toBe(0);
@@ -168,14 +196,12 @@ it("cleans up both streams when Web Audio cannot build the second branch", () =>
   for (const track of [local, remote, video]) expect(track.stop).toHaveBeenCalledOnce();
   expect(ended).not.toHaveBeenCalled();
 });
-it("ramps the gain on a live AudioParam when sharing ends", () => {
-  const { context, mix, remote } = fixture();
-  const { output, dispose } = mix();
-  const [microphone] = output.inputs;
-  const setTargetAtTime = vi.fn();
-  Object.assign(microphone.gain, { setTargetAtTime });
+it("keeps the remaining input at its original level after sharing ends", () => {
+  const { mix, remote } = fixture();
+  const { output, render, dispose } = mix();
+  render();
   remote.endSharing();
-  expect(setTargetAtTime).toHaveBeenCalledWith(1, context.currentTime, expect.any(Number));
+  expect(render()[1599]).toBeCloseTo(0.8);
   expect(output.inputs.size).toBe(1);
   dispose();
 });
@@ -191,5 +217,5 @@ it("continues releasing tracks even after a detached track rejects stop", () => 
 it("suggests trying the start button again if the user activation expired", async () => {
   const getDisplayMedia = vi.fn().mockRejectedValue(new DOMException("inactive", "InvalidStateError"));
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
-  await expect(requestMeetingAudio()).rejects.toThrow(/再次点击开始会议/);
+  await expect(requestMeetingAudio()).rejects.toThrow(/共享请求已过期.*重新发起共享/);
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { withWebCapture, type WebCapture } from "./webCapture";
+import type { WebAudioMode } from "./webAudioMixer";
+import { withWebCapture, stopInputs, type WebInputs, type WebCapture } from "./webCapture";
 
 export function useWebCaptureStart(open: boolean) {
   const pending = useRef<AbortController | null>(null);
@@ -13,13 +14,18 @@ export function useWebCaptureStart(open: boolean) {
     };
   }, [open]);
 
-  async function startShared(deviceId: string | null, start: (capture: WebCapture) => Promise<void>) {
-    if (pending.current || !open) return;
+  async function startShared(
+    deviceId: string | null, mode: WebAudioMode, prepared: WebInputs | undefined, start: (capture: WebCapture) => Promise<void>,
+  ) {
+    if (pending.current || !open) {
+      if (prepared) stopInputs(prepared);
+      return;
+    }
     const controller = new AbortController();
     pending.current = controller;
     setRequesting(true);
     try {
-      await withWebCapture(deviceId, controller.signal, start);
+      await withWebCapture(deviceId, controller.signal, start, mode, prepared);
     } catch (error) {
       if (!controller.signal.aborted) throw error;
     } finally {

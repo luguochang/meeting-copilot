@@ -113,6 +113,30 @@ describe("explicit local ASR preparation", () => {
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("negotiates separate local streams only with a capable server (%s)", async (supported) => {
+    const previous = fetchMock.getMockImplementation() as typeof fetch;
+    runtimeReply = async () => response({ ...runtime(), lazy_loading: true });
+    fetchMock.mockImplementation((input, init) => String(input) === "/providers/asr/engine/prepare"
+      ? Promise.resolve(response({ status: "ready", requested_engine: "sherpa_xasr_960", browser_dual_track: supported }))
+      : previous(input, init));
+    const grant = () => {
+      const audio = { readyState: "live", stop: vi.fn() };
+      const video = { readyState: "live", enabled: true, stop: vi.fn() };
+      return { getAudioTracks: () => [audio], getVideoTracks: () => [video], getTracks: () => [audio, video] };
+    };
+    Object.assign(navigator.mediaDevices, {
+      getUserMedia: vi.fn(async () => grant()), getDisplayMedia: vi.fn(async () => grant()),
+    });
+    render(<MeetingPreflightDialog open busy={false} onCancel={onCancel} onStart={onStart} />);
+    fireEvent.click(screen.getByRole("button", { name: "麦克风 + 电脑声音" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === "/providers/asr/engine/prepare")).toBe(true));
+    await screen.findByText(supported ? /两路分别转写/ : /合并两路转写/);
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
+    await waitFor(() => expect(onStart).toHaveBeenCalledOnce());
+    expect(onStart.mock.calls[0][0].inputSource).toBe(supported ? "dual_track" : "microphone");
+  });
+
   it("puts recording and consent before closed optional settings", async () => {
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
     const check = screen.getByRole("button", { name: "检查麦克风" });

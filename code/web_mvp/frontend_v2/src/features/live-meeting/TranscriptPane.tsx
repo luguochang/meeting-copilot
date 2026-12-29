@@ -26,6 +26,7 @@ interface TranscriptPaneProps {
   recordingOnly?: boolean;
   aiIndicator?: RuntimeIndicator;
   mergeSegments?: boolean;
+  separateInputs?: boolean;
   liveMode?: boolean;
   speakers?: MeetingSpeaker[];
   onRenameSpeaker?(speakerId: string, speakerLabel: string): Promise<void>;
@@ -351,17 +352,17 @@ function resolveDisplayRuns(
   runs: DisplayRun[],
   speakerById: Map<string, MeetingSpeaker>,
   showExperimentalSpeakers: boolean,
+  labels: "live" | "review" | "none",
 ): ResolvedDisplayRun[] {
   const resolved: ResolvedDisplayRun[] = [];
   for (const run of runs) {
     const speaker = run.speakerId ? speakerById.get(run.speakerId) : undefined;
     const userConfirmed = speaker?.labelSource === "user" || speaker?.labelLocked === true;
     const mayShowIdentity = userConfirmed || showExperimentalSpeakers;
-    const sourceLabel = run.sourceTrack === "microphone"
-      ? "我"
-      : run.sourceTrack === "system_audio"
-        ? "会议声音"
-        : null;
+    const sourceLabel = labels === "none" ? null
+      : run.sourceTrack === "microphone" ? (labels === "live" ? "麦克风" : "我")
+      : run.sourceTrack === "system_audio" ? (labels === "live" ? "电脑声音" : "会议声音")
+      : null;
     const displayLabel = mayShowIdentity
       ? speaker?.speakerLabel ?? run.speakerLabel
       : sourceLabel;
@@ -396,6 +397,7 @@ export function TranscriptPane({
   recordingOnly,
   mergeSegments = true,
   liveMode = true,
+  separateInputs = false,
   speakers = [],
   onRenameSpeaker,
   onSeekAudio,
@@ -421,6 +423,8 @@ export function TranscriptPane({
     [speakers],
   );
   const failedCorrections = useFailedCorrections(segments);
+  const sourceLabels = !liveMode ? "review" : separateInputs || segments.some(s => s.sourceTrack === "system_audio")
+    ? "live" : "none";
   const hasExperimentalSpeakers = speakers.some((speaker) => speaker.labelSource !== "user");
   const paragraphs = useMemo(
     () => { const semanticRows = displaySemanticParagraphs(semanticParagraphs, segments);
@@ -726,7 +730,7 @@ export function TranscriptPane({
 
         <div className="transcript-segments">
           {renderedParagraphs.map((paragraph) => {
-            const displayRuns = resolveDisplayRuns(paragraph.runs, speakerById, showExperimentalSpeakers);
+            const displayRuns = resolveDisplayRuns(paragraph.runs, speakerById, showExperimentalSpeakers, sourceLabels);
             return (
               <article
                 className="transcript-segment"

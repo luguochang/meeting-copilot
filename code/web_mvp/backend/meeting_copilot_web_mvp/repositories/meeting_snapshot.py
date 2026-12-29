@@ -9,7 +9,7 @@ from ..recording_status import recording_attempt_failed, recording_needs_assembl
 from ..transcript_recovery_persistence import order_transcript_for_reading
 from .projection_utils import _capture_freshness_summary, _project_terminal_correction_status
 from .review_source import current_review_facts
-from .recording_integrity import recording_integrity, recording_status
+from .recording_integrity import longest_track_duration_ms, recording_integrity, recording_status
 from .validation import _public_job_error_class, _public_job_error_message, _required
 
 
@@ -440,7 +440,7 @@ class MeetingSnapshotMixin:
         return {
             "audio": {
                 "chunk_count": len(audio_rows),
-                "duration_ms": sum(int(row["duration_ms"]) for row in audio_rows),
+                "duration_ms": longest_track_duration_ms(audio_rows),
                 "file_size_bytes": sum(int(row["file_size_bytes"]) for row in audio_rows),
                 "tracks": sorted({str(row["track"]) for row in audio_rows}),
                 "status": audio_status,

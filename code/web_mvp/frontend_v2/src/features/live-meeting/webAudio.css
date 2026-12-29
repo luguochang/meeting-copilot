@@ -40,6 +40,14 @@
   line-height: 1.5;
   color: var(--tt-ink-secondary);
 }
+.launch-sheet .launch-device > .web-sound-help { align-self: center; }
+.web-preview { display: grid; gap: 4px; }
+.web-preview .preflight-input-meter { grid-template-columns: 4.5em minmax(0, 1fr) 3.5em; }
+.web-preview small { text-align: right; }
+@media (max-width: 510px) {
+  .web-sound-options { width: 100%; }
+  .web-sound-options button { flex: 1 1 auto; font-size: 12px; padding-inline: 4px; }
+}
 .web-sound-status { font-weight: 500; }
 @media (max-height: 835px) {
   .launch-sheet:has(.web-sound-options) .meeting-preflight-body { gap: 10px; padding-block: 10px; }

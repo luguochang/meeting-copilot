@@ -40,7 +40,7 @@
 
 <img src="docs/assets/release-v1.2.0/talktrace-v1.2-live.webp" width="100%" alt="Talktrace v1.2.0 双路收音与实时流式深度副驾" />
 
-<p><sub>▲ 浏览器原生「麦克风 + 会议声音」双路收音 · 本机免费中文转写 · 纯 Python 流式深度副驾（首字 &lt; 1s）</sub></p>
+<p><sub>▲ 浏览器原生「麦克风 + 电脑声音」双路收音 · 本机免费中文转写 · 纯 Python 流式深度副驾（首字 &lt; 1s）</sub></p>
 
 </div>
 
@@ -55,7 +55,7 @@
 | 维度 | 传统云端工具 / 重型客户端 | Talktrace 言迹 v1.2 |
 | :--- | :--- | :--- |
 | **语音转写费用与隐私** | 云端按时长计费，上传原始音频 | **100% 本机 CPU 离线免费**（128 MB Sherpa X-ASR INT8，会后空闲自动释放内存） |
-| **线上会议收音** | 戴耳机只录自己，听不到对面提问 | **浏览器原生「麦克风 + 会议声音」双路混流**，零虚拟声卡、零客户端听清双方 |
+| **线上会议收音** | 戴耳机只录自己，听不到对面提问 | 选 **「麦克风 + 电脑声音」**，默认 X-ASR 分别转写两路，正文标明来源，会后可分开回放 |
 | **会中 AI 副驾体验** | 机械摘要两行字，或阻塞等待十余秒 | **纯 Python 流式深度副驾**（首字 `< 1s`、Markdown 分点拆解、概念科普 + 项目资料引用） |
 | **知识库与上下文串联** | 需要折腾 Docker / 向量数据库 | **零向量库，纯 SQLite FTS5 毫秒级检索（~2 ms）**，笔记、复盘与项目资料一键闭环 |
 | **安装包体量与依赖** | 数 GB 安装包或手动配 Node / PyTorch | **Windows 便携包仅 74 MiB**，解压即用，零 Node.js、零 PyTorch、零环境污染 |
@@ -104,7 +104,7 @@
 irm https://talktrace.codexai.club/install.ps1 | iex
 ```
 
-或前往 [GitHub Releases](https://github.com/luguochang/meeting-copilot/releases/latest) 手动下载 `talktrace-web-v1.2.0-win-x64.zip`：
+或前往 [GitHub Releases](https://github.com/luguochang/meeting-copilot/releases/latest) 手动下载 `talktrace-web-v1.2.1-win-x64.zip`：
 
 1. **解压启动**：完整解压到任意可写目录，双击 `启动言迹.bat` 自动打开工作台。
 2. **装语音模型（一次性，免费）**：进入左侧「离线能力」点击下载约 128 MB 轻量中文模型（支持主站加速与 GitHub 官方源，也支持离线导入压缩包）。
@@ -118,8 +118,8 @@ irm https://talktrace.codexai.club/install.ps1 | iex
 **校验便携包完整性**（便携包暂未做商业代码签名，SmartScreen 首次可能提示）：
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\talktrace-web-v1.2.0-win-x64.zip
-Get-Content .\talktrace-web-v1.2.0-win-x64.zip.sha256
+Get-FileHash -Algorithm SHA256 .\talktrace-web-v1.2.1-win-x64.zip
+Get-Content .\talktrace-web-v1.2.1-win-x64.zip.sha256
 ```
 
 **停止服务与无损升级**：
@@ -158,7 +158,7 @@ uv run uvicorn meeting_copilot_web_mvp.app:app --host 127.0.0.1 --port 8787
 ```mermaid
 flowchart LR
     subgraph Browser["浏览器工作台 (React 19 + TypeScript)"]
-        Audio["麦克风 + 会议/网页声音<br/>Web Audio 混流 · 16kHz PCM"]
+        Audio["麦克风 + 电脑声音<br/>Web Audio 双轨 · 16 kHz PCM"]
         UI["实时转写 · 流式深答副驾<br/>复盘 · 笔记 · 项目资料库"]
     end
 

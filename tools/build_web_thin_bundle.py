@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools/thin_bundle"
 FRONTEND = ROOT / "code/web_mvp/frontend_v2"
 BACKEND = ROOT / "code/web_mvp/backend"
-DEFAULT_VERSION = "1.2.0"
+DEFAULT_VERSION = "1.2.1"
 THIRD_PARTY_FILES = ("FFmpeg-GPL-3.0.txt", "ONNX-Runtime-MIT.txt", "ThirdPartyNotices.txt")
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 

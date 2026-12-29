@@ -4,11 +4,15 @@ import type { SelectableAudioDevice } from "./preflightChecks";
 import type { InputCheck, BrowserInputCheckStage, SystemAudioCheck } from "./preflightMicrophone";
 
 import type { WebAudioMode } from "./webAudioMixer";
+import { PREVIEW_AUDIBLE_LEVEL, type useWebSoundPreview } from "./useWebSoundPreview";
 import "./webAudio.css";
 
 interface SoundProps {
   canShare: boolean;
   sharing: boolean;
+  webMode: WebAudioMode;
+  splitAudio: boolean;
+  preview: ReturnType<typeof useWebSoundPreview>;
   selectWebMode(mode: WebAudioMode): void;
   busy: boolean;
   nativeDesktop: boolean;
@@ -32,11 +36,36 @@ interface SoundProps {
   checkInput(): Promise<void>;
 }
 
+function SoundMeter({ label, level }: { label: string; level: number }) {
+  const audible = level >= PREVIEW_AUDIBLE_LEVEL;
+  return <div className="preflight-input-meter" data-probe-status={audible ? "receiving_audio" : "silent"}>
+    <span>{label}</span>
+    <span className="preflight-input-meter-track"><span style={{ transform: `scaleX(${level})` }} /></span>
+    <small>{audible ? "有声音" : level > 0 ? "声音低" : "安静"}</small>
+  </div>;
+}
+
+function previewMessage(levels: NonNullable<SoundProps["preview"]["levels"]>, computerOnly: boolean) {
+  if (!levels.heardDisplay) {
+    return computerOnly || levels.heardMicrophone
+      ? "暂未检测到电脑声音。请播放一段声音，看音量条是否有反应。"
+      : "暂未检测到电脑声音。请播放音频，并对着麦克风说句话。";
+  }
+  if (computerOnly) return "已收到电脑声音。开始会议将沿用本次共享。";
+  if (levels.heardMicrophone) return "已收到麦克风和电脑声音。开始会议将沿用本次共享。";
+  if (levels.microphone >= PREVIEW_AUDIBLE_LEVEL) return "请继续说句话，检查麦克风音量。";
+  return levels.microphone > 0
+    ? "麦克风声音过低，请靠近说话或切换输入设备。"
+    : "麦克风暂无声音，请说句话。如仍无声，请检查静音或切换输入设备。";
+}
+
 export function PreflightSound({
-  busy, nativeDesktop, canShare, sharing, selectWebMode, inputSource, inputCheck, systemAudioCheck, dualTrackAvailable, browserInputCheckStage,
+  busy, nativeDesktop, canShare, sharing, webMode, splitAudio, preview, selectWebMode, inputSource, inputCheck, systemAudioCheck, dualTrackAvailable, browserInputCheckStage,
   devices, systemAudioDevices, deviceId, systemAudioDeviceId, inputRms, inputLevel, inputLevelAvailable,
   selectMicrophone, selectMicrophoneDevice, selectSystemAudio, setSystemAudioDeviceId, selectDualTrack, checkInput,
 }: SoundProps) {
+  const computerOnly = webMode === "meeting_audio";
+  const { levels, checking } = preview;
   return <>
     {nativeDesktop ? (
       <div id="preflight-audio-source" tabIndex={-1} className="preflight-source-field">
@@ -90,37 +119,56 @@ export function PreflightSound({
     {inputSource === "microphone" ? (
       <div id="preflight-microphone" tabIndex={-1} className="preflight-field-group">
         <div className="web-sound-header">
-          <div className="launch-label"><Mic size={16} /><strong>{nativeDesktop ? "麦克风" : "收音"}</strong></div>
+          <div className="launch-label">{computerOnly ? <MonitorSpeaker size={16} /> : <Mic size={16} />}<strong>{nativeDesktop ? "麦克风" : "收音"}</strong></div>
           {!nativeDesktop && <div role="group" aria-label="网页收音方式" className="web-sound-options">
-            <button type="button" aria-pressed={!sharing} disabled={busy || inputCheck === "checking"}
+            <button type="button" aria-pressed={!sharing} disabled={busy}
               onClick={() => selectWebMode("microphone")}>仅麦克风</button>
-            <button type="button" aria-pressed={sharing} disabled={!canShare || busy || inputCheck === "checking"}
-              onClick={() => selectWebMode("mic_and_meeting_audio")}>麦克风 + 会议声音</button>
+            <button type="button" aria-pressed={computerOnly} disabled={!canShare || busy}
+              onClick={() => selectWebMode("meeting_audio")}>仅电脑声音</button>
+            <button type="button" aria-pressed={webMode === "mic_and_meeting_audio"} disabled={!canShare || busy}
+              onClick={() => selectWebMode("mic_and_meeting_audio")}>麦克风 + 电脑声音</button>
           </div>}
         </div>
-        {!nativeDesktop && !canShare && <p className="web-sound-help">当前浏览器不支持共享会议声音，可继续使用麦克风。</p>}
-        {sharing && <p className="web-sound-help">点开始后请选择会议标签页或整个屏幕，并勾选左下角『共享音频』，副驾就能同时听清对面提问。</p>}
+        {!nativeDesktop && !canShare && <p className="web-sound-help">当前浏览器不支持共享电脑声音，可继续使用麦克风。</p>}
+        {sharing && <p className="web-sound-help">
+          桌面应用选「整个屏幕」并开启系统音频，会录入通知声。网页选对应标签页并共享音频。
+          {!computerOnly && <><br />{splitAudio
+            ? "两路分别转写和保存，建议戴耳机避免回声。"
+            : "当前服务合并两路转写，同时说话可能漏字。建议戴耳机并轮流发言。"}</>}
+        </p>}
         <div className="launch-device">
+          {computerOnly ? <span className="web-sound-help">{levels ? `已共享 · ${levels.surface}` : "不会开启麦克风"}</span> :
           <label>
             <span className="sr-only">输入设备</span>
             <select
               value={deviceId}
-              onChange={(event) => selectMicrophoneDevice(event.target.value)}
+              title={levels?.microphoneLabel || undefined}
+              onChange={(event) => { preview.stop(); selectMicrophoneDevice(event.target.value); }}
               disabled={busy}
             >
-              {!devices.length && <option value="">系统默认麦克风</option>}
+              {!devices.length && <option value="">{levels?.microphoneLabel || "系统默认麦克风"}</option>}
               {devices.map((device, index) => (
                 <option key={device.deviceId || `microphone-${index}`} value={device.deviceId}>
-                  {device.label || `麦克风 ${index + 1}`}
+                  {(device.deviceId === deviceId && levels?.microphoneLabel) || device.label || `麦克风 ${index + 1}`}
                 </option>
               ))}
             </select>
-          </label>
+          </label>}
+          {sharing ? <button type="button" className="secondary-button" disabled={busy}
+            onClick={checking || levels ? preview.stop : () => void preview.check()}>
+            {checking ? "取消检查" : levels ? "停止检查" : "共享并检查"}
+          </button> :
           <button className="secondary-button" type="button" onClick={() => void checkInput()} disabled={busy || inputCheck === "checking"}>
             {inputCheck === "checking" ? <LoaderCircle className="spin" size={15} /> : null}
             {inputCheck === "receiving_audio" ? "重新检查" : "检查麦克风"}
-          </button>
+          </button>}
         </div>
+        {checking && <p className="web-sound-help" role="status">请在浏览器弹窗中选择声音来源并允许共享。</p>}
+        {levels && <div className="web-preview">
+          {!computerOnly && <SoundMeter label="麦克风" level={levels.microphone} />}
+          <SoundMeter label="电脑声音" level={levels.display} />
+          <p className="web-sound-help" role="status">{previewMessage(levels, computerOnly)}</p>
+        </div>}
         {inputCheck === "checking" ? (
           <p className="preflight-help" role="status">
             {nativeDesktop
@@ -130,7 +178,7 @@ export function PreflightSound({
                 : "麦克风权限已通过，正在采样输入音量。安静时也可以录音。"}
           </p>
         ) : null}
-        <div
+        {!sharing && <div
           className="preflight-input-meter"
           data-probe-status={inputCheck}
           aria-label={inputLevelAvailable ? `输入音量 ${(inputRms * 100).toFixed(1)}%` : "检查后显示输入音量"}
@@ -144,7 +192,7 @@ export function PreflightSound({
               : browserInputCheckStage === "permission"
                 ? "等待授权"
                 : "采样中"}</small>
-        </div>
+        </div>}
       </div>
     ) : (
       <div className="preflight-system-audio-summary">

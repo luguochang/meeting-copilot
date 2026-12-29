@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from meeting_copilot_web_mvp import audio_assets
+from meeting_copilot_web_mvp.repositories.recording_integrity import longest_track_duration_ms
 
 
 class MeetingAudioMixin:
@@ -84,16 +85,7 @@ class MeetingAudioMixin:
         recordings: list[dict[str, Any]],
         chunks: list[dict[str, Any]],
     ) -> int:
-        if not recordings:
-            return sum(int(chunk["duration_ms"]) for chunk in chunks)
-        duration_by_track: dict[str, int] = {}
-        for recording in recordings:
-            track_id = str(recording["track_id"])
-            duration_by_track[track_id] = duration_by_track.get(track_id, 0) + max(
-                0,
-                int(recording.get("duration_ms") or 0),
-            )
-        return max(duration_by_track.values(), default=0)
+        return longest_track_duration_ms(recordings or chunks)
 
     def get_v2_meeting_audio_content(self, meeting_id: str) -> FileResponse:
         persistence = self._require_v2_persistence()

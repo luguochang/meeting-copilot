@@ -9,11 +9,11 @@ import {
   requestBrowserMicrophone, sampleBrowserInputLevel, operationWithTimeout, normalizeNativeProbeStatus, nativeProbeError, browserMicrophoneError,
 } from "./preflightMicrophone";
 
-import { supportsWebMeetingAudio, type WebAudioMode } from "./webAudioMixer";
+import { sharedInputNames, supportsWebMeetingAudio, type WebAudioMode } from "./webAudioMixer";
 
 type Devices = Awaited<ReturnType<typeof readPreflight>>;
 
-export function usePreflightSound(busy: boolean) {
+export function usePreflightSound(busy: boolean, initialMode: WebAudioMode = "microphone") {
   const [devices, setDevices] = useState<SelectableAudioDevice[]>([]);
   const [deviceId, setDeviceId] = useState("");
   const [systemAudioDevices, setSystemAudioDevices] = useState<SelectableAudioDevice[]>([]);
@@ -33,9 +33,11 @@ export function usePreflightSound(busy: boolean) {
     controller: null,
   });
   const nativeDesktop = Boolean(resolveTauriInvoke());
-  const [webMode, setWebMode] = useState<WebAudioMode>("microphone");
+  const [selection, setWebMode] = useState<WebAudioMode | null>(null);
   const canShare = !nativeDesktop && supportsWebMeetingAudio();
-  const sharing = canShare && webMode === "mic_and_meeting_audio";
+  const webMode = canShare ? selection ?? initialMode : "microphone";
+  const sharing = webMode !== "microphone";
+  const computerOnly = webMode === "meeting_audio";
   const startAfterProbe = useRef(false);
   const cancelInputCheck = useCallback(() => {
     startAfterProbe.current = false;
@@ -55,8 +57,26 @@ export function usePreflightSound(busy: boolean) {
       || "");
     setDualTrackAvailable(Boolean(dualTrackResult && isDualTrackCapabilityAvailable(dualTrackResult)));
   }, []);
+  async function refreshBrowserMicrophones(track: MediaStreamTrack, signal: AbortSignal) {
+    // Browsers may return unnamed devices until the first successful microphone grant.
+    if (nativeDesktop || signal.aborted || !navigator.mediaDevices?.enumerateDevices) return;
+    const available = await operationWithTimeout(
+      () => navigator.mediaDevices.enumerateDevices(), 1_000, () => new Error("麦克风设备枚举超时"),
+    ).catch(() => []);
+    if (signal.aborted) return;
+    const list = available.filter(item => item.kind === "audioinput" && item.deviceId)
+      .map(({ deviceId, label }) => ({ deviceId, label, isDefault: deviceId === "default" }));
+    if (!list.length) return;
+    const grantedId = track.getSettings?.().deviceId || deviceId;
+    const selected = list.find(item => item.deviceId === grantedId)
+      ?? list.find(item => track.label && item.label === track.label)
+      ?? list.find(item => item.isDefault);
+    if (!selected) list.unshift({ deviceId: grantedId, label: track.label || "系统默认麦克风", isDefault: true });
+    setDevices(list);
+    setDeviceId(selected?.deviceId ?? grantedId);
+  }
   const resetSource = useCallback(() => {
-    setWebMode("microphone");
+    setWebMode(null);
     setInputSource("microphone");
     setDualTrackAvailable(false);
     setSystemAudioCheck("idle");
@@ -148,7 +168,7 @@ export function usePreflightSound(busy: boolean) {
   };
 
   const checkInput = async (startWhenReady = false) => {
-    if (inputSource !== "microphone" || inputCheck === "checking") return;
+    if (sharing || inputSource !== "microphone" || inputCheck === "checking") return;
     cancelInputCheck();
     startAfterProbe.current = startWhenReady;
     const generation = inputCheckRuntimeRef.current.generation;
@@ -263,31 +283,36 @@ export function usePreflightSound(busy: boolean) {
 
   const device = {
     inputSource,
-    inputDeviceId: inputSource === "microphone"
+    inputDeviceId: computerOnly ? null : inputSource === "microphone"
       ? deviceId || null
       : inputSource === "system_audio" ? systemAudioDeviceId || null : null,
-    inputDeviceName: inputSource === "dual_track"
+    inputDeviceName: webMode !== "microphone" ? sharedInputNames[webMode] : inputSource === "dual_track"
       ? "麦克风 + 系统音频"
       : inputSource === "system_audio" ? selectedSystemAudioDevice?.label || "系统音频"
       : selectedDevice?.label || (nativeDesktop ? "系统默认麦克风" : null),
   };
   const selectWebMode = (mode: WebAudioMode) => {
-    if (busy || inputCheck === "checking" || (mode !== "microphone" && !canShare)) return;
+    if (busy || mode === webMode || (mode !== "microphone" && !canShare)) return;
+    cancelInputCheck();
     setWebMode(mode);
+    setInputCheck("idle");
+    setBrowserInputCheckStage("idle");
+    setInputLevel(0);
+    setInputLevelAvailable(false);
     setError(null);
     setMessage(null);
   };
-  const microphoneReady = (sharing && inputCheck === "idle") || inputSource !== "microphone" || inputCheck === "receiving_audio" || inputCheck === "silent";
+  const microphoneReady = sharing || inputSource !== "microphone" || inputCheck === "receiving_audio" || inputCheck === "silent";
   const checkOnStart = !sharing && !nativeDesktop && inputSource === "microphone" && inputCheck === "idle";
   const sourceReady = microphoneReady
     && (inputSource !== "system_audio" || systemAudioCheck === "available")
     && (inputSource !== "dual_track" || dualTrackAvailable);
   return {
-    device, refreshDevices, resetSource, error, message, setError, setMessage, cancelInputCheck,
+    device, refreshDevices, refreshBrowserMicrophones, resetSource, error, message, setError, setMessage, cancelInputCheck,
     startAfterProbe, sourceReady, microphoneReady, checkOnStart, sharing,
     finishProbe: () => { cancelInputCheck(); setInputCheck("idle"); setBrowserInputCheckStage("idle"); },
     sound: {
-      busy, nativeDesktop, canShare, sharing, selectWebMode, inputSource, inputCheck, systemAudioCheck, dualTrackAvailable, browserInputCheckStage,
+      busy, nativeDesktop, canShare, sharing, webMode, selectWebMode, inputSource, inputCheck, systemAudioCheck, dualTrackAvailable, browserInputCheckStage,
       devices, systemAudioDevices, deviceId, systemAudioDeviceId, inputRms, inputLevel, inputLevelAvailable,
       selectMicrophone, selectMicrophoneDevice, selectSystemAudio, setSystemAudioDeviceId, selectDualTrack, checkInput,
     },

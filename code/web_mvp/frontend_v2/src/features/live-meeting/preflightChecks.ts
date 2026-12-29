@@ -59,6 +59,7 @@ interface PreflightDevices {
   systemAudio: SelectableAudioDevice[];
 }
 const PREFLIGHT_REQUEST_TIMEOUT_MS = 8_000;
+const BROWSER_DEVICE_LIST_TIMEOUT_MS = 1_000;
 export function formatBytes(value: number | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "容量未知";
   if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`;
@@ -144,6 +145,26 @@ function windowsAudioDevices(response: WindowsAudioDeviceResponse | null): Selec
     }];
   });
 }
+
+async function browserAudioDevices(): Promise<PreflightDevices> {
+  // The picker is optional. Only an explicit microphone check or recording should request access.
+  const devices = await operationWithTimeout(
+    () => navigator.mediaDevices?.enumerateDevices?.() ?? Promise.resolve([]),
+    BROWSER_DEVICE_LIST_TIMEOUT_MS,
+    () => new Error("麦克风设备枚举超时"),
+  ).catch(() => []);
+  return {
+    microphones: devices
+      .filter((device) => device.kind === "audioinput")
+      .map((device) => ({
+        deviceId: device.deviceId,
+        label: device.label,
+        isDefault: device.deviceId === "default",
+      })),
+    systemAudio: [],
+  };
+}
+
 export async function readPreflight() {
   const invoke = resolveTauriInvoke();
   const providerDetails = Promise.all([
@@ -189,21 +210,7 @@ export async function readPreflight() {
         microphones: windowsAudioDevices(microphones),
         systemAudio: windowsAudioDevices(systemAudio),
       }))
-      : operationWithTimeout(
-        () => navigator.mediaDevices?.enumerateDevices?.() ?? Promise.resolve([] as MediaDeviceInfo[]),
-        PREFLIGHT_REQUEST_TIMEOUT_MS,
-        () => new Error("麦克风设备检查超时，请确认浏览器页面仍处于前台后重试"),
-      )
-        .then((browserDevices): PreflightDevices => ({
-          microphones: browserDevices
-            .filter((device) => device.kind === "audioinput")
-            .map((device) => ({
-              deviceId: device.deviceId,
-              label: device.label,
-              isDefault: device.deviceId === "default",
-            })),
-          systemAudio: [],
-        })),
+      : browserAudioDevices(),
     invoke
       ? operationWithTimeout(
         () => dualTrackStatus(),

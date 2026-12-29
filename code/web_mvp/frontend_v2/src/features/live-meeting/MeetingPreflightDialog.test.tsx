@@ -151,9 +151,9 @@ describe("MeetingPreflightDialog", () => {
 
   it("keeps mic-only start available when the display API is missing", async () => {
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
-    expect(await screen.findByRole("button", { name: "麦克风 + 会议声音" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "麦克风 + 电脑声音" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "仅麦克风" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText(/当前浏览器不支持共享会议声音/)).toBeVisible();
+    expect(screen.getByText(/当前浏览器不支持共享电脑声音/)).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: "检查麦克风" })).toBeEnabled());
   });
 
@@ -162,7 +162,7 @@ describe("MeetingPreflightDialog", () => {
     Object.assign(navigator.mediaDevices, { getDisplayMedia: share });
     const onStart = vi.fn();
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
-    fireEvent.click(screen.getByRole("button", { name: "麦克风 + 会议声音" }));
+    fireEvent.click(screen.getByRole("button", { name: "麦克风 + 电脑声音" }));
     fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
     const submit = screen.getByRole("button", { name: "开始会议" });
     await waitFor(() => expect(submit).toBeEnabled());
@@ -177,6 +177,122 @@ describe("MeetingPreflightDialog", () => {
     fireEvent.click(submit);
     await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
     expect(share).toHaveBeenCalledOnce();
+  });
+
+  function setupDisplay() {
+    const track = () => Object.assign(new EventTarget(), { stop: vi.fn(), readyState: "live" });
+    const video = track();
+    const audio = track();
+    const display = { getAudioTracks: () => [audio], getVideoTracks: () => [video], getTracks: () => [audio, video] };
+    const share = vi.fn().mockResolvedValue(display);
+    Object.assign(navigator.mediaDevices, { getDisplayMedia: share });
+    return { display, video, audio, share };
+  }
+
+  async function dualPreview() {
+    const display = setupDisplay();
+    const mic = { label: "授权后的实际耳麦", readyState: "live", stop: vi.fn(), getSettings: () => ({ deviceId: "mic-1" }) };
+    const microphone = { getTracks: () => [mic], getAudioTracks: () => [mic] };
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockResolvedValueOnce(microphone as unknown as MediaStream);
+    const levels = { display: 0.05, mic: 0 };
+    vi.stubGlobal("AudioContext", class {
+      state = "running";
+      close = async () => {};
+      createAnalyser() { return {}; }
+      createMediaStreamSource(source: unknown) {
+        return { connect(analyser: AnalyserNode) {
+          analyser.getFloatTimeDomainData = (samples) => { samples.fill(source === microphone ? levels.mic : levels.display); };
+        } };
+      }
+    });
+    const onStart = vi.fn();
+    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
+    await screen.findByText("本地中文实时识别可用");
+    vi.mocked(navigator.mediaDevices.enumerateDevices).mockResolvedValueOnce([
+      { kind: "audioinput", deviceId: "mic-1", label: "默认输入" },
+      { kind: "audioinput", deviceId: "mic-2", label: "外接话筒" },
+    ] as MediaDeviceInfo[]);
+    fireEvent.click(screen.getByRole("button", { name: "麦克风 + 电脑声音" }));
+    fireEvent.click(screen.getByRole("button", { name: "共享并检查" }));
+    await screen.findByRole("button", { name: "停止检查" });
+    return { ...display, mic, levels, onStart };
+  }
+
+  it("checks the microphone independently of loud computer audio, without gating start", async () => {
+    const { levels, share, onStart } = await dualPreview();
+    expect(screen.getByText(/麦克风暂无声音.*说句话/)).toBeVisible();
+    expect(screen.queryByText(/开始会议将沿用/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    const start = screen.getByRole("button", { name: "开始会议" });
+    expect(start).toBeEnabled();
+    levels.mic = 0.0005;
+    expect(await screen.findByText(/麦克风声音过低/)).toBeVisible();
+    levels.mic = 0.04;
+    expect(await screen.findByText(/已收到麦克风和电脑声音/)).toBeVisible();
+    fireEvent.click(start);
+    await waitFor(() => expect(onStart).toHaveBeenCalledOnce());
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
+    expect(share).toHaveBeenCalledOnce();
+  });
+
+  it("shows the granted track label and refreshes devices without reacquiring either stream", async () => {
+    const { audio, video, mic, share, onStart } = await dualPreview();
+    const device = screen.getByRole("combobox", { name: "输入设备" });
+    expect(device).toHaveDisplayValue("授权后的实际耳麦");
+    await screen.findByRole("option", { name: "外接话筒" });
+    fireEvent.change(device, { target: { value: "mic-2" } });
+    for (const track of [audio, video, mic]) expect(track.stop).toHaveBeenCalledOnce();
+    expect(device).toHaveDisplayValue("外接话筒");
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
+    expect(share).toHaveBeenCalledOnce();
+    expect(onStart).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "共享并检查" }));
+    await screen.findByRole("button", { name: "停止检查" });
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenLastCalledWith(expect.objectContaining({
+      audio: expect.objectContaining({ deviceId: { exact: "mic-2" } }),
+    }));
+  });
+
+  it("previews just the shared source and transfers the same grant without opening a microphone", async () => {
+    const { display, video, audio, share } = setupDisplay();
+    const onStart = vi.fn(async (preparation, _, capture) => {
+      expect(preparation).toMatchObject({ inputSource: "microphone", inputDeviceId: null, inputDeviceName: "电脑声音" });
+      expect(capture.take()).toEqual({ microphone: null, display });
+    });
+    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
+    fireEvent.click(screen.getByRole("button", { name: "仅电脑声音" }));
+    expect(screen.queryByRole("button", { name: "检查麦克风" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "共享并检查" }));
+    expect(await screen.findByText(/已收到电脑声音/)).toBeVisible();
+    expect(onStart).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    const start = screen.getByRole("button", { name: "开始会议" });
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+    await waitFor(() => expect(onStart).toHaveBeenCalledOnce());
+    expect(share).toHaveBeenCalledOnce();
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(video.stop).not.toHaveBeenCalled();
+    expect(audio.stop).not.toHaveBeenCalled();
+  });
+
+  it.each(["switch", "stop", "ended", "close"] as const)("releases the preview on %s without creating a meeting", async (action) => {
+    const { audio, video } = setupDisplay();
+    const onStart = vi.fn();
+    FakeProbeAudioContext.sampleValue = 0;
+    const view = render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
+    await screen.findByText("本地中文实时识别可用");
+    fireEvent.click(screen.getByRole("button", { name: "麦克风 + 电脑声音" }));
+    fireEvent.click(screen.getByRole("button", { name: "共享并检查" }));
+    expect(await screen.findByText(/暂未检测到电脑声音/)).toBeVisible();
+    expect(screen.getAllByText("安静")).toHaveLength(2);
+    if (action === "ended") {
+      act(() => { audio.dispatchEvent(new Event("ended")); });
+      expect(screen.getByText(/共享已停止/)).toBeVisible();
+    } else if (action === "close") view.unmount();
+    else fireEvent.click(screen.getByRole("button", { name: action === "switch" ? "仅麦克风" : "停止检查" }));
+    for (const stop of [stopTrack, video.stop, audio.stop]) expect(stop).toHaveBeenCalledOnce();
+    expect(onStart).not.toHaveBeenCalled();
   });
 
   it("collects consent, device and a trimmed optional name before start", async () => {

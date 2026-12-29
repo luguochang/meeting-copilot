@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { recoveryErrorMessage, recoveryReason, type RecoveryJob, type RecoveryRange, type RecoverySnapshot, type TranscriptRecoveryApi } from "../../api/transcriptRecovery";
+import { audioTrackLabel } from "./audioLabels";
 import "./recoveryPanel.css";
 
 const statusLabels: Record<RecoveryJob["status"], string> = {
@@ -12,20 +13,22 @@ function time(milliseconds: number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 function rangeLabel(range: RecoveryRange) { return `${time(range.startMs)}–${time(range.endMs)}`; }
-function trackLabel(track: RecoveryJob["track"]) { return track === "microphone" ? "麦克风" : "会议声音"; }
 function rangeKey(range: RecoveryRange) { return `${range.startSample}:${range.endSample}:${range.coverageDigest}`; }
 function pending(job: RecoveryJob) { return ["queued", "waiting_resources", "running"].includes(job.status) || job.executionActive; }
 interface CandidateDraft { text: string; candidateVersion: number }
 
-export function RecoveryPanel({ api, meetingId, onMerged }: {
-  api: TranscriptRecoveryApi; meetingId: string; onMerged?(): Promise<void> | void;
-}) {
-  return <MeetingRecoveryPanel key={meetingId} api={api} meetingId={meetingId} onMerged={onMerged} />;
+interface RecoveryPanelProps {
+  api: TranscriptRecoveryApi;
+  meetingId: string;
+  separateSystemAudio?: boolean;
+  onMerged?(): Promise<void> | void;
 }
 
-function MeetingRecoveryPanel({ api, meetingId, onMerged }: {
-  api: TranscriptRecoveryApi; meetingId: string; onMerged?(): Promise<void> | void;
-}) {
+export function RecoveryPanel(props: RecoveryPanelProps) {
+  return <MeetingRecoveryPanel key={props.meetingId} {...props} />;
+}
+
+function MeetingRecoveryPanel({ api, meetingId, onMerged, separateSystemAudio }: RecoveryPanelProps) {
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<RecoverySnapshot | null>(null);
   const [sourceKey, setSourceKey] = useState("");
@@ -69,6 +72,9 @@ function MeetingRecoveryPanel({ api, meetingId, onMerged }: {
   }, [busy, loading, needsPolling, open, refresh]);
 
   const sources = snapshot?.sources ?? [];
+  const hasSystemTrack = separateSystemAudio || [sources, snapshot?.unavailableSources, snapshot?.jobs]
+    .some((items) => items?.some((item) => item.track === "system_audio"));
+  const trackLabel = (track: RecoveryJob["track"]) => audioTrackLabel(track, hasSystemTrack);
   const source = sourceKey ? sources.find((item) => `${item.track}:${item.epoch}` === sourceKey) : sources[0];
   const range = selectedRangeKey ? source?.uncoveredRanges.find((item) => rangeKey(item) === selectedRangeKey) : source?.uncoveredRanges[0];
   const selected = snapshot?.jobs.find((job) => job.id === selectedId) ?? null;

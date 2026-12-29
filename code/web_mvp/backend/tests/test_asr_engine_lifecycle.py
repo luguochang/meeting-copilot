@@ -95,6 +95,7 @@ def test_web_runtime_lazy_even_with_pi_prewarm_flag(tmp_path, monkeypatch):
     with TestClient(application.create_runtime_app()) as client:
         state = client.get("/providers/asr/engine").json()
         assert state["requested_engine"] == SHERPA
+        assert state["browser_dual_track"] is True
         assert not state["process_running"] and state["pid"] is None
         assert not client.app.state.pi_coach_prewarm["attempted"]
         assert client.get("/providers/asr/runtime").json()["lazy_loading"]

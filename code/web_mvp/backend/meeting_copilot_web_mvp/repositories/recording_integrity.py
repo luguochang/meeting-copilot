@@ -8,6 +8,14 @@ from collections import defaultdict
 import json
 
 
+def longest_track_duration_ms(rows):
+    """Resume epochs extend a track. Parallel tracks cover the same meeting time."""
+    durations = defaultdict(int)
+    for row in rows:
+        durations[row["track"]] += max(0, int(row["duration_ms"] or 0))
+    return max(durations.values(), default=0)
+
+
 def checked_capture(recording, receipt, aggregate):
     if receipt is None:
         return recording

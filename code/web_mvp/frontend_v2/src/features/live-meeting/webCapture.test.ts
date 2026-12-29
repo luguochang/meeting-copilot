@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { withWebCapture } from "./webCapture";
+import { acquireWebInputs, withWebCapture } from "./webCapture";
 
 function inputs() {
   const mic = { stop: vi.fn(), readyState: "live" };
@@ -32,6 +32,26 @@ it("keeps the activation and transfers both inputs once without another micropho
   expect(devices.getUserMedia.mock.calls[0][0].audio.deviceId).toEqual({ exact: "usb" });
   expect(video.enabled).toBe(false);
   for (const track of [mic, shared, video]) expect(track.stop).not.toHaveBeenCalled();
+});
+
+it("never asks for microphone permission for computer-only direct start", async () => {
+  const { devices, controller, display } = inputs();
+  const taken = vi.fn();
+  await withWebCapture("usb", controller.signal, async capture => { taken(capture.take()); }, "meeting_audio");
+  expect(taken).toHaveBeenCalledWith({ display, microphone: null });
+  expect(devices.getUserMedia).not.toHaveBeenCalled();
+});
+
+it("rejects ended preview tracks before creation without a second chooser or mic fallback", async () => {
+  const { controller, devices, video, shared } = inputs();
+  const pair = await acquireWebInputs(null, controller.signal, "meeting_audio");
+  shared.readyState = "ended";
+  const start = vi.fn();
+  await expect(withWebCapture(null, controller.signal, start, "meeting_audio", pair)).rejects.toThrow("共享已停止");
+  expect(start).not.toHaveBeenCalled();
+  expect(devices.getDisplayMedia).toHaveBeenCalledOnce();
+  expect(devices.getUserMedia).not.toHaveBeenCalled();
+  expect(video.stop).toHaveBeenCalledOnce();
 });
 
 it("releases both sources when preparation fails before capture handoff", async () => {

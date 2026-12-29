@@ -10,6 +10,7 @@ export type EngineAction = "status" | "prepare" | "release" | AsrEngine;
 
 export interface EngineSnapshot {
   legacyFunasrVisible: boolean;
+  browserDualTrack?: boolean;
   requested: AsrEngine;
   actual: AsrEngine | null;
   pending: AsrEngine | null;
@@ -37,6 +38,7 @@ function parseSnapshot(body: Record<string, unknown>): EngineSnapshot {
   }
   return {
     requested,
+    browserDualTrack: body.browser_dual_track === true,
     legacyFunasrVisible: body.legacy_funasr_visible === true,
     actual: engineName(body.actual_engine),
     pending: engineName(body.pending_engine),

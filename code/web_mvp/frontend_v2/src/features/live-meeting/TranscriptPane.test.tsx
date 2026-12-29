@@ -37,6 +37,17 @@ const baseProps = {
   connection: "live",
 };
 
+it("labels overlapping live inputs by device and never attributes a single mixed recording to me", () => {
+  const local = { ...segment("a", 1, "周三开放。", 10, 900), sourceTrack: "microphone" as const };
+  const remote = { ...segment("b", 2, "周二检查。", 20, 700), sourceTrack: "system_audio" as const };
+  const view = render(<TranscriptPane {...baseProps} segments={[local, remote]} />);
+  expect(screen.getByText("麦克风")).toBeVisible();
+  expect(screen.getByText("电脑声音")).toBeVisible();
+  view.rerender(<TranscriptPane {...baseProps} segments={[local]} />);
+  expect(screen.queryByText("我")).toBeNull();
+  expect(screen.queryByText("麦克风")).toBeNull();
+});
+
 function meetingSpeaker(
   speakerId: string,
   speakerLabel: string,

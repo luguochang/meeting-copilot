@@ -64,7 +64,7 @@ it("opens all four v1.2 guide topics and closes with Escape", async () => {
   expect(dialog.getByText(/保存配置.*测试连接/)).toBeVisible();
   await user.click(contents.getByText("麦克风与双路收音"));
   expect(dialog.getByText(/戴耳机/)).toBeVisible();
-  expect(dialog.getByText(/麦克风 \+ 会议声音/)).toBeVisible();
+  expect(dialog.getByText(/麦克风 \+ 电脑声音/)).toBeVisible();
   expect(dialog.getByText(/腾讯会议.*Zoom/)).toBeVisible();
   await user.click(contents.getByText("实时副驾与划词解释"));
   expect(dialog.getByText(/会中建议与问答/)).toBeVisible();

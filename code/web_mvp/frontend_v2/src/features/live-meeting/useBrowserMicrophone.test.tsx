@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { useMeetingMicrophone } from "./useMeetingMicrophone";
 import { useBrowserMicrophone } from "./useBrowserMicrophone";
 
 class FakeTrack extends EventTarget {
@@ -22,14 +23,15 @@ class FakeNode {
 class FakeScriptProcessor extends FakeNode {
   onaudioprocess: ((event: AudioProcessingEvent) => void) | null = null;
 
-  emit(samples: Float32Array) {
+  emit(samples: Float32Array, desktop?: Float32Array) {
     this.onaudioprocess?.({
-      inputBuffer: { getChannelData: () => samples },
+      inputBuffer: { numberOfChannels: desktop ? 2 : 1, getChannelData: (i: number) => i === 1 ? desktop : samples },
     } as unknown as AudioProcessingEvent);
   }
 }
 
 class FakeAudioContext {
+  static instances: FakeAudioContext[] = [];
   static latest: FakeAudioContext | null = null;
   static resumeImplementation: (() => Promise<void>) | null = null;
   static workletImplementation: (() => Promise<void>) | null = null;
@@ -46,9 +48,11 @@ class FakeAudioContext {
   close = vi.fn().mockResolvedValue(undefined);
   createMediaStreamSource = vi.fn(() => this.source as unknown as MediaStreamAudioSourceNode);
   createScriptProcessor = vi.fn(() => this.processor as unknown as ScriptProcessorNode);
+  createChannelMerger = vi.fn(() => new FakeNode());
   createGain = vi.fn(() => this.gain as unknown as GainNode);
 
   constructor() {
+    FakeAudioContext.instances.push(this);
     FakeAudioContext.latest = this;
   }
 }
@@ -58,6 +62,7 @@ class FakeWebSocket {
   static readonly OPEN = 1;
   static readonly CLOSING = 2;
   static readonly CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
   static latest: FakeWebSocket | null = null;
 
   readonly url: string;
@@ -72,6 +77,7 @@ class FakeWebSocket {
 
   constructor(url: string | URL) {
     this.url = String(url);
+    FakeWebSocket.instances.push(this);
     FakeWebSocket.latest = this;
   }
 
@@ -114,6 +120,7 @@ describe("useBrowserMicrophone", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    FakeAudioContext.instances.length = FakeWebSocket.instances.length = 0;
     FakeAudioContext.latest = null;
     FakeAudioContext.resumeImplementation = null;
     FakeAudioContext.workletImplementation = null;
@@ -439,6 +446,147 @@ describe("useBrowserMicrophone", () => {
     expect(result.current.state.phase).toBe("error");
   });
 
+  it("records only shared audio without requesting a mic and drains the final PCM on share loss", async () => {
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const display = new FakeMediaStream();
+    const webCapture = { take: () => ({ microphone: null, display: display as unknown as MediaStream }) };
+    const socket = await startAndOpen(() => result.current.start("rec_desktop", { webCapture }));
+    expect(result.current.state.webAudioMode).toBe("meeting_audio");
+    expect(result.current.state.statusMessage).not.toContain("麦克风");
+    const context = FakeAudioContext.latest!;
+    expect(context.createMediaStreamSource).toHaveBeenCalledExactlyOnceWith(display);
+    act(() => {
+      socket.message({ event_type: "asr_ready", ready: true });
+      context.processor.emit(new Float32Array(2000).fill(0.12));
+    });
+    expect(result.current.state.inputLevel).toBeGreaterThan(0);
+    act(() => { display.track.dispatchEvent(new Event("ended")); });
+    expect(socket.send.mock.calls.map(([frame]) => frame instanceof ArrayBuffer ? frame.byteLength : frame))
+      .toEqual([1600 * 4, 400 * 4, "END"]);
+    await act(async () => socket.message({
+      event_type: "end_of_stream", recording_saved: true, audio_status: "saved",
+      received_samples: 2000, persisted_samples: 2000,
+    }));
+    expect(result.current.state).toMatchObject({
+      phase: "error", captureInterrupted: true, recordingWarning: null, confirmedDurationMs: 125,
+    });
+    expect(result.current.state.error).toContain("重新共享电脑声音");
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(display.track.stop).toHaveBeenCalledOnce();
+    expect(context.close).toHaveBeenCalledOnce();
+  });
+
+  it("closes a computer-only grant on startup failure without retrying or blaming microphone permissions", async () => {
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const display = new FakeMediaStream();
+    const webCapture = { take: () => ({ microphone: null, display: display as unknown as MediaStream }) };
+    FakeAudioContext.resumeImplementation = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+    await act(async () => {
+      await expect(result.current.start("rec_resume_error", { webCapture })).rejects.toThrow("denied");
+    });
+    expect(result.current.state.error).toContain("共享声音启动失败");
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(display.track.stop).toHaveBeenCalledOnce();
+    expect(FakeAudioContext.latest!.close).toHaveBeenCalledOnce();
+    expect(FakeWebSocket.latest).toBeNull();
+  });
+
+  it("keeps computer-only mode across a websocket reconnect without ever asking for the mic", async () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const display = new FakeMediaStream();
+    const webCapture = { take: () => ({ microphone: null, display: display as unknown as MediaStream }) };
+    const first = await startAndOpen(() => result.current.start("rec_reconnect", { webCapture }));
+    act(() => first.close());
+    act(() => vi.advanceTimersByTime(500));
+    const next = FakeWebSocket.latest!;
+    expect(next).not.toBe(first);
+    act(() => {
+      next.open();
+      next.message({ event_type: "asr_ready", ready: true });
+      FakeAudioContext.latest!.processor.emit(new Float32Array(1600).fill(0.15));
+    });
+    expect(next.send).toHaveBeenCalledWith(expect.any(ArrayBuffer));
+    expect(result.current.state).toMatchObject({ phase: "recording", webAudioMode: "meeting_audio" });
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(display.track.stop).not.toHaveBeenCalled();
+  });
+
+  it("sends overlapping browser voices to their own sessions without doubling the timeline", async () => {
+    const { result } = renderHook(() => useMeetingMicrophone({}));
+    const display = new FakeMediaStream();
+    const webCapture = { take: vi.fn(() => ({
+      microphone: stream as unknown as MediaStream, display: display as unknown as MediaStream,
+    })) };
+    let startup!: Promise<void>;
+    act(() => { startup = result.current.start("rec_parallel", { webCapture, inputSource: "dual_track" }); });
+    const outcome = startup.catch((error: unknown) => error);
+    await flushMicrotasks();
+    const sockets = FakeWebSocket.instances;
+    expect(sockets.map(s => new URL(s.url).searchParams.get("audio_source"))).toEqual(["browser_live_mic", "system_audio"]);
+    act(() => sockets.forEach(socket => socket.open()));
+    await act(async () => { expect(await outcome).toBeUndefined(); });
+    expect(webCapture.take).toHaveBeenCalledOnce();
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    act(() => sockets.forEach((socket, i) => {
+      socket.message({ event_type: "asr_ready", ready: true });
+      FakeAudioContext.instances[i].processor.emit(new Float32Array(1600).fill(i ? 0.17 : 0.02));
+    }));
+    expect(result.current.state.webAudioMode).toBe("mic_and_meeting_audio");
+    sockets.forEach((socket, i) => {
+      const frames = socket.send.mock.calls.filter(([frame]) => frame instanceof ArrayBuffer);
+      expect(frames).toHaveLength(1);
+      expect(new Float32Array(frames[0][0])[0]).toBeCloseTo(i ? 0.17 : 0.02);
+    });
+    act(() => result.current.togglePause());
+    expect(result.current.state.phase).toBe("paused");
+    act(() => result.current.togglePause());
+    act(() => { display.track.dispatchEvent(new Event("ended")); });
+    expect(stream.track.stop).not.toHaveBeenCalled();
+    expect(result.current.state.phase).toBe("recording");
+    expect(result.current.state.shareEnded).toBe(true);
+    act(() => { sockets[1].message({ event_type: "end_of_stream" }); });
+    await flushMicrotasks();
+    expect(result.current.state.phase).toBe("recording");
+    let stop!: Promise<void>;
+    act(() => { stop = result.current.end(); });
+    act(() => { sockets[0].message({ event_type: "end_of_stream" }); });
+    await act(async () => { await stop; });
+    expect(stream.track.stop).toHaveBeenCalledOnce();
+    expect(display.track.stop).toHaveBeenCalledOnce();
+    for (const socket of sockets) expect(socket.send).toHaveBeenLastCalledWith("END");
+  });
+
+  it("keeps quiet local speech intelligible over sustained sharing and restores the desktop between turns", async () => {
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const display = new FakeMediaStream();
+    const webCapture = { take: () => ({
+      microphone: stream as unknown as MediaStream, display: display as unknown as MediaStream,
+    }) };
+    const socket = await startAndOpen(() => result.current.start("rec_two_voices", { webCapture }));
+    act(() => socket.message({ event_type: "asr_ready", ready: true }));
+    const context = FakeAudioContext.latest!;
+    const play = (mic: number, pc: number) => act(() => {
+      const local = Float32Array.from({ length: 1600 }, (_, i) => mic * Math.sin(i * Math.PI / 16));
+      const shared = Float32Array.from({ length: 1600 }, (_, i) => pc * Math.sin(i * Math.PI / 8));
+      context.processor.emit(local, shared);
+    });
+    const lastFrame = () => new Float32Array(socket.send.mock.calls.filter(([data]) => data instanceof ArrayBuffer).at(-1)![0]);
+    const amplitude = (samples: Float32Array, divisor: number) =>
+      Math.abs(samples.reduce((sum, value, i) => sum + value * Math.sin(i * Math.PI / divisor), 0)) / 800;
+    play(0, 0.18);
+    expect(amplitude(lastFrame(), 8)).toBeCloseTo(0.18, 2);
+    for (let n = 0; n < 5; n++) play(0.02, 0.18);
+    expect(amplitude(lastFrame(), 16)).toBeGreaterThan(0.06);
+    expect(amplitude(lastFrame(), 8)).toBeGreaterThan(0.005);
+    expect(amplitude(lastFrame(), 16)).toBeGreaterThan(2 * amplitude(lastFrame(), 8));
+    for (let n = 0; n < 10; n++) play(0, 0.18);
+    expect(amplitude(lastFrame(), 8)).toBeCloseTo(0.18, 2);
+    play(1, 1);
+    expect(lastFrame().every(v => Math.abs(v) <= 1)).toBe(true);
+    expect(socket.send.mock.calls.filter(([data]) => data instanceof ArrayBuffer)).toHaveLength(17);
+  });
+
   it.each(["microphone", "display"])("retains the other input when %s ends, flushes on last loss", async (first) => {
     const { result } = renderHook(() => useBrowserMicrophone());
     const display = new FakeMediaStream();
@@ -446,12 +594,14 @@ describe("useBrowserMicrophone", () => {
       microphone: stream as unknown as MediaStream, display: display as unknown as MediaStream,
     }) };
     const socket = await startAndOpen(() => result.current.start("rec_lost", { webCapture }));
+    expect(result.current.state.webAudioMode).toBe("mic_and_meeting_audio");
     act(() => socket.message({ event_type: "asr_ready", ready: true }));
     const micFirst = first === "microphone";
     const [lost, live] = micFirst ? [stream, display] : [display, stream];
     act(() => { lost.track.dispatchEvent(new Event("ended")); });
     expect(result.current.state.micEnded).toBe(micFirst);
     expect(result.current.state.shareEnded).toBe(!micFirst);
+    expect(result.current.state.webAudioMode).toBe(micFirst ? "meeting_audio" : "microphone");
     expect(result.current.state.phase).toBe("recording");
     expect(live.track.stop).not.toHaveBeenCalled();
     act(() => FakeAudioContext.latest!.processor.emit(new Float32Array(9_600).fill(0.3)));

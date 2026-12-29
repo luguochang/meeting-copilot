@@ -246,11 +246,13 @@ class WsSession(
         self.segment_voiced_ms = 0.0
         self.segment_speech_start_ms: int | None = None
         self.segment_speech_start_offset_bytes: int | None = None
-        self.endpoint_committed_source_text = str(
-            self.accumulated_finals[-1].get("source_snapshot_text") if self.accumulated_finals else ""
-        )
+        # Browser dual capture uses the sum of this track's previous WAV epochs
+        # at commit. Its sibling's last final must not advance this VAD clock.
+        dual = getattr(getattr(self.websocket, "state", None), "browser_dual_track", False)
+        history = [] if dual else self.accumulated_finals
+        self.endpoint_committed_source_text = str(history[-1].get("source_snapshot_text") if history else "")
         self.endpoint_committed_end_ms = max(
-            [int(event.get("end_ms") or 0) for event in self.accumulated_finals],
+            [int(event.get("end_ms") or 0) for event in history],
             default=0,
         )
         self.stream_elapsed_ms = float(self.endpoint_committed_end_ms)

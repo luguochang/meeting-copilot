@@ -25,6 +25,7 @@ def _seed_ready_track(
     source_type: str,
     value: float,
     started_at_ms: int,
+    sample_count: int | None = None,
 ) -> dict:
     persistence = app.state.v2_persistence
     lease_owner = f"capture-{track_id}"
@@ -66,8 +67,16 @@ def _seed_ready_track(
         started_at_ms=started_at_ms,
         on_chunk_committed=commit_chunk,
     )
-    writer.write_float32_pcm(_float32_payload(1_600, value))
+    writer.write_float32_pcm(_float32_payload(1_600 if sample_count is None else sample_count, value))
     metadata = writer.close()
+    return _finish_track(persistence, meeting_id, track_id, lease_owner, metadata, started_at_ms, sample_count)
+
+
+def _finish_track(persistence, meeting_id, track_id, lease_owner, metadata, started_at_ms, sample_count):
+    # Legacy fixtures predate stream receipts. Only new sample-count cases supply one.
+    receipt = None if sample_count is None else {
+        "base_samples": 0, "received_samples": sample_count, "persisted_samples": sample_count, "gaps": [],
+    }
     persistence.seal_recording_and_enqueue_export(
         meeting_id=meeting_id,
         track=track_id,
@@ -75,6 +84,7 @@ def _seed_ready_track(
         lease_owner=lease_owner,
         output_relative_path=str(metadata["relative_path"]),
         expected_journal_sha256=str(metadata["journal_sha256"]),
+        capture_receipt=receipt,
         interrupted=False,
         now_ms=started_at_ms + 20,
     )
@@ -100,6 +110,55 @@ def dual_track_app(tmp_path: Path) -> Iterator[tuple[TestClient, object]]:
     app = create_app(data_dir=tmp_path)
     with TestClient(app) as client:
         yield client, app
+
+
+@pytest.mark.parametrize("mic_ms,system_ms", [(8_000, 8_000), (5_000, 8_000), (8_000, 4_500)])
+def test_parallel_audio_duration_on_snapshot_end_playback_and_history(dual_track_app, tmp_path, mic_ms, system_ms):
+    client, app = dual_track_app
+    meeting_id = "parallel-duration"
+    app.state.v2_persistence.create_meeting(meeting_id=meeting_id, title="双轨时长", now_ms=1_000)
+    for track, source, duration in [
+        ("microphone", "browser_live_mic", mic_ms),
+        ("system_audio", "macos_system_audio", system_ms),
+    ]:
+        _seed_ready_track(
+            app, data_dir=tmp_path, meeting_id=meeting_id, track_id=track, source_type=source,
+            value=0.1, started_at_ms=10_000, sample_count=duration * 16,
+        )
+    url = f"/v2/meetings/{meeting_id}"
+    before = client.get(f"{url}/snapshot").json()
+    ended = client.post(f"{url}/end", json={"action": "end_and_review"}).json()["snapshot"]
+    after = client.get(f"{url}/snapshot").json()
+    detail = client.get(f"{url}/audio").json()
+    history = client.get("/v2/meetings").json()["meetings"][0]
+    assert ended["runtime"]["phase"] == after["runtime"]["phase"] == "ended"
+    audio = [before["audio"], ended["audio"], after["audio"], detail]
+    assert [row["confirmed_duration_ms"] for row in audio] == [8_000] * 4
+    assert [row["duration_ms"] for row in audio] + [history["audio_duration_ms"]] == [8_000] * 5
+    assert {row["track_id"]: row["duration_ms"] for row in detail["track_states"]} == {
+        "microphone": mic_ms, "system_audio": system_ms,
+    }
+    assert after["audio"]["file_size_bytes"] == (mic_ms + system_ms) * 32
+
+
+@pytest.mark.parametrize("system_ms,expected", [(None, 8_000), (7_500, 8_000), (9_000, 9_000)])
+def test_chunk_only_duration_sums_resumed_epochs_per_track(dual_track_app, system_ms, expected):
+    client, app = dual_track_app
+    meeting_id = "legacy-chunk-duration"
+    parts = [("microphone", 0, 3_000), ("microphone", 1, 5_000)]
+    if system_ms:
+        parts.append(("system_audio", 0, system_ms))
+    for track, epoch, duration in parts:
+        app.state.v2_persistence.record_audio_chunk(
+            meeting_id=meeting_id, track=track, epoch=epoch, chunk_seq=0,
+            relative_path=f"audio_assets/{meeting_id}/{track}/{epoch}.pcm", sha256="a" * 64,
+            sample_rate_hz=16_000, sample_count=duration * 16, duration_ms=duration,
+            file_size_bytes=duration * 32, now_ms=10_000,
+        )
+    url = f"/v2/meetings/{meeting_id}"
+    assert client.get(f"{url}/audio").json()["duration_ms"] == expected
+    assert client.get(f"{url}/snapshot").json()["audio"]["duration_ms"] == expected
+    assert client.get("/v2/meetings").json()["meetings"][0]["audio_duration_ms"] == expected
 
 
 def test_dual_track_writer_uses_independent_owned_paths_and_stable_timeline(tmp_path: Path):

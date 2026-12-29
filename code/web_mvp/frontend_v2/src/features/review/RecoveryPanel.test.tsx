@@ -17,6 +17,18 @@ it("does not read or start any task until opened, then read alone creates nothin
   await screen.findByRole("button", { name: "开始本地补识别" });
   expect(api.create).not.toHaveBeenCalled(); expect(api.retry).not.toHaveBeenCalled(); expect(api.merge).not.toHaveBeenCalled();
 });
+it("uses a neutral single-track label without changing the recovery track identifier", async () => {
+  const snapshot = recoverySnapshot({ jobs: [recoveryJob({ track: "microphone" })] });
+  snapshot.sources[0].track = "microphone";
+  const { api } = await open(recoveryApi(snapshot));
+  expect(screen.getByRole("option", { name: /会议录音.*批次 2/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /会议录音.*候选已生成/ })).toBeVisible();
+  expect(screen.queryByText(/麦克风/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "开始本地补识别" }));
+  expect(api.create).toHaveBeenCalledWith("meeting-recovery", expect.objectContaining({
+    track: "microphone", epoch: 2,
+  }), expect.any(AbortSignal));
+});
 it("creates the selected track, epoch, exact samples and source digest only", async () => {
   const { api } = await open();
   await userEvent.click(screen.getByRole("button", { name: "开始本地补识别" }));

@@ -1,7 +1,17 @@
-import type { AudioTrackId } from "../../api/schema";
+import type { MeetingAudioWithTracks } from "../../api/schema";
+import type { MeetingViewState } from "../../domain/events";
 
-export function audioTrackLabel(trackId: AudioTrackId): string {
-  return trackId === "microphone" ? "我的麦克风" : "会议声音";
+// Only label individual sources when the recording actually contains separate tracks.
+export function hasSeparateSystemAudio({ audio, audioDetail }: MeetingViewState): boolean {
+  const detail: Partial<MeetingAudioWithTracks> | null = audioDetail;
+  return Boolean(audio.tracks.includes("system_audio") || detail?.tracks?.includes("system_audio")
+    || detail?.expectedTracks?.includes("system_audio")
+    || detail?.trackStates?.some((track) => track.trackId === "system_audio"));
+}
+
+export function audioTrackLabel(trackId: string, separateSystemAudio: boolean): string {
+  if (trackId === "system_audio") return "会议声音";
+  return trackId === "microphone" && separateSystemAudio ? "我的麦克风" : "会议录音";
 }
 
 export function audioTrackStatusLabel(status: string): string {

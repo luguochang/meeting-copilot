@@ -18,6 +18,7 @@ import {
   transcriptContent,
 } from "./reviewDocumentValues";
 import { type MinutesActions, minutesActions, mergeOpenQuestions } from "./minutesActions";
+import { hasSeparateSystemAudio } from "./audioLabels";
 
 function useDecisionsDraft(
   state: MeetingViewState, minutesActionData: MinutesActions, factsEditing: boolean, saveDocument: SaveDocument,
@@ -188,16 +189,19 @@ function useTranscriptDisplay(
     () => new Map(transcriptEditor.draft.map((item) => [item.segmentId, item])),
     [transcriptEditor.draft],
   );
+  const separateSystemAudio = useMemo(() => transcript.some((segment) => segment.sourceTrack === "system_audio"),
+    [transcript]) || hasSeparateSystemAudio(state);
   const displayTranscript = useMemo(() => transcript.map((segment) => {
     const override = transcriptEditor.isUserFinal ? transcriptOverrides.get(segment.segmentId) : undefined;
     return {
       ...segment,
+      sourceTrack: segment.sourceTrack === "microphone" && !separateSystemAudio ? null : segment.sourceTrack,
       normalizedText: override?.text ?? displayText(segment),
       speakerId: override?.speakerId ?? segment.speakerId ?? null,
       speakerLabel: override?.speakerLabel ?? segment.speakerLabel ?? null,
       speakerConfidence: override?.speakerConfidence ?? segment.speakerConfidence ?? null,
     };
-  }), [transcript, transcriptOverrides, transcriptEditor.isUserFinal]);
+  }), [transcript, transcriptOverrides, transcriptEditor.isUserFinal, separateSystemAudio]);
   const reviewSemanticParagraphs = transcriptEditor.isUserFinal ? [] : (state.semanticParagraphs ?? []);
   const reviewBasedOnOldTranscript = Boolean(
     state.documents?.minutes?.dirtyState === "stale" || ((state.documents?.minutes || state.minutes) &&

@@ -108,7 +108,8 @@ export function ReviewStatusHeader(model: HeaderProps) {
       {recoveryApi && (
         <div className={needsRecovery ? "review-recovery" : "review-recovery review-recovery--secondary"}
           hidden={!needsRecovery && activeTab !== "audio" && activeTab !== "transcript"}>
-          <RecoveryPanel key={state.meetingId} api={recoveryApi} meetingId={state.meetingId} onMerged={async () => {
+          <RecoveryPanel key={state.meetingId} api={recoveryApi} meetingId={state.meetingId}
+            separateSystemAudio={model.audio.separateSystemAudio} onMerged={async () => {
             await onReloadTranscript();
             await refreshAction();
           }} />

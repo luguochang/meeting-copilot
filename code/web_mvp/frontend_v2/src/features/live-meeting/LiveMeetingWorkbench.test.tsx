@@ -989,7 +989,7 @@ describe("LiveMeetingWorkbench", () => {
     fireEvent.click(await screen.findByRole("button", { name: "开始会议" }));
     const dialog = within(await screen.findByRole("dialog", { name: "准备开始会议" }));
     await dialog.findByText("本地中文实时识别可用");
-    fireEvent.click(dialog.getByRole("button", { name: "麦克风 + 会议声音" }));
+    fireEvent.click(dialog.getByRole("button", { name: "麦克风 + 电脑声音" }));
     const consent = dialog.getByLabelText<HTMLInputElement>("我已告知参会者并确认可以录音");
     if (!consent.checked) fireEvent.click(consent);
     fireEvent.click(dialog.getByRole("button", { name: "开始会议" }));
@@ -2341,6 +2341,24 @@ describe("LiveMeetingWorkbench", () => {
     expect(await screen.findByRole("button", { name: "立即恢复录音" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "结束并整理" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "直接结束并整理" })).toBeVisible();
+  });
+
+  it("restores computer-only sharing after interruption without a stale draft or a mic request", async () => {
+    const { api, transport } = dependencies();
+    const share = vi.fn();
+    Object.assign(navigator.mediaDevices, { getDisplayMedia: share });
+    const microphone = microphoneController({
+      phase: "error", captureInterrupted: true, captureMeetingId: "meeting-1",
+      webAudioMode: "meeting_audio", shareEnded: true, error: "电脑声音共享已停止",
+      activePartial: { segmentId: "unconfirmed", text: "停止共享前的临时文字", startedAtMs: 1, updatedAtMs: 2 },
+    });
+    render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport} microphoneController={microphone} />);
+    fireEvent.click(await screen.findByRole("button", { name: "立即恢复录音" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "准备开始会议" }));
+    expect(dialog.getByRole("button", { name: "仅电脑声音" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("停止共享前的临时文字")).not.toBeInTheDocument();
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(share).not.toHaveBeenCalled();
   });
 
   it("shows realtime meeting facts with strict candidate labels and persists confirm or dismiss actions", async () => {

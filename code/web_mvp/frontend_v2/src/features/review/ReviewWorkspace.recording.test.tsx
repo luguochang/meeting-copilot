@@ -78,6 +78,39 @@ function props(state: MeetingViewState, overrides: Partial<React.ComponentProps<
 }
 
 describe("ReviewWorkspace recording tracks", () => {
+  it("labels the single browser recording without guessing a microphone or speaker", async () => {
+    const recording = audio({
+      expectedTracks: ["microphone"], tracks: ["microphone"], trackStates: [audio().trackStates[0]],
+    });
+    const state = endedState(recording);
+    state.fullTranscriptState = "ready";
+    state.fullTranscript = [{
+      meetingId: state.meetingId, segmentId: "one", finalId: "final-1", transcriptSeq: 1,
+      text: "项目进度正常。", normalizedText: "项目进度正常。", sourceTrack: "microphone",
+      startedAtMs: 0, endedAtMs: 800, revision: 1, evidenceHash: "hash", createdAtMs: 100, updatedAtMs: 200,
+    }];
+    const user = userEvent.setup();
+    const view = render(<ReviewWorkspace {...props(state)} />);
+    await user.click(screen.getByRole("tab", { name: "录音" }));
+    expect(screen.getByRole("button", { name: "播放会议录音" })).toBeEnabled();
+    expect(screen.queryByText(/麦克风/)).not.toBeInTheDocument();
+    expect(view.container.querySelector("audio")).toHaveAttribute("src", "/mic.wav");
+    await user.click(screen.getByRole("tab", { name: "会议文字" }));
+    expect(screen.getByText("项目进度正常。")).toBeVisible();
+    expect(screen.queryByText("我")).not.toBeInTheDocument();
+    expect(state.fullTranscript[0].sourceTrack).toBe("microphone");
+
+    view.rerender(<ReviewWorkspace {...props({ ...state, audioDetail: audio() })} />);
+    expect(screen.getByText("我")).toBeVisible();
+    view.rerender(<ReviewWorkspace {...props({
+      ...state,
+      fullTranscript: [{ ...state.fullTranscript[0], speakerId: "first" }],
+      speakers: [{ meetingId: state.meetingId, speakerId: "first", speakerLabel: "小王",
+        ordinal: 1, labelSource: "user", createdAtMs: 100, updatedAtMs: 200 }],
+    })} />);
+    expect(screen.getByText("小王")).toBeVisible();
+  });
+
   it("shows zero-chunk setup failures as failures instead of pending assembly or saved audio", async () => {
     const failed = audio({
       status: "failed", overallStatus: "failed", assembled: false, playbackUrl: null,
