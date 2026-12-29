@@ -11,7 +11,6 @@ import {
   ArrowLeft,
   CalendarDays,
   CircleCheck,
-  Clock3,
   FileAudio,
   FileText,
   Lightbulb,
@@ -52,11 +51,15 @@ import type {
 import { segmentDomId } from "./domIds";
 import { AiWorkspace } from "./AiWorkspace";
 import { MeetingSplitPane } from "./MeetingSplitPane";
+import type { WebCapture } from "./webCapture";
 import { MeetingPreflightDialog } from "./MeetingPreflightDialog";
+import { useMeetingStartGuard } from "./useMeetingStartGuard";
+import { usePreflightKnowledge } from "./usePreflightKnowledge";
 import { captureHealthSummary, resolveMeetingSessionState, type MeetingSessionState } from "./meetingSessionState";
 import { TranscriptRecoveryStatus } from "./TranscriptRecoveryStatus";
 import { readTranscriptRecovery } from "./transcriptRecovery";
 import { TranscriptPane, type TranscriptSelection, type TranscriptSelectionAction } from "./TranscriptPane";
+import { RecordingBar } from "./RecordingBar";
 import { MeetingHistory } from "../history/MeetingHistory";
 import { ImportRecordingDialog } from "../history/ImportRecordingDialog";
 import { ImportedRecordingStatus } from "../history/ImportedRecordingStatus";
@@ -70,6 +73,7 @@ import {
 import { useMeetingMicrophone } from "./useMeetingMicrophone";
 
 interface LiveMeetingWorkbenchProps {
+  launchProject?: string;
   materialsApi?: MaterialsApi;
   initialAttachmentSource?: MeetingAttachmentSourceEvidence | null;
   onAttachmentSourceClosed?(): void;
@@ -203,6 +207,7 @@ export function LiveMeetingWorkbench({
   api,
   transport,
   asrBaseUrl = "",
+  launchProject,
   onCreateMeeting,
   onOpenMeeting,
   onBackToMeetings,
@@ -222,6 +227,7 @@ export function LiveMeetingWorkbench({
   const { state, actions, transportKind } = useMeetingProjection(meetingId, api, transport);
   const liveMicrophone = useMeetingMicrophone({ asrBaseUrl });
   const microphone = microphoneController ?? liveMicrophone;
+  const startGuard = useMeetingStartGuard(activeMeeting, microphone.state.phase);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [aiPanelCollapsed, setAiPanelCollapsed] = useState(false);
   const [sustainedWeakInput, setSustainedWeakInput] = useState(false);
@@ -243,8 +249,14 @@ export function LiveMeetingWorkbench({
   const startCheckPending = useRef(false);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const quickStart = useQuickStart();
-  const [preflightOpen, setPreflightOpen] = useState(false);
-  const [starting, setStarting] = useState(false);
+  const [preflightRequested, setPreflightOpen] = useState(
+    () => Boolean(launchProject && !meetingId && !startGuard.blocker && !readMaterialStartAttempt(null)),
+  );
+  const [startStage, setStartStage] = useState<"idle" | "preparing" | "opening">("idle");
+  const starting = startStage !== "idle";
+  // The live route mounts a different dialog. Do not probe the devices and
+  // storage again while the granted inputs are connecting to the first socket.
+  const preflightOpen = preflightRequested && !(meetingId && startStage === "opening");
   const [materialSet, setMaterialSet] = useState<MaterialSet | null>(null);
   const [restoredStart] = useState(() => readMaterialStartAttempt(meetingId));
   const startAttempt = useRef<MaterialStartAttempt | null>(restoredStart);
@@ -273,6 +285,7 @@ export function LiveMeetingWorkbench({
     return () => controller.abort();
   }, [meetingId, materialsApi, restoredStart]);
   const existingPreparedMeetingId = meetingId ?? (startRecovery === "ready" && startAttempt.current?.created ? startAttempt.current.meetingId : null);
+  const existingKnowledge = usePreflightKnowledge(knowledgeApi, existingPreparedMeetingId, preflightOpen);
   useEffect(() => {
     if (!preflightOpen || !existingPreparedMeetingId) return;
     const controller = new AbortController();
@@ -311,6 +324,7 @@ export function LiveMeetingWorkbench({
     || ((activeCaptureMeetingId === existingPreparedMeetingId || meetingId === existingPreparedMeetingId) && ["recording", "paused", "stopping"].includes(microphone.state.phase))
   ));
   const profilePreflightProps = {
+    existingKnowledge,
     initialLiveAnalysisProfile: existingPreparedMeetingId ? (profileMatches ? profileRead?.value : state.liveAnalysisProfile) ?? "legacy" : "participation" as LiveAnalysisProfile,
     initialCorrectionMode: (profileMatches ? profileRead?.correctionMode : undefined)
       ?? (existingPreparedMeetingId ? "local_and_llm" : "llm_only") as MeetingCorrectionMode,
@@ -320,7 +334,9 @@ export function LiveMeetingWorkbench({
     liveAnalysisProfileLocked,
     onRetryLiveAnalysisProfile: () => setProfileReload((value) => value + 1),
   };
-  const [transcriptSelection, setTranscriptSelection] = useState<TranscriptSelection | null>(null);
+  const [transcriptSelection, setTranscriptSelection] = useState<(TranscriptSelection & { meetingId: string }) | null>(null);
+  const [liveEvidence, setLiveEvidence] = useState<string | null>(null);
+  const savingSelection = useRef(false);
   const [askSelectionNonce, setAskSelectionNonce] = useState(0);
   const [askSelectionAction, setAskSelectionAction] = useState<TranscriptSelectionAction>("ask");
   const [preparationRefreshKey, setPreparationRefreshKey] = useState(0);
@@ -351,15 +367,19 @@ export function LiveMeetingWorkbench({
     setEvidenceReturnAvailable(false);
     setAiPanelCollapsed(false);
     setMobileMeetingView(panelFromHistory(meetingId));
+    setTranscriptSelection(null);
+    setLiveEvidence(null);
     window.addEventListener("popstate", restoreMeetingPanel);
     return () => window.removeEventListener("popstate", restoreMeetingPanel);
   }, [meetingId]);
 
   const focusEvidence = (segmentId: string) => {
+    setLiveEvidence(segmentId);
     setEvidenceReturnAvailable(true);
     setMobileMeetingView("transcript");
     window.requestAnimationFrame(() => {
-      const element = document.getElementById(segmentDomId(segmentId));
+      const anchor = document.getElementById(segmentDomId(segmentId));
+      const element = anchor?.closest<HTMLElement>(".transcript-segment") ?? anchor;
       if (!element) {
         setMessage("对应文字暂未加载");
         return;
@@ -371,7 +391,7 @@ export function LiveMeetingWorkbench({
     });
   };
 
-  const focusMeetingPanel = (view: MeetingPanel, pushHistory = false) => {
+  const focusMeetingPanel = (view: MeetingPanel, pushHistory = false, focusContainer = true) => {
     if (view === "coach") {
       setAiPanelCollapsed(false);
       setEvidenceReturnAvailable(false);
@@ -384,6 +404,7 @@ export function LiveMeetingWorkbench({
       }, "", window.location.href);
     }
     setMobileMeetingView(view);
+    if (!focusContainer) return;
     window.requestAnimationFrame(() => {
       document.getElementById(`meeting-mobile-panel-${view}`)?.focus({ preventScroll: true });
     });
@@ -421,39 +442,40 @@ export function LiveMeetingWorkbench({
     state.runtime.phase,
   ]);
 
-  const startMeeting = async (preparation: MeetingPreparationInput, knowledgeSelection?: MeetingKnowledgeSelection) => {
+  const startMeeting = async (preparation: MeetingPreparationInput, knowledgeSelection?: MeetingKnowledgeSelection, webCapture?: WebCapture) => {
     if (startRecovery === "reading" || startRecovery === "blocked") throw new Error(startRecoveryError || "正在核对上次会议准备，请稍候；不会重复新建会议。");
     if (liveAnalysisProfileLoading || liveAnalysisProfileError) throw new Error(liveAnalysisProfileError || "正在读取本场帮助方式，请稍候；不会重复新建会议。");
     if (liveAnalysisProfileLocked && preparation.liveAnalysisProfile !== profilePreflightProps.initialLiveAnalysisProfile) throw new Error("本场已开始采集或已有会议文字，不能切换帮助方式，请沿用本场设置。");
     if (liveAnalysisProfileLocked && preparation.correctionMode !== profilePreflightProps.initialCorrectionMode) throw new Error("本场已开始采集或已有会议文字，不能切换校对模式，请沿用本场设置。");
     if (startCheckPending.current) return;
     startCheckPending.current = true;
-    setStarting(true);
+    setStartStage("preparing");
     let plainAttempt: ReturnType<typeof beginAttempt> | undefined;
     let activeMeetingId: string | undefined | null;
     try {
+      if (!meetingId) startGuard.assertAvailable();
       await checkAsrCapturePreparation(preparation.correctionMode);
+      const recordedIds = meetingId ? undefined : await startGuard.checkBeforeCreate(api);
       if (!meetingId && !materialSet && !startAttempt.current && onCreateMeeting) {
-        plainAttempt = beginAttempt(["create", meetingStore(api), preparation.title?.trim(), preparation.inputSource], onCreateMeeting);
+        plainAttempt = beginAttempt(["create", meetingStore(api), preparation.title?.trim(), preparation.inputSource], onCreateMeeting, recordedIds);
       }
       activeMeetingId = startAttempt.current?.meetingId ?? meetingId ?? plainAttempt?.id ?? onCreateMeeting?.();
     } catch (error) {
       startCheckPending.current = false;
-      setStarting(false);
+      setStartStage("idle");
       throw error;
     }
     const createdFromList = meetingId === null && Boolean(activeMeetingId);
     if (!activeMeetingId) {
       setMessage("无法创建会议");
       startCheckPending.current = false;
-      setStarting(false);
+      setStartStage("idle");
       return;
     }
     let meetingCreated = false;
     const hasMaterials = Boolean(materialSet);
     if (materialSet && (!startAttempt.current || startAttempt.current.setId !== materialSet.id)) startAttempt.current = { meetingId: activeMeetingId, setId: materialSet.id, setRevision: materialSet.revision, key: crypto.randomUUID(), created: false, title: preparation.title ?? null, inputSource: preparation.inputSource };
     if (hasMaterials && startAttempt.current) persistMaterialStartAttempt(startAttempt.current);
-    setStarting(true);
     try {
       if (!startAttempt.current?.created) {
         if (hasMaterials && startAttempt.current) await api.createMeeting(activeMeetingId, startAttempt.current.title, startAttempt.current.inputSource, undefined, { materialSetId: startAttempt.current.setId, expectedMaterialSetRevision: startAttempt.current.setRevision, idempotencyKey: startAttempt.current.key });
@@ -468,16 +490,23 @@ export function LiveMeetingWorkbench({
       if (hasMaterials && materialsApi) setMaterialSet(await materialsApi.forMeeting(activeMeetingId));
       await api.saveMeetingPreparation(activeMeetingId, preparation);
       if (preparation.liveAnalysisProfile) setProfileRead({ meetingId: activeMeetingId, status: "ready", value: preparation.liveAnalysisProfile, correctionMode: preparation.correctionMode, error: "" });
-      if (knowledgeSelection) {
+      if (existingKnowledge) {
+        await existingKnowledge.save(activeMeetingId);
+      } else if (knowledgeSelection) {
         if (!knowledgeApi) throw new Error("当前无法保存所选资料范围，会议尚未开始。");
         await knowledgeApi.saveMeetingContext(activeMeetingId, knowledgeSelection);
       }
       setPreparationRefreshKey((current) => current + 1);
       await checkAsrCapturePreparation(preparation.correctionMode, activeMeetingId);
-      if (createdFromList) onOpenMeeting?.(activeMeetingId);
+      if (createdFromList) {
+        startGuard.assertAvailable();
+        setStartStage("opening");
+        onOpenMeeting?.(activeMeetingId);
+      }
       await microphone.start(activeMeetingId, {
         inputDeviceId: preparation.inputDeviceId,
         inputSource: preparation.inputSource,
+        ...(webCapture ? { webCapture } : {}),
       });
       plainAttempt?.finish();
       onMeetingStarted?.(activeMeetingId);
@@ -522,7 +551,7 @@ export function LiveMeetingWorkbench({
       throw new Error(captureError);
     } finally {
       startCheckPending.current = false;
-      setStarting(false);
+      setStartStage("idle");
     }
   };
 
@@ -571,13 +600,16 @@ export function LiveMeetingWorkbench({
   };
 
   if (!meetingId) {
+    const startDisabled = Boolean(startGuard.blocker) || startRecovery === "reading" || startRecovery === "blocked" || starting;
+    const openPreflight = startDisabled ? undefined : () => setPreflightOpen(true);
+    const newMeeting = activeMeeting && !startRecovery && !startAttempt.current;
     const activeMeetingAction = activeMeeting?.state === "external"
       ? "查看录音中的会议"
       : activeMeeting?.state === "recoverable"
         ? "恢复未结束会议"
         : activeMeeting?.state === "paused"
           ? "返回已暂停会议"
-          : "返回正在会议";
+          : "返回当前会议";
     return (
       <div className="product-app product-app--home">
         <ProductNavigation active="meetings" onOpenMeetings={onBackToMeetings} onOpenNotes={onOpenNotes} onOpenCapabilities={onOpenCapabilities} onOpenKnowledge={onOpenKnowledge} activeMeeting={activeMeeting} onOpenActiveMeeting={onOpenActiveMeeting} />
@@ -586,7 +618,11 @@ export function LiveMeetingWorkbench({
             <div className="start-command-copy">
               <span className="section-kicker">● 本地免费语音识别 · 录音仅保存在本机</span>
               <h1>会议记录</h1>
-              <p>一键开始本地录音与实时转写，会后自动整理纪要、待办与项目资料。</p>
+              <p id="meeting-start-hint" role="status">
+                {startGuard.blocker || (newMeeting
+                  ? "可以直接开始新会议。上次的录音和文字会保留，稍后仍可恢复。"
+                  : "一键开始本地录音与实时转写，会后自动整理纪要、待办与项目资料。")}
+              </p>
             </div>
             <div className="start-command-actions">
               <ProviderSettingsControl {...quickStart.providerProps} />
@@ -601,7 +637,7 @@ export function LiveMeetingWorkbench({
               </button>
               {activeMeeting ? (
                 <button
-                  className="start-meeting-button"
+                  className={startGuard.blocker ? "start-meeting-button" : "secondary-button"}
                   type="button"
                   onClick={onOpenActiveMeeting}
                   disabled={!onOpenActiveMeeting}
@@ -609,17 +645,17 @@ export function LiveMeetingWorkbench({
                   <Video size={17} />
                   {activeMeetingAction}
                 </button>
-              ) : (
-                <button
-                  className="start-meeting-button"
-                  type="button"
-                  onClick={() => setPreflightOpen(true)}
-                  disabled={startRecovery === "reading" || startRecovery === "blocked"}
-                >
-                  {microphone.state.phase === "requesting" ? <LoaderCircle className="spin" size={17} /> : <Mic size={17} />}
-                  {microphone.state.phase === "requesting" ? "正在请求权限" : "开始会议"}
-                </button>
-              )}
+              ) : null}
+              <button
+                className={startGuard.blocker ? "secondary-button" : "start-meeting-button"}
+                type="button"
+                onClick={openPreflight}
+                disabled={startDisabled}
+                aria-describedby="meeting-start-hint"
+              >
+                {microphone.state.phase === "requesting" ? <LoaderCircle className="spin" size={17} /> : <Mic size={17} />}
+                {microphone.state.phase === "requesting" ? "正在请求权限" : newMeeting ? "开始新会议" : "开始会议"}
+              </button>
             </div>
             {microphone.state.error ? <p className="unbound-error">{microphone.state.error}</p> : null}
             {startRecovery ? <div className="start-command-message" role="status"><p>{startRecovery === "reading" ? "正在只读核对上次会议准备；尚未开启任何声音输入。" : startRecovery === "ready" ? "上次会议准备已恢复。点击开始会议继续同一场；尚未开启声音输入。" : startRecoveryError}</p>{startRecovery !== "reading" ? <><button type="button" className="secondary-button" onClick={() => { const id = startAttempt.current?.meetingId ?? restoredStart?.meetingId; if (id) onOpenMeeting?.(id); }}>只查看原会议</button><button type="button" className="secondary-button" onClick={() => { startRecoveryConsumed.current = true; startAttempt.current = null; persistMaterialStartAttempt(null); setStartRecovery(null); setMaterialSet(null); onBackToMeetings?.(); }}>结束恢复，查看会议列表</button></> : null}</div> : null}
@@ -634,8 +670,12 @@ export function LiveMeetingWorkbench({
             ) : null}
           </section>
           <QuickStartCard {...quickStart.progress} onModels={onOpenCapabilities}
-            onStart={activeMeeting ? onOpenActiveMeeting : startRecovery === "reading" || startRecovery === "blocked" ? undefined : () => setPreflightOpen(true)} />
-          <MeetingHistory onSavedMeeting={quickStart.onSavedMeeting} api={api} knowledgeApi={knowledgeApi} onOpenMeeting={onOpenMeeting ?? (() => undefined)} activeMeetingId={activeCaptureMeetingId} />
+            onStart={openPreflight} />
+          <MeetingHistory onStart={openPreflight}
+            onImport={microphone.state.phase === "requesting" ? undefined : () => setImportDialogOpen(true)}
+            onSavedMeeting={quickStart.onSavedMeeting} api={api} knowledgeApi={knowledgeApi}
+            onOpenMeeting={onOpenMeeting ?? (() => undefined)} activeMeetingId={activeCaptureMeetingId}
+            externalCaptureMeetingId={activeMeeting?.state === "external" ? activeMeeting.meetingId : null} />
         </main>
         <ImportRecordingDialog
           readinessApi={api}
@@ -651,7 +691,7 @@ export function LiveMeetingWorkbench({
             onOpenMeeting?.(importedMeetingId);
           }}
         />
-        <MeetingPreflightDialog materialsApi={materialsApi} materialSet={materialSet} onMaterialSetChange={setMaterialSet}
+        <MeetingPreflightDialog initialProjectId={preflightRequested ? launchProject : undefined} materialsApi={materialsApi} materialSet={materialSet} onMaterialSetChange={setMaterialSet}
           {...profilePreflightProps}
           projectApi={projectApi}
           knowledgeApi={knowledgeApi}
@@ -782,7 +822,7 @@ export function LiveMeetingWorkbench({
     detail: state.runtime.ai.detail,
   };
   const reportedCoachRuntime = aiCapabilities.proactive_suggestions ?? aiCapabilities.intelligence ?? state.runtime.ai;
-  const assistantPanelLabel = reportedCoachRuntime.reason === "disabled_by_setting" ? "询问 AI" : "实时教练";
+  const assistantPanelLabel = !state.copilotV2 && reportedCoachRuntime.reason === "disabled_by_setting" ? "询问 AI" : "实时副驾";
   const coachWaitingForTranscript = !meetingEnded && state.archivedSegmentCount + state.segments.length === 0
     && state.fullTranscript.length === 0 && reportedCoachRuntime.state !== "busy"
     && reportedCoachRuntime.reason !== "disabled_by_setting";
@@ -810,19 +850,6 @@ export function LiveMeetingWorkbench({
     : showWeakAudioHint || sessionState === "paused" || sessionState === "reconnecting"
       ? "warning"
       : "normal";
-  const telemetryMeterScale = microphone.state.phase === "recording"
-    ? Math.min(1, Math.max(0.05, microphone.state.inputLevel * 4.5))
-    : 0;
-  const telemetryLevelLabel = microphone.state.phase === "paused"
-    ? "已暂停"
-    : microphone.state.inputLevelAvailable === false
-      ? "音频已接入"
-      : showWeakAudioHint
-        ? "声音持续偏弱，请靠近麦克风或检查设备"
-        : microphone.state.inputLevel >= 0.035
-          ? "检测到声音"
-          : "当前较安静";
-
   return (
     <div className={`product-app ${meetingEnded ? "product-app--review" : "product-app--live"}`}>
       {!meetingEnded ? (
@@ -880,9 +907,6 @@ export function LiveMeetingWorkbench({
                 {totalSegmentCount > 0 && state.speakers.length > 0 ? (
                   <span><Users size={12} />{state.speakers.length} 个说话人</span>
                 ) : null}
-                {!importedRecording && reportedCoachRuntime.reason !== "disabled_by_setting" ? (
-                  <span aria-label="本场主要帮助">{(profileRead?.meetingId === meetingId && profileRead.status === "ready" ? profileRead.value : state.liveAnalysisProfile) === "participation" ? "帮助我参与讨论" : "优先回答听到的问题"}</span>
-                ) : null}
               </div>
           </div>
         </div>
@@ -907,7 +931,7 @@ export function LiveMeetingWorkbench({
         </div>
 
         <div className="header-actions">
-          {materialsApi ? <MeetingAttachments api={materialsApi} meetingId={meetingId} materialSet={materialSet?.meeting_id === meetingId ? materialSet : null} onSetChange={setMaterialSet} source={initialAttachmentSource} onSourceClosed={onAttachmentSourceClosed} onChanged={() => { setPreparationRefreshKey((n) => n + 1); void actions.refresh(); }} /> : null}
+          {materialsApi ? <MeetingAttachments api={materialsApi} knowledgeApi={knowledgeApi} meetingId={meetingId} materialSet={materialSet?.meeting_id === meetingId ? materialSet : null} onSetChange={setMaterialSet} source={initialAttachmentSource} onSourceClosed={onAttachmentSourceClosed} onChanged={() => { setPreparationRefreshKey((n) => n + 1); void actions.refresh(); }} /> : null}
           <ProviderSettingsControl onFeatureChanged={() => {
             void actions.refresh().catch(() => setMessage("设置已保存，重新打开会议可刷新当前视图。"));
           }} />
@@ -943,58 +967,9 @@ export function LiveMeetingWorkbench({
       {recordingWarning || nativeSystemAudioHealth || (!meetingEnded && transcriptBackfill) || canStartCapture || otherMeetingCapturing || remoteCaptureActive || (!meetingEnded && localCaptureActive) ? (
         <div className="meeting-status-bands">
         {!meetingEnded && localCaptureActive ? (
-          <div
-            className={`live-capture-telemetry${telemetryTone !== "normal" ? ` live-capture-telemetry--${telemetryTone}` : ""}`}
-            role="status"
-            aria-live="polite"
-            aria-label="实时收音与转写状态"
-          >
-            <div className="live-telemetry__group">
-              <span className="live-telemetry__item">
-                <span
-                  className={`live-telemetry__dot${microphone.state.phase === "recording" ? " live-telemetry__dot--active" : microphone.state.phase === "paused" ? " live-telemetry__dot--paused" : " live-telemetry__dot--busy"}`}
-                  aria-hidden="true"
-                />
-                <strong>
-                  {microphone.state.phase === "paused"
-                    ? "录音已暂停"
-                    : microphone.state.phase === "reconnecting"
-                      ? "连接恢复中"
-                      : microphone.state.phase === "recording"
-                        ? "正在录音"
-                        : "正在准备录音"}
-                </strong>
-              </span>
-              <span className="live-telemetry__sep" aria-hidden="true">|</span>
-              <span className="live-telemetry__item live-telemetry__meter">
-                <Mic size={13} aria-hidden="true" />
-                {microphone.state.inputLevelAvailable !== false ? (
-                  <span className="live-telemetry__meter-track" aria-hidden="true">
-                    <span className="live-telemetry__meter-fill" style={{ transform: `scaleX(${telemetryMeterScale})` }} />
-                  </span>
-                ) : null}
-                <span>{telemetryLevelLabel}</span>
-              </span>
-              <span className="live-telemetry__sep" aria-hidden="true">|</span>
-              <span className="live-telemetry__item live-telemetry__time">
-                <Clock3 size={13} aria-hidden="true" />
-                {recordingWarning ? "采集计时" : "已录"} {formatElapsed(elapsedMs)}
-              </span>
-              <span className="live-telemetry__sep" aria-hidden="true">|</span>
-              <span className="live-telemetry__item">
-                转写：{asrIndicator.label}
-              </span>
-            </div>
-            <div className="live-telemetry__actions">
-              <button
-                type="button"
-                className="live-telemetry__link"
-                onClick={() => setDiagnosticsOpen(true)}
-              >
-                运行详情
-              </button>
-            </div>
-          </div>
+          <RecordingBar input={microphone.state} elapsed={formatElapsed(elapsedMs)}
+            tone={telemetryTone} weak={showWeakAudioHint} asr={asrIndicator}
+            onDetails={() => setDiagnosticsOpen(true)} />
         ) : null}
         {recordingWarning ? (
           <div className="capture-inactive-status" role="alert">
@@ -1010,11 +985,14 @@ export function LiveMeetingWorkbench({
                 {sessionState === "error" ? "录音已中断" : sessionState === "recoverable" ? "会议录音待恢复" : "当前没有录音输入"}
               </strong>
               <span>
-                {sessionState === "recoverable"
-                  ? "浏览器无法自动恢复上次的声音权限；已保存的文字和会议上下文不会丢失。"
-                  : reportedCoachRuntime.reason === "disabled_by_setting"
-                    ? "现在说话不会进入会议文字。"
-                    : "现在说话不会进入会议文字，Pi 教练也不会收到新内容。"}
+                {sessionState === "error" && microphone.state.captureInterrupted
+                  ? microphone.state.error
+                  : sessionState === "recoverable"
+                    ? "浏览器无法自动恢复上次的声音权限；已保存的文字和会议上下文不会丢失。"
+                    : reportedCoachRuntime.reason === "disabled_by_setting"
+                      ? "现在说话不会进入会议文字。"
+                      : state.copilotV2 ? "现在说话不会进入会议文字，副驾也不会收到新内容。"
+                      : "现在说话不会进入会议文字，Pi 教练也不会收到新内容。"}
               </span>
             </div>
             <button
@@ -1173,29 +1151,36 @@ export function LiveMeetingWorkbench({
               aiIndicator={state.runtime.ai}
               speakers={state.speakers}
               onRenameSpeaker={actions.renameSpeaker}
-              onSelectionChange={setTranscriptSelection}
+              evidenceSegmentId={liveEvidence}
               onAskSelection={(selection, action) => {
-                setTranscriptSelection(selection);
+                setTranscriptSelection({ ...selection, meetingId });
                 setAskSelectionAction(action);
                 setAskSelectionNonce((current) => current + 1);
-                focusMeetingPanel("coach", true);
+                focusMeetingPanel("coach", true, action !== "ask");
               }}
-              onSaveSelection={async (selection) => {
-                if (!api.createNote) return;
-                const selectedSegments = state.segments.filter((segment) => selection.segmentIds.includes(segment.segmentId));
-                await api.createNote(meetingId, {
-                  body: selection.text,
-                  sourceKind: "selection",
-                  evidence: selectedSegments.map((segment) => ({
-                    segmentId: segment.segmentId,
-                    transcriptSeq: segment.transcriptSeq,
-                    startMs: segment.startedAtMs,
-                    endMs: segment.endedAtMs,
-                    quote: segment.normalizedText.trim() || segment.text.trim(),
-                  })),
-                });
-                setMessage("已保存到笔记");
-              }}
+              onSaveSelection={api.createNote ? async (selection) => {
+                if (savingSelection.current) return;
+                savingSelection.current = true;
+                try {
+                  const selected = state.segments.filter((segment) => selection.segmentIds.includes(segment.segmentId));
+                  await api.createNote!(meetingId, {
+                    body: selection.text,
+                    sourceKind: "selection",
+                    evidence: selected.map((segment) => ({
+                      segmentId: segment.segmentId,
+                      transcriptSeq: segment.transcriptSeq,
+                      startMs: segment.startedAtMs,
+                      endMs: segment.endedAtMs,
+                      quote: segment.normalizedText.trim() || segment.text.trim(),
+                    })),
+                  });
+                  setMessage("已保存到笔记");
+                } catch (reason) {
+                  setMessage(reason instanceof Error ? reason.message : "笔记保存失败，请重试。");
+                } finally {
+                  savingSelection.current = false;
+                }
+              } : undefined}
             />
           </section>
           <section
@@ -1219,16 +1204,16 @@ export function LiveMeetingWorkbench({
                 <span>收起</span>
               </button>
             </div>
-            <AiWorkspace
+            <AiWorkspace key={meetingId}
+              copilotV2={state.copilotV2}
+              captureInactive={canStartCapture || sessionState === "paused" || sessionState === "ending"}
               projectApi={projectApi}
-              memoryApi={memoryApi}
               knowledgeApi={knowledgeApi}
               onKnowledgeSource={onKnowledgeSource}
               onEntitiesChanged={() => void actions.refresh()}
-              onKnowledgeContextSaved={() => { setPreparationRefreshKey((value) => value + 1); void actions.refresh(); }}
               meetingId={meetingId}
               api={api}
-              selection={transcriptSelection}
+              selection={transcriptSelection?.meetingId === meetingId ? transcriptSelection : null}
               askSelectionNonce={askSelectionNonce}
               selectionAction={askSelectionAction}
               preparationRefreshKey={preparationRefreshKey}

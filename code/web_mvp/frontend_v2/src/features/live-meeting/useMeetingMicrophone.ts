@@ -40,7 +40,7 @@ export function useMeetingMicrophone(
       await systemAudio.start(meetingId, startOptions);
       return;
     }
-    const nextMode: CaptureMode = await native.probe() ? "native" : "browser";
+    const nextMode: CaptureMode = !startOptions.webCapture && await native.probe() ? "native" : "browser";
     modeRef.current = nextMode;
     setMode(nextMode);
     await (nextMode === "native" ? native : browser).start(meetingId, startOptions);

@@ -1,3 +1,5 @@
+import { useFailedCorrections } from "./useFailedCorrections";
+import { CorrectionMark } from "./CorrectionMark";
 import { Check, CircleAlert, CircleHelp, ListTodo, LoaderCircle, MessageSquareText, NotebookPen, Pencil, ScanText, Search, Sparkles, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -8,6 +10,7 @@ import type {
   TranscriptSegment,
 } from "../../domain/events";
 import { isCompletePartialText, isPartialCoveredBySegment, isPartialTextTruncated } from "../../domain/events";
+import { ParagraphActions } from "./ParagraphActions";
 import { segmentDomId } from "./domIds";
 import { formatTranscriptOffset as formatOffset } from "../../domain/formatTranscriptOffset";
 import { isUncorrectedRecovery } from "../../domain/transcriptRecovery";
@@ -259,21 +262,6 @@ function correctionDetails(segments: TranscriptSegment[]): Array<{ before: strin
   });
 }
 
-function correctionLabel(
-  status: string | undefined,
-  revised: boolean,
-  recoveryRaw = false,
-): string | null {
-  if (recoveryRaw) return "补识别原文，未做AI校对";
-  if (status === "processing") return "识别原文 · 校对中";
-  if (status === "failed_preserved_original") return revised ? "部分已校对，仍有原文" : "已保留原文";
-  if (status === "pending" && revised) return "部分已校对，仍有原文";
-  if (status === "no_change") return "校对未改字";
-  if (status === "changed" || revised) return "已校对";
-  if (status === "pending") return "识别原文";
-  return null;
-}
-
 function displaySemanticParagraphs(
   paragraphs: SemanticParagraph[],
   segments: TranscriptSegment[],
@@ -432,6 +420,7 @@ export function TranscriptPane({
     () => new Map(speakers.map((speaker) => [speaker.speakerId, speaker])),
     [speakers],
   );
+  const failedCorrections = useFailedCorrections(segments);
   const hasExperimentalSpeakers = speakers.some((speaker) => speaker.labelSource !== "user");
   const paragraphs = useMemo(
     () => { const semanticRows = displaySemanticParagraphs(semanticParagraphs, segments);
@@ -480,6 +469,9 @@ export function TranscriptPane({
       : activePartial;
   }, [activePartial, paragraphs, segments]);
   const hasTranscript = Boolean(archivedTranscript || paragraphs.length || visibleActivePartial);
+  useEffect(() => {
+    if (evidenceSegmentId) setSearchQuery("");
+  }, [evidenceSegmentId]);
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredParagraphs = normalizedSearchQuery
     ? paragraphs.filter((paragraph) => paragraph.text.toLocaleLowerCase().includes(normalizedSearchQuery))
@@ -512,6 +504,13 @@ export function TranscriptPane({
     const atLatest = node.scrollHeight - node.scrollTop - node.clientHeight < 56;
     setFollowingLatest(atLatest);
     if (atLatest) setNewParagraphCount(0);
+  };
+
+  const askSelected = (action: TranscriptSelectionAction) => {
+    if (!selection || !onAskSelection) return;
+    onAskSelection(selection, action);
+    window.getSelection()?.removeAllRanges();
+    setSelectionToolbarPosition(null);
   };
 
   const captureSelection = useCallback(() => {
@@ -756,16 +755,13 @@ export function TranscriptPane({
                       {formatRange(paragraph.startedAtMs, paragraph.endedAtMs)}
                     </button>
                   ) : <time>{formatRange(paragraph.startedAtMs, paragraph.endedAtMs)}</time>}
-                  {correctionLabel(paragraph.correctionStatus, paragraph.revised, paragraph.recoveryRaw) ? (
-                    <span
-                      className={`correction-mark correction-mark--${paragraph.correctionStatus ?? "changed"}`}
-                      title={paragraph.correctionStatus === "changed" && paragraph.revised ? "文字已发生真实修正，可在复盘中查看原文与最终版本" : paragraph.correctionStatus === "pending" ? "AI 校对尚未完成，已保存识别原文，可先阅读或提问。" : undefined}
-                    >
-                      {paragraph.recoveryRaw ? <ScanText size={12} /> : <Sparkles size={12} />}{correctionLabel(paragraph.correctionStatus, paragraph.revised, paragraph.recoveryRaw)}
-                    </span>
-                  ) : null}
+                  <CorrectionMark row={paragraph} failures={failedCorrections} />
                 </div>
                 <div className="segment-content">
+                  {onAskSelection && (
+                    <ParagraphActions selection={{ text: paragraph.text, segmentIds: paragraph.segmentIds }}
+                      onAsk={onAskSelection} onSave={onSaveSelection} />
+                  )}
                   {displayRuns.some((run) => Boolean(run.displayLabel)) ? (
                     <div className="transcript-speaker-runs">
                     {displayRuns.map((run, runIndex) => {
@@ -872,16 +868,16 @@ export function TranscriptPane({
             ) : null}
             {onAskSelection ? (
               <>
-                <button type="button" onClick={() => onAskSelection(selection, "ask")} title="询问 AI" aria-label="询问 AI">
+                <button type="button" onClick={() => askSelected("ask")} title="询问 AI" aria-label="询问 AI">
                   <MessageSquareText size={15} /><span>问 AI</span>
                 </button>
-                <button type="button" onClick={() => onAskSelection(selection, "explain")} title="解释这段" aria-label="解释这段">
+                <button type="button" onClick={() => askSelected("explain")} title="解释这段" aria-label="解释这段">
                   <ScanText size={15} /><span>解释</span>
                 </button>
-                <button type="button" onClick={() => onAskSelection(selection, "extract_action_items")} title="提炼行动项" aria-label="提炼行动项">
+                <button type="button" onClick={() => askSelected("extract_action_items")} title="提炼行动项" aria-label="提炼行动项">
                   <ListTodo size={15} /><span>行动项</span>
                 </button>
-                <button type="button" onClick={() => onAskSelection(selection, "mark_pending")} title="标记待确认" aria-label="标记待确认">
+                <button type="button" onClick={() => askSelected("mark_pending")} title="标记待确认" aria-label="标记待确认">
                   <CircleHelp size={15} /><span>待确认</span>
                 </button>
               </>

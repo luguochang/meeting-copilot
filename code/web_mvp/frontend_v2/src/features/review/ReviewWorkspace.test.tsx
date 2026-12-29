@@ -5,7 +5,7 @@ import { createInitialMeetingState } from "../../domain/reducer";
 import type { MeetingViewState, ReviewJobStatus, TranscriptSegment } from "../../domain/events";
 import { ReviewWorkspace } from "./ReviewWorkspace";
 import { segmentDomId } from "../live-meeting/domIds";
-import baseStyles from "../../styles.css?raw";
+import baseStyles from "../../styles.css?inline";
 import reviewStyles from "../../styles/review-workspace.css?raw";
 
 function segment(sequence: number): TranscriptSegment {

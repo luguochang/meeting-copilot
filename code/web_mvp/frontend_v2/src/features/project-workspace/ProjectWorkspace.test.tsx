@@ -69,3 +69,42 @@ describe("project source and meeting scope", () => {
     const api = projectApiFixture(); const open = vi.fn(); const user = userEvent.setup(); render(<ProjectSources api={api} sources={[source]} onDocument={open} />); expect(screen.queryByRole("button", { name: "在资料库定位原文" })).not.toBeInTheDocument(); await user.click(screen.getByRole("button", { name: /查看来源/ })); await user.click(await screen.findByRole("button", { name: "在资料库定位原文" })); expect(open).toHaveBeenCalledWith(source);
   });
 });
+
+it.each(["采纳", "忽略"])("handles %s directly above decisions and tasks without legacy tabs or empty pagers", async (name) => {
+  const user = userEvent.setup();
+  const api = projectApiFixture();
+  vi.mocked(api.listProposals).mockResolvedValueOnce({ ...empty, items: [proposal] }).mockResolvedValue(empty);
+  render(<ProjectWorkspace embedded api={api} projectId="p" />);
+  const strip = within(await screen.findByRole("region", { name: "待审核" }));
+  expect(api.listProposals).toHaveBeenCalledWith("p", null, expect.any(AbortSignal), "pending");
+  expect(api.getWiki).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("事项视图")).toBeNull();
+  expect(screen.queryByText("第 1 页")).toBeNull();
+  expect(screen.getByText("已确认决策")).toBeVisible();
+  expect(screen.getByText("待办事项")).toBeVisible();
+  await user.click(strip.getByRole("button", { name }));
+  if (name === "采纳") {
+    expect(api.confirmProposal).toHaveBeenCalledExactlyOnceWith(proposal.id, 1, 7);
+    expect(api.rejectProposal).not.toHaveBeenCalled();
+  } else {
+    expect(api.rejectProposal).toHaveBeenCalledExactlyOnceWith(proposal.id, 1);
+    expect(api.confirmProposal).not.toHaveBeenCalled();
+  }
+  await waitFor(() => expect(screen.queryByRole("region", { name: "待审核" })).toBeNull());
+});
+
+it("never allows a stale suggestion to be accepted", async () => {
+  const api = projectApiFixture();
+  vi.mocked(api.listProposals).mockResolvedValue({ ...empty, items: [{ ...proposal, isStale: true }] });
+  render(<ProjectWorkspace embedded api={api} projectId="p" />);
+  expect(await screen.findByRole("button", { name: "采纳" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "忽略" })).toBeEnabled();
+});
+
+it("blocks Markdown images and scripts in project Wiki", async () => {
+  const api = projectApiFixture(), markdown = "**已答复** ![x](https://example.com/a.png) <script>unsafe()</script>";
+  vi.mocked(api.getWiki).mockResolvedValue({ projectId: "p", revision: 7, markdown, items: [], truncated: false });
+  render(<ProjectWorkspace api={api} projectId="p" />);
+  fireEvent.click(await screen.findByRole("button", { name: "项目 Wiki" }));
+  expect((await screen.findByText("已答复")).closest(".project-wiki")?.querySelector("img, script")).toBeNull();
+});

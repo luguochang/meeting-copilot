@@ -18,6 +18,14 @@ DEFAULT_FIXTURE = ROOT / "artifacts/realtime-participation-20261007/representati
 DEFAULT_PDF_RECEIPT = ROOT / "artifacts/realtime-participation-20261007/representative-product-pdf-fixture-20261008.json"
 FIXTURE_SHA = "7aca2b0e23e33af208490943485cd15b8e3f8ed048e5834cd29fd28b0dc2425a"
 PDF_RECEIPT_SHA = "f42ce4730b17ba85aa45ad011279d63f52eb8d8b10c310a236d71932bb7dffad"
+# Clean Web checkouts include a synthetic two-page PDF with no local author
+# metadata. Keep the original receipt and its pinned hash for legacy runs.
+PUBLIC_FIXTURES = ROOT / "code/web_mvp/backend/tests/fixtures/participation"
+if not DEFAULT_FIXTURE.exists():
+    DEFAULT_FIXTURE = PUBLIC_FIXTURES / "natural-review.json"
+if not DEFAULT_PDF_RECEIPT.exists():
+    DEFAULT_PDF_RECEIPT = PUBLIC_FIXTURES / "product-receipt.json"
+    PDF_RECEIPT_SHA = "4edc95c4e12949aca2ab306f8ea8c3481ff7675a7339c73119a9f5a11fff2da5"
 OPERATIONS = {"append_block", "enable_material", "save_material_version", "record_save_only_checkpoint",
     "record_actual_enabled_scope", "observe_natural_state_and_automatic"}
 INTENTS = ("ask_question", "compare_options", "formulate_response")

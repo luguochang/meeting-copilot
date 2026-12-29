@@ -43,6 +43,11 @@ def _report(tmp_path: Path, files: dict[str, bytes]) -> dict:
     ("node", "app/node_modules/pkg/index.js"),
     ("dev_tools", "runtime/ruff-0.1.dist-info/METADATA"),
     ("dev_tools", ".git/config"),
+    ("dev_tools", "code/desktop_tauri/src/main.rs"),
+    ("dev_tools", "runtime/.venv-sherpa/Scripts/python.exe"),
+    ("pi", "app/backend/meeting_copilot_web_mvp/services/pi_copilot_v2.py"),
+    ("funasr", "app/backend/meeting_copilot_web_mvp/asr/adapters/funasr_legacy/engine.py"),
+    ("funasr", "app/backend/meeting_copilot_web_mvp/asr/adapters/funasr_legacy/vendor.py"),
     ("dev_tools", "docs/plan/"),
     ("dev_tools", "runtime/base/tcl86t.dll"),
     ("dev_tools", "runtime/base/idlelib/zoomheight.py"),
@@ -147,3 +152,12 @@ def test_malformed_or_ambiguous_nested_entries_fail_closed(tmp_path):
     report = _report(tmp_path, {"app/thing.py": b"", "App/THING.py": b"", "runtime/python313.zip": b"broken"})
     assert report["scan"]["unsafe_paths"] == 2
     assert not report["passed"]
+
+
+@pytest.mark.parametrize("module", ["services/pi_copilot_v2.py", "asr/adapters/funasr_legacy/engine.py"])
+def test_current_app_sources_require_exact_content(tmp_path, module):
+    web = "meeting_copilot_web_mvp/" + module
+    src = Path(__file__).resolve().parents[1] / "code/web_mvp/backend" / web
+    member = "app/backend/" + web
+    assert _report(tmp_path, {member: src.read_bytes()})["passed"]
+    assert not _report(tmp_path, {member: src.read_bytes() + b"# changed"})["passed"]

@@ -1,0 +1,78 @@
+.review-complete-line,
+.review-correction-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--tt-ink-muted);
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.review-complete-line svg { color: #17824e; }
+.review-complete-line strong { color: var(--tt-ink); }
+.review-recovery[hidden] { display: none; }
+
+/* Keep the recovery editor mounted across tabs so pending candidate edits survive. */
+.review-recovery--secondary { order: 1; }
+.review-recovery--secondary:not([hidden]) ~ .review-tab-panel { order: 2; }
+.review-recovery--secondary .recovery-panel:has(header button[aria-expanded="false"]) {
+  padding: 0;
+  background: transparent;
+}
+.review-recovery--secondary .recovery-panel:has(header button[aria-expanded="false"]) header > div {
+  display: none;
+}
+.review-recovery--secondary .recovery-panel:has(header button[aria-expanded="false"]) header button {
+  padding: 4px 0;
+  color: var(--tt-accent);
+  background: transparent;
+  border: 0;
+}
+
+.review-copilot-history {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 6px 0 28px;
+}
+
+.review-copilot-history > h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: 18px;
+}
+
+.review-copilot-history > h2 small {
+  color: var(--tt-ink-muted);
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.review-copilot-history .copilot-v2__markdown {
+  max-width: 80ch;
+}
+
+.archive-dialog .archive-more {
+  margin-right: auto;
+  padding: 6px 0;
+  border: none;
+  color: var(--tt-accent);
+  background: transparent;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.archive-dialog.archive-dialog--options {
+  width: min(760px, 100%);
+}
+
+.archive-dialog--options .review-project-actions {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}

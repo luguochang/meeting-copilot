@@ -1,0 +1,138 @@
+/* R2 preparation — one scroll surface, with microphone and disclosure feedback inline. */
+.meeting-preflight-dialog.launch-sheet {
+  width: min(550px, calc(100vw - 28px));
+  height: auto;
+  max-height: min(92dvh, 780px);
+  border-radius: 20px;
+}
+
+.meeting-preflight-dialog.launch-sheet .drawer-header { padding: 12px 22px; }
+.launch-sheet .meeting-preflight-body {
+  padding: 16px 22px 12px;
+  gap: 14px;
+  scrollbar-gutter: auto;
+}
+
+.launch-sheet .preflight-recording-setup {
+  gap: 10px;
+  padding: 14px 16px;
+  border: 0;
+  background: var(--tt-surface-subtle);
+  border-radius: 14px;
+}
+
+.launch-sheet .preflight-field-group,
+.launch-sheet :is(.launch-title, .launch-materials) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+
+.launch-device,
+.launch-project {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+}
+
+.launch-sheet .launch-label,
+.materials-drawer .launch-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--tt-ink);
+}
+.launch-label svg { color: var(--tt-ink-secondary); }
+.launch-label small { font-weight: 400; color: var(--tt-ink-muted); font-size: 12px; }
+.launch-sheet .launch-device label { margin: 0; display: block; min-width: 0; }
+.launch-sheet :is(.launch-device, .launch-project) > button { height: 38px; min-height: 38px; padding: 0 14px; }
+.launch-sheet .launch-device > button { background: #fff; border: 1px solid var(--tt-line); }
+.launch-sheet .launch-device > button:hover { color: var(--tt-accent); }
+.launch-sheet .preflight-input-meter { font-size: 12px; min-height: 20px; margin-top: 0; }
+
+.launch-sheet .launch-title input,
+.launch-sheet .launch-device select,
+.launch-sheet .launch-project select,
+.materials-drawer .drawer-project select {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 32px 0 12px;
+  border: 1px solid var(--tt-line);
+  border-radius: 10px;
+  color: var(--tt-ink);
+  background-color: #fff;
+  font: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.launch-sheet .launch-title input:focus-visible {
+  outline: 3px solid rgb(0 113 227 / 16%);
+  border-color: var(--tt-accent);
+}
+
+.launch-sheet .launch-notice {
+  display: flex;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+.launch-sheet .preflight-consent {
+  min-height: 26px;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.launch-sheet .preflight-notice { min-width: 0; margin: 0; padding: 0; background: transparent; }
+.launch-sheet .preflight-notice[open] { width: 100%; }
+.launch-sheet .preflight-notice:not([open]) .meeting-notice-row { display: none; }
+.launch-sheet .preflight-notice summary { color: var(--tt-accent); cursor: pointer; font-size: 12px; }
+.launch-sheet .meeting-notice-row { margin-top: 6px; }
+.launch-sheet .launch-runtime { min-width: 0; margin-top: -6px; }
+.launch-runtime summary {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--tt-ink-secondary);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.launch-runtime summary small {
+  margin-left: 10px;
+  font-size: inherit;
+}
+.launch-runtime .is-warning { color: var(--tt-warning); }
+.launch-checks {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  margin-top: 8px;
+  border-radius: 12px;
+  background: var(--tt-surface-subtle);
+  font-size: 12px;
+}
+.launch-checks p { margin: 4px 0; line-height: 1.55; overflow-wrap: anywhere; }
+.launch-sheet .meeting-preflight-actions {
+  padding: 13px 22px;
+  background: #fff;
+}
+.launch-sheet .meeting-preflight-action-row { grid-column: 2; }
+.launch-sheet .meeting-preflight-action-row > button { min-height: 38px; padding-inline: 17px; }
+
+@media (max-width: 600px) {
+  .launch-sheet .meeting-preflight-body { padding: 14px; gap: 14px; }
+  .launch-sheet .meeting-preflight-actions { grid-template-columns: 1fr; padding: 12px 14px; }
+  .launch-sheet .meeting-preflight-action-row { grid-column: 1; }
+  .launch-sheet .preflight-recording-setup { padding: 12px; }
+  .launch-sheet :is(.launch-device, .launch-project) > button { padding-inline: 10px; }
+}

@@ -16,10 +16,12 @@ from starlette.responses import JSONResponse
 
 from .document_import import DocumentImportService, MAX_UPLOAD_BYTES
 from .knowledge_jobs import KnowledgeJobQueue, KnowledgeJobRunner
+from .services.knowledge_summary import schedule_summary
 from .knowledge_repository import KnowledgeConflict, KnowledgeRepository, KnowledgeScopeError, MAX_CONTENT_CHARACTERS
 
 
 ERROR_MESSAGES = {
+    "docx_complex_tables_review_required": "表格较复杂，请核对排版和数字后保存。",
     "pdf_parser_unavailable": "PDF 解析组件未就绪，请安装组件后重试。",
     "pdf_ocr_required": "此 PDF 没有可提取文字，需要 OCR 或上传文字版。",
     "pdf_partial_ocr_required": "部分页面没有可提取文字，预览可能不完整，请核对或补充。",
@@ -123,6 +125,7 @@ class FolderEdit(_Payload):
 
 
 class DocumentManual(_Payload):
+    auto_confirm: bool = False
     project_id: str
     folder_id: str | None = None
     kind: Literal["note", "meeting_document"] = "note"
@@ -139,6 +142,7 @@ class DocumentEdit(_Payload):
 
 
 class VersionCreate(_Payload):
+    auto_confirm: bool = False
     content: str = Field(min_length=1, max_length=MAX_CONTENT_CHARACTERS)
     expected_revision: int = Field(ge=1)
     base_version_id: str | None = None
@@ -245,25 +249,25 @@ def mount_knowledge_api(app: FastAPI, repository: KnowledgeRepository | None, da
         return _page(require().list_documents(project_id, folder_id=folder_id, status=status, query=query, limit=limit,
                                              cursor=_cursor(cursor)), _document)
 
-    def stage(project_id, filename, data, folder_id, title, content_type):
+    def stage(project_id, filename, data, folder_id, title, content_type, auto_confirm):
         require()
         document = importer.stage_document(project_id, filename, data, folder_id=folder_id, title=title, content_type=content_type)
         if document["import_status"] == "failed":
             raise HTTPException(503, detail={"code": document["error_code"], "message": ERROR_MESSAGES["original_write_failed"]})
-        job = queue.enqueue(document["id"])
+        job = queue.enqueue(document["id"], auto_confirm=auto_confirm)
         return {"document": _document(document), "job": _job(job)}
 
     stage = _guard(stage)
 
     @router.post("/documents", status_code=202)
     async def document_upload(file: UploadFile = File(...), project_id: str = Form(...), folder_id: str | None = Form(None),
-                              title: str | None = Form(None)):
+                              title: str | None = Form(None), auto_confirm: bool = Form(False)):
         require()
         try:
             data = await file.read(MAX_UPLOAD_BYTES + 1)
             if len(data) > MAX_UPLOAD_BYTES:
                 raise HTTPException(413, detail={"code": "upload_too_large", "message": "文件超过 20 MiB 上传限制。"})
-            return await asyncio.to_thread(stage, project_id, file.filename or "", data, folder_id or None, title, file.content_type)
+            return await asyncio.to_thread(stage, project_id, file.filename or "", data, folder_id or None, title, file.content_type, auto_confirm)
         finally:
             await file.close()
 
@@ -276,6 +280,11 @@ def mount_knowledge_api(app: FastAPI, repository: KnowledgeRepository | None, da
                                                 source_meeting_id=payload.source_meeting_id)
             version = library.add_version(document["id"], payload.content, origin="meeting_user_final" if payload.kind == "meeting_document" else "user")
             document = library.set_import_status(document["id"], "extracted")
+            if payload.auto_confirm:
+                document = library.confirm_version(document["id"], version["id"], expected_revision=document["revision"])
+                version = library.get_version(document["id"], version["id"])
+        if payload.auto_confirm:
+            schedule_summary(library, version["id"])
         return {"document": _document(document), "version": version}
 
     @router.get("/documents/{document_id}")
@@ -315,8 +324,16 @@ def mount_knowledge_api(app: FastAPI, repository: KnowledgeRepository | None, da
     @_guard
     def version_create(document_id: str, payload: VersionCreate):
         library = require()
-        version = library.add_version(document_id, **payload.model_dump())
-        return {"version": version, "document": _document(library.get_document(document_id))}
+        with library._write():
+            version = library.add_version(document_id, **payload.model_dump(exclude={"auto_confirm"}))
+            document = library.get_document(document_id)
+            if payload.auto_confirm:
+                library.confirm_version(document_id, version["id"], expected_revision=document["revision"])
+                version = library.get_version(document_id, version["id"])
+                document = library.get_document(document_id)
+        if payload.auto_confirm:
+            schedule_summary(library, version["id"])
+        return {"version": version, "document": _document(document)}
 
     @router.post("/documents/{document_id}/confirm")
     @_guard

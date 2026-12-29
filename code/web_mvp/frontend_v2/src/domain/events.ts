@@ -1,3 +1,5 @@
+import type { CopilotCard, CopilotState } from "./copilotV2";
+
 export type SuggestionStatus =
   | "draft"
   | "validating"
@@ -839,6 +841,7 @@ export interface MeetingNoteEvidence {
 }
 
 export interface MeetingNote {
+  standalone?: boolean;
   sourceEvidence?: DocumentSourceEvidence[];
   evidenceStatus?: "valid" | "stale" | "unknown";
   noteId: string;
@@ -929,6 +932,7 @@ export interface TranscriptPage {
 }
 
 export interface MeetingSnapshot {
+  copilotV2?: CopilotState;
   liveAnalysisProfile?: LiveAnalysisProfile;
   liveAnalysisProfileLocked?: boolean;
   meetingId: string;
@@ -1098,6 +1102,7 @@ export interface MeetingViewState extends MeetingSnapshot {
 }
 
 export type MeetingAction =
+  | { type: "copilot.delta"; meetingId: string; chunk: CopilotCard }
   | { type: "meeting.bound"; meetingId: string }
   | { type: "snapshot.received"; snapshot: MeetingSnapshot; receivedAtMs: number }
   | { type: "events.received"; events: MeetingEvent[]; receivedAtMs: number }

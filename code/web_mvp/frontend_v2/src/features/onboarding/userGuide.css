@@ -1,0 +1,18 @@
+.guide-layer .user-guide {
+  width: min(800px, 100%);
+  height: min(492px, 100%);
+}
+
+.guide-body article ul {
+  margin-block: 8px;
+  padding-left: 20px;
+}
+
+.guide-body article li + li {
+  margin-top: 6px;
+}
+
+.guide-body article code {
+  color: var(--tt-ink);
+  font-size: .94em;
+}

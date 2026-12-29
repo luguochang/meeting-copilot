@@ -136,7 +136,8 @@ def test_upload_unsafe_type_size_missing_and_failed_parse_visible(api):
     assert client.post(f"/v2/knowledge/jobs/{job['id']}/cancel").status_code == 200
 
 
-def test_real_txt_md_docx_pdf_import_endpoints(api):
+@pytest.mark.parametrize("auto_confirm", [False, True])
+def test_real_txt_md_docx_pdf_import_endpoints(api, auto_confirm):
     client, _, _ = api
     project = _create(client)
     word = BytesIO()
@@ -155,11 +156,14 @@ def test_real_txt_md_docx_pdf_import_endpoints(api):
     pdf = BytesIO()
     writer.write(pdf)
     for filename, data in (("文本.txt", b"hello"), ("笔记.md", b"# note"), ("材料.docx", word.getvalue()), ("材料.pdf", pdf.getvalue())):
-        response = client.post("/v2/knowledge/documents", data={"project_id": project["id"]}, files={"file": (filename, data, "application/octet-stream")})
+        response = client.post("/v2/knowledge/documents", data={"project_id": project["id"], "auto_confirm": str(auto_confirm)}, files={"file": (filename, data, "application/octet-stream")})
         assert response.status_code == 202, response.text
         job = _poll(client, response.json()["job"]["id"])
         assert job["status"] == "succeeded", job
-        assert client.get(f"/v2/knowledge/documents/{job['document_id']}").json()["version"]["content"]
+        detail = client.get(f"/v2/knowledge/documents/{job['document_id']}").json()
+        assert detail["version"]["content"]
+        assert detail["document"]["status"] == ("active" if auto_confirm else "draft")
+        assert detail["document"]["active_version_id"] == (detail["version"]["id"] if auto_confirm else None)
 
 
 def test_memory_only_runtime_reports_unavailable():
@@ -192,3 +196,21 @@ def test_production_create_app_mount_lifecycle_and_restart_preserve_draft(tmp_pa
         assert preview.status_code == 200 and preview.json()["version"]["content"] == "# retained"
         assert preview.json()["document"]["status"] == "draft"
     assert second.state.knowledge_job_runner._task is None
+
+
+def test_auto_confirm_edit_is_atomic_and_keeps_old_version(api):
+    client, _, _ = api
+    initial = _manual(client, _create(client), auto_confirm=True)
+    document = initial["document"]
+    assert document["status"] == "active" and initial["version"]["confirmed_at_ms"]
+    path = "/v2/knowledge/documents/" + document["id"]
+    patch = {"expected_revision": document["revision"], "content": "预算五万", "auto_confirm": True}
+    changed = client.post(path + "/versions", json=patch)
+    assert changed.status_code == 201
+    new = changed.json()
+    assert new["version"]["id"] == new["document"]["active_version_id"]
+    assert new["version"]["confirmed_at_ms"] is not None
+    assert client.post(path + "/versions", json=patch).status_code == 409
+    assert len(client.get(path + "/versions").json()["items"]) == 2
+    assert client.get(path + "/versions/" + initial["version"]["id"]).json()["version"]["content"] == "预算3万"
+    assert client.get(path).json()["version"]["content"] == "预算五万"

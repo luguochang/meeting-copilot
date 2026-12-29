@@ -1,0 +1,637 @@
+@media (max-width: 1280px) {
+  .meeting-grid {
+    grid-template-columns: minmax(430px, 1fr) minmax(340px, 0.84fr);
+  }
+
+  .app-header {
+    grid-template-columns: minmax(280px, 1fr) auto auto;
+    padding-inline: 14px;
+  }
+
+  .notes-layout {
+    grid-template-columns: minmax(260px, 310px) minmax(0, 1fr);
+  }
+
+  .note-editor {
+    border-right: 1px solid var(--border);
+    border-radius: 0 8px 8px 0;
+  }
+}
+
+@media (max-width: 980px) {
+  .start-home {
+    padding-inline: 22px;
+  }
+
+  .start-command {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .start-command-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .history-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .history-overview article + article {
+    border-left: 0;
+  }
+
+  .history-overview article:nth-child(even) {
+    border-left: 1px solid var(--border);
+  }
+
+  .history-overview article:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+
+  .meeting-statuses {
+    display: flex;
+    width: auto;
+    justify-self: end;
+  }
+
+  .capture-health-summary {
+    display: none;
+  }
+
+  .app-header {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+  }
+
+  .meeting-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .meeting-mobile-view-switch {
+    display: grid;
+    z-index: 4;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    min-height: 48px;
+    padding: 6px 10px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .meeting-mobile-view-switch button {
+    display: inline-flex;
+    min-width: 0;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 650;
+    background: var(--surface-subtle);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .meeting-mobile-view-switch button[aria-pressed="true"] {
+    color: var(--accent-strong);
+    background: var(--surface);
+    border-color: var(--border-strong);
+    box-shadow: 0 1px 3px rgb(16 24 40 / 8%);
+  }
+
+  .meeting-mobile-view-switch button:focus-visible {
+    outline: 3px solid rgb(20 125 104 / 16%);
+    outline-offset: 1px;
+  }
+
+  .meeting-view-panel {
+    display: none;
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .meeting-view-panel.is-selected {
+    display: block;
+  }
+
+  .review-summary-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .review-progress {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: stretch;
+    overflow: visible;
+  }
+
+  .review-progress-summary,
+  .review-progress-item {
+    min-width: 0;
+  }
+
+  .review-progress-item {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 760px) {
+  .product-app {
+    display: block;
+  }
+
+  .start-home {
+    min-height: 100dvh;
+    padding: 20px 14px 40px;
+  }
+
+  .start-command-copy h1 {
+    font-size: 25px;
+  }
+
+  .start-command-actions > * {
+    flex: 1 1 auto;
+  }
+
+  .history-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .history-overview article {
+    min-height: 78px;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .history-overview-icon {
+    width: 38px;
+    height: 38px;
+  }
+
+  .history-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .history-table-header {
+    display: none;
+  }
+
+  .history-list {
+    border-radius: 8px;
+  }
+
+  .history-row {
+    grid-template-columns: 8px minmax(0, 1fr) 44px;
+    min-height: 92px;
+  }
+
+  .history-row-open {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    min-height: 91px;
+  }
+
+  .history-row-main {
+    grid-column: 1 / -1;
+  }
+
+  .history-row-count {
+    grid-column: 1;
+  }
+
+  .history-row-meta {
+    grid-column: 2;
+  }
+
+  .history-row-open > svg {
+    display: none;
+  }
+
+  .history-row-menu {
+    grid-column: 3;
+  }
+
+  .workbench-shell,
+  .workbench-shell--status-band {
+    height: auto;
+    min-height: 100dvh;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    overflow: visible;
+  }
+
+  .app-header {
+    position: sticky;
+    top: 0;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    min-height: 64px;
+    padding: 8px 10px;
+  }
+
+  .meeting-identity > .brand-mark,
+  .provider-settings-trigger span {
+    display: none;
+  }
+
+  .start-recording-button,
+  .end-meeting-button {
+    display: inline-flex;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+  }
+
+  .meeting-command-label {
+    display: none;
+  }
+
+  .meeting-identity h1 {
+    max-width: 52vw;
+  }
+
+  .meeting-header-meta {
+    display: flex;
+    margin-top: 2px;
+  }
+
+  .meeting-header-meta > span:not(.meeting-header-updated-at) {
+    display: none;
+  }
+
+  .meeting-header-meta > .meeting-header-updated-at {
+    min-width: 0;
+    line-height: 1.2;
+    white-space: normal;
+  }
+
+  .meeting-grid {
+    display: grid;
+    overflow: visible;
+  }
+
+  .meeting-mobile-view-switch {
+    position: sticky;
+    top: 64px;
+  }
+
+  .meeting-view-panel.is-selected > .transcript-pane,
+  .meeting-view-panel.is-selected > .ai-workspace {
+    min-height: 78dvh;
+  }
+
+  .evidence-return-control {
+    position: sticky;
+    top: 119px;
+    float: right;
+    margin: 8px 10px -48px 0;
+  }
+
+  .transcript-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .transcript-heading-tools {
+    justify-content: flex-start;
+  }
+
+  .review-workspace {
+    padding: 12px 12px 24px;
+  }
+
+  .review-progress {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: visible;
+  }
+
+  .review-progress-item {
+    min-width: 0;
+  }
+
+  .review-tab-row {
+    top: 0;
+  }
+
+  .review-tab-panel--transcript {
+    height: auto;
+    min-height: 70dvh;
+  }
+
+  .capabilities-shell {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .capabilities-header {
+    min-height: 0;
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px 16px;
+  }
+
+  .capabilities-state,
+  .capabilities-overview,
+  .capabilities-import,
+  .capabilities-notice {
+    width: 100%;
+  }
+
+  .capabilities-notice {
+    margin: 14px 0 -4px;
+    border-right: 0;
+    border-left: 0;
+    border-radius: 0;
+  }
+
+  .capabilities-notice > div {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .capabilities-overview,
+  .capabilities-import {
+    padding: 26px 16px;
+  }
+
+  .capabilities-section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .capability-dropzone {
+    grid-template-columns: 42px minmax(0, 1fr);
+    padding: 16px;
+  }
+
+  .capability-dropzone .secondary-button {
+    grid-column: 1 / -1;
+  }
+
+  .capability-import-actions {
+    align-items: stretch;
+    flex-direction: column;
+    padding-top: 14px;
+  }
+
+  .capability-import-actions .primary-button {
+    width: 100%;
+  }
+
+  .notes-shell {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .product-app.product-app--notes {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .notes-header {
+    min-height: 104px;
+    padding: 18px 16px;
+  }
+
+  .notes-layout {
+    display: block;
+    padding: 10px;
+  }
+
+  .notes-index {
+    height: min(48dvh, 420px);
+    min-height: 320px;
+    border-radius: 8px 8px 0 0;
+  }
+
+  .note-editor {
+    min-height: max(58dvh, 560px);
+    border-top: 0;
+    border-left: 1px solid var(--border);
+    border-radius: 0 0 8px 8px;
+  }
+
+  .drawer-layer {
+    align-items: end;
+    padding: 0;
+  }
+
+  .provider-settings-dialog,
+  .diagnostics-drawer,
+  .data-governance-dialog,
+  .import-recording-dialog {
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 12px 12px 0 0;
+  }
+
+  .provider-settings-body {
+    max-height: none;
+    gap: 12px;
+    padding: 16px;
+  }
+
+  .provider-settings-actions {
+    padding: 12px 16px;
+  }
+
+  .provider-connection {
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .provider-settings-form {
+    padding: 16px;
+  }
+
+  .provider-settings-action-row,
+  .provider-settings-primary-actions {
+    width: 100%;
+  }
+
+  .provider-settings-primary-actions > button {
+    min-height: 44px;
+    flex: 1;
+  }
+
+  .provider-advanced-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .start-command-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .start-command-actions .provider-settings-trigger {
+    grid-column: 1 / -1;
+    width: 36px;
+    min-width: 36px;
+    justify-self: end;
+    padding: 0;
+  }
+
+  .history-heading-row {
+    align-items: flex-start;
+  }
+
+  .history-heading-actions .history-data-settings {
+    width: 36px;
+    padding: 0;
+    overflow: hidden;
+    gap: 16px;
+    white-space: nowrap;
+  }
+
+  .product-app--live .app-header .provider-settings-trigger,
+  .product-app--review .app-header .provider-settings-trigger {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+
+  .app-header .header-actions {
+    gap: 5px;
+  }
+
+  .transcript-segment {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+    padding: 14px 16px;
+  }
+
+  .segment-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .review-tabs button {
+    padding-inline: 8px;
+    font-size: 10px;
+  }
+
+  .note-title-input,
+  .note-body-input {
+    margin-inline: 20px;
+  }
+}
+
+@media (max-width: 760px) {
+  .product-app {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .product-navigation,
+  .product-navigation.is-collapsed {
+    position: fixed;
+    z-index: 80;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: block;
+    width: 100%;
+    height: calc(64px + env(safe-area-inset-bottom, 0px));
+    min-height: 0;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px));
+    border: 0;
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -8px 24px rgb(15 23 42 / 10%);
+  }
+
+  .product-navigation--light,
+  .product-navigation--light.is-collapsed {
+    background: rgb(255 255 255 / 98%);
+  }
+
+  .product-navigation--dark,
+  .product-navigation--dark.is-collapsed {
+    background: rgb(15 23 42 / 98%);
+    border-top-color: rgb(255 255 255 / 12%);
+  }
+
+  .product-navigation .product-nav-brand,
+  .product-navigation .product-nav-controls,
+  .product-navigation .product-nav-user {
+    display: none;
+  }
+
+  .product-navigation .product-nav-primary,
+  .product-navigation.is-collapsed .product-nav-primary {
+    display: grid;
+    height: 56px;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    align-items: stretch;
+    gap: 2px;
+    padding: 0;
+  }
+
+  .product-navigation .product-nav-item,
+  .product-navigation.is-collapsed .product-nav-item {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    height: 56px;
+    align-items: center;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 3px;
+    border-radius: 6px;
+    box-shadow: none;
+  }
+
+  .product-navigation .product-nav-label,
+  .product-navigation.is-collapsed .product-nav-label {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    font-size: 10px;
+    line-height: 1.2;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.provider-lane-status {
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.provider-lane-status dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.provider-lane-status dl > div {
+  display: grid;
+  grid-template-columns: minmax(80px, 0.35fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.provider-lane-status dt,
+.provider-lane-status dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}

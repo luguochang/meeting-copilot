@@ -290,7 +290,7 @@ export function AnswerCoachReader({ viewStateKey, suggestions, followUp, coachHi
             {revisions.length ? <button type="button" className="coach-text-button" onClick={() => { const item = threadItems.find((entry) => entry.revision); if (item) scrollToItem(item.id); }}>Pi 补充 {revisions.length} <ArrowDown size={12} /></button> : null}
           </div>
           <h3 className="coach-question">{answer.questionText ?? "正在确认对方的问题…"}</h3>
-          {answerText ? <div className="coach-answer-text"><ReactMarkdown>{answerText}</ReactMarkdown></div> : expired ? <p className="coach-inline-status">修订前的回答尚未生成完整内容。</p> : !answer.errorClass && answer.status !== "rejected" ? <p className="coach-inline-status" role="status">正在生成可直接说出口的回答…</p> : null}
+          {answerText ? <div className="coach-answer-text"><ReactMarkdown skipHtml disallowedElements={["img"]} unwrapDisallowed>{answerText}</ReactMarkdown></div> : expired ? <p className="coach-inline-status">修订前的回答尚未生成完整内容。</p> : !answer.errorClass && answer.status !== "rejected" ? <p className="coach-inline-status" role="status">正在生成可直接说出口的回答…</p> : null}
           {!expired && (answer.errorClass || answer.status === "rejected") ? <p className="coach-inline-error" role="alert">{answerError(answer)}</p> : null}
           <div className="coach-answer-actions">
             {answerText ? <button className="coach-text-button" type="button" onClick={() => void copy()}><Copy size={14} />复制完整建议</button> : null}

@@ -1,0 +1,17 @@
+.product-navigation .local-privacy-badge {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px;
+  color: inherit;
+  font-size: 12px;
+  opacity: .74;
+  white-space: nowrap;
+}
+.product-navigation.is-collapsed .local-privacy-badge { justify-content: center; }
+.history-empty-state .history-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+}

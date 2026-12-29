@@ -22,6 +22,7 @@ from meeting_copilot_web_mvp.v2_pipeline import DueCoachRefreshScheduler, Durabl
 
 from ..asr.engine_lifecycle import EngineController
 from .app_constants import REALTIME_PROVIDER_CIRCUIT_SCOPES, _log
+from .pi_copilot_v2 import PiCopilotV2
 from .runtime_policy import _positive_provider_lane_setting
 
 
@@ -65,6 +66,7 @@ class RuntimeSetupMixin:
         self.app.state.desktop_parent_watchdog_task = None
 
     def initialize_coach_runtime(self) -> None:
+        self.copilot_v2 = PiCopilotV2(self)
         evidence_registry_factory = self._create_evidence_registry if self.v2_persistence is not None else None
         try:
             self.app.state.pi_coach_runtime = PiCoachRuntimePool(
@@ -301,12 +303,14 @@ class RuntimeSetupMixin:
         self.app.router.add_event_handler("startup", self._start_desktop_parent_watchdog)
         self.app.router.add_event_handler("startup", self._start_data_governance)
         self.app.router.add_event_handler("startup", self._start_pi_bridge_runtime)
+        self.app.router.add_event_handler("startup", self.copilot_v2.start)
         self.app.router.add_event_handler("startup", self._start_v2_executor)
         self.app.router.add_event_handler("startup", self._start_recording_import_runtime)
         if self.app.state.transcript_recovery is not None:
             self.app.router.add_event_handler("startup", self.app.state.transcript_recovery.start)
         self.app.router.add_event_handler("shutdown", self._stop_desktop_parent_watchdog)
         self.app.router.add_event_handler("shutdown", self._stop_active_v2_capture_tasks)
+        self.app.router.add_event_handler("shutdown", self.copilot_v2.stop)
         self.app.router.add_event_handler("shutdown", self._stop_recording_import_runtime)
         if self.app.state.transcript_recovery is not None:
             self.app.router.add_event_handler("shutdown", self.app.state.transcript_recovery.stop)

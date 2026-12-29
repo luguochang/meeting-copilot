@@ -141,6 +141,7 @@ describe("MeetingPreflightDialog", () => {
   });
 
   afterEach(() => {
+    window.localStorage.removeItem("talktrace.recording_notice_ack");
     vi.useRealTimers();
     delete window.__TAURI__;
     delete window.__TAURI_INTERNALS__;
@@ -148,7 +149,37 @@ describe("MeetingPreflightDialog", () => {
     vi.restoreAllMocks();
   });
 
-  it("collects consent, device and meeting-scoped technical terms before start", async () => {
+  it("keeps mic-only start available when the display API is missing", async () => {
+    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "麦克风 + 会议声音" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "仅麦克风" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/当前浏览器不支持共享会议声音/)).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "检查麦克风" })).toBeEnabled());
+  });
+
+  it("requests sharing inside the click and retries mic-only without creating a cancelled meeting", async () => {
+    const share = vi.fn().mockRejectedValue(new DOMException("cancel", "NotAllowedError"));
+    Object.assign(navigator.mediaDevices, { getDisplayMedia: share });
+    const onStart = vi.fn();
+    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
+    fireEvent.click(screen.getByRole("button", { name: "麦克风 + 会议声音" }));
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    const submit = screen.getByRole("button", { name: "开始会议" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    expect(share).toHaveBeenCalledOnce();
+    expect(await screen.findByText(/已取消或无法共享/)).toBeVisible();
+    expect(onStart).not.toHaveBeenCalled();
+    expect(stopTrack).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "仅麦克风" }));
+    expect(screen.queryByText(/已取消或无法共享/)).not.toBeInTheDocument();
+    await completeBrowserProbe();
+    fireEvent.click(submit);
+    await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
+    expect(share).toHaveBeenCalledOnce();
+  });
+
+  it("collects consent, device and a trimmed optional name before start", async () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
 
@@ -156,16 +187,14 @@ describe("MeetingPreflightDialog", () => {
     expect(await screen.findByText("本地中文实时识别可用")).toBeVisible();
     expect(screen.getByText("AI 已连接 · gpt-5.5")).toBeVisible();
     expect(screen.getByText("本地可写 4.0 GB · 本场预计 110 MB")).toBeVisible();
-    fireEvent.click(screen.getByText("会议与教练设置"));
-    fireEvent.change(screen.getByPlaceholderText(/checkout-service/), {
-      target: { value: "P99，checkout-service\np99" },
-    });
+    fireEvent.change(screen.getByLabelText(/会议名称/), { target: { value: "  客户回访  " } });
     await completeBrowserProbe();
     fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
     fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
 
     await waitFor(() => expect(onStart).toHaveBeenCalledWith({
-      hotwords: ["P99", "checkout-service"],
+      hotwords: [],
+      title: "客户回访",
       inputSource: "microphone",
       inputDeviceId: "mic-1",
       inputDeviceName: "MacBook Microphone",
@@ -178,34 +207,33 @@ describe("MeetingPreflightDialog", () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
     await screen.findByText("本地中文实时识别可用");
-    fireEvent.click(screen.getByText("会议与教练设置"));
-    expect(screen.getByRole("radio", { name: "帮助我参与讨论" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByText(/无需先填写主题或上传资料/)).toBeVisible();
+    expect(screen.getByLabelText(/会议名称/)).toHaveValue("");
+    for (const field of ["本场主要帮助", "帮助我参与讨论", "优先回答听到的问题", "教练技能包", "我的角色",
+      "会议目标", "重点关注", "整理格式", "主动建议", "本次会议技术词", "会前准备", "转写设置", "刷新会前简报"]) {
+      expect(screen.queryByText(new RegExp(field))).not.toBeInTheDocument();
+    }
     await completeBrowserProbe(); fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
     fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
     await waitFor(() => expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ liveAnalysisProfile: "participation", hotwords: [] })));
     expect(onStart.mock.calls[0][0]).not.toHaveProperty("meetingGoal");
     expect(onStart.mock.calls[0][0]).not.toHaveProperty("participantRole");
   });
-  it("keeps the explicit answering choice while optional goals and presets change", async () => {
+  it("keeps a saved answering profile when the title changes without exposing the legacy form", async () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
-    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
+    render(<MeetingPreflightDialog open busy={false} initialLiveAnalysisProfile="legacy" onCancel={vi.fn()} onStart={onStart} />);
     await screen.findByText("本地中文实时识别可用");
-    fireEvent.click(screen.getByRole("radio", { name: "优先回答听到的问题" }));
-    fireEvent.click(screen.getByText("会议与教练设置"));
-    fireEvent.change(screen.getByDisplayValue("通用对话教练"), { target: { value: "project" } });
-    fireEvent.change(screen.getByPlaceholderText("本场会议需要达成什么结果"), { target: { value: "确认订单边界" } });
-    expect(screen.getByRole("radio", { name: "优先回答听到的问题" })).toHaveAttribute("aria-checked", "true");
-    await completeBrowserProbe(); fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音")); fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
-    await waitFor(() => expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ liveAnalysisProfile: "legacy", meetingGoal: "确认订单边界", presetId: "project" })));
+    fireEvent.change(screen.getByLabelText(/会议名称/), { target: { value: "确认订单边界" } });
+    await completeBrowserProbe();
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
+    await waitFor(() => expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ liveAnalysisProfile: "legacy", title: "确认订单边界" })));
   });
-  it("displays the persisted profile read-only once the meeting has audio, without blocking other optional edits", async () => {
+  it("keeps the locked profile invisible once the meeting has audio without blocking other edits", async () => {
     render(<MeetingPreflightDialog open busy={false} initialLiveAnalysisProfile="legacy" liveAnalysisProfileLocked onCancel={vi.fn()} onStart={vi.fn()} />);
     await screen.findByText("本地中文实时识别可用");
-    expect(screen.getByRole("radio", { name: "优先回答听到的问题" })).toBeDisabled();
-    expect(screen.getByRole("radio", { name: "帮助我参与讨论" })).toBeDisabled();
-    fireEvent.click(screen.getByText("会议与教练设置"));
-    expect(screen.getByPlaceholderText("本场会议需要达成什么结果")).toBeEnabled();
+    expect(screen.queryByRole("radio", { name: "优先回答听到的问题" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "帮助我参与讨论" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/会议名称/)).toBeEnabled();
   });
   it("waits for a persisted draft read before start and keeps the receipt when preflight is cancelled", async () => {
     const draft: MaterialSet = { id: "prepared-materials", state: "draft", meeting_id: null, revision: 8, context_revision: 0 };
@@ -232,9 +260,8 @@ describe("MeetingPreflightDialog", () => {
     const knowledgeApi = { listProjects: vi.fn().mockResolvedValue({ items: [{ id: "project", name: "会前项目", archivedAtMs: null }], hasMore: false, nextCursor: null }), listFolders: vi.fn().mockResolvedValue({ items: [], hasMore: false, nextCursor: null }) } as unknown as KnowledgeApi;
     const projectApi = { previewBrief: vi.fn().mockResolvedValue({ projectId: "project", projectName: "会前项目", revision: 12, folderId: null, documentIds: null, generatedAtMs: 1000, decisions: [{ id: "decision", projectId: "project", type: "decision", text: "上次已确认需法务审核", status: "active", owner: null, due: null, sourceRefs: [], revision: 1 }], unfinishedTasks: [], openQuestions: [], needsReview: [], needsReviewDocuments: [], truncated: false }) } as unknown as ProjectOutcomesApi;
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} knowledgeApi={knowledgeApi} projectApi={projectApi} />);
-    fireEvent.click(screen.getByText("项目资料与会前准备"));
     await screen.findByRole("option", { name: "会前项目" }); fireEvent.change(screen.getByLabelText("会议资料项目"), { target: { value: "project" } });
-    expect(await screen.findByText("上次已确认需法务审核")).toBeVisible(); expect(screen.getByText(/项目第 12 版/)).toBeVisible();
+    expect(screen.queryByText("刷新会前简报")).not.toBeInTheDocument();
     const briefing = await screen.findByRole("region", { name: "项目背景与上次遗留" });
     await waitFor(() => expect(briefing).toHaveTextContent("上次会议 · 预算评审"));
     expect(briefing).toHaveTextContent("先落实人员再发布。");
@@ -244,16 +271,20 @@ describe("MeetingPreflightDialog", () => {
     expect(briefing).toHaveTextContent("2 份待复核");
     fireEvent.change(screen.getByLabelText("会议资料项目"), { target: { value: "" } });
     expect(briefing).not.toBeInTheDocument();
-    expect(projectApi.previewBrief).toHaveBeenCalledWith({ projectId: "project", folderId: null, documentIds: null }, expect.any(AbortSignal));
+    expect(projectApi.previewBrief).not.toHaveBeenCalled();
     expect(onStart).not.toHaveBeenCalled(); expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/providers/llm/probe"))).toBe(false);
   });
-  it("inherits confirmed defaults then preserves an explicit meeting override across scene changes", async () => {
+  it("inherits confirmed defaults without the legacy policy and scene form", async () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
     const memoryApi = { preview: vi.fn().mockResolvedValue({ projectId: null, scene: "general", preferences: { suggestion_policy: "off" }, sources: [{ id: "global-pref", scope: "global", scene: "", revision: 1 }] }) } as unknown as MemoryApi;
     render(<MeetingPreflightDialog open busy={false} memoryApi={memoryApi} onCancel={vi.fn()} onStart={onStart} />);
-    await screen.findByText("本地中文实时识别可用"); fireEvent.click(screen.getByText("会议与教练设置")); await waitFor(() => expect(screen.getByRole("combobox", { name: /^主动建议/ })).toHaveValue("off")); expect(screen.getByText(/已读取全局已确认偏好/)).toBeVisible();
-    fireEvent.change(screen.getByRole("combobox", { name: /^主动建议/ }), { target: { value: "standard" } }); fireEvent.change(screen.getByDisplayValue("通用对话教练"), { target: { value: "project" } }); expect(screen.getByRole("combobox", { name: /^主动建议/ })).toHaveValue("standard"); expect(memoryApi.preview).toHaveBeenCalledOnce();
-    await completeBrowserProbe(); fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音")); fireEvent.click(screen.getByRole("button", { name: "开始会议" })); await waitFor(() => expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ proactiveSuggestionPolicy: "standard", presetId: "project" })));
+    await screen.findByText("本地中文实时识别可用");
+    expect(screen.queryByRole("combobox", { name: /^主动建议/ })).not.toBeInTheDocument();
+    expect(memoryApi.preview).toHaveBeenCalledOnce();
+    await completeBrowserProbe();
+    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
+    fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
+    await waitFor(() => expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ proactiveSuggestionPolicy: "off" })));
   });
   it("starts with the current policy when an optional preference lookup is slow", async () => {
     const onStart = vi.fn().mockResolvedValue(undefined);
@@ -266,26 +297,24 @@ describe("MeetingPreflightDialog", () => {
     expect(onStart).toHaveBeenCalledOnce();
   });
 
-  it("selects a scene coach skill and explains its realtime behavior", async () => {
-    const onStart = vi.fn().mockResolvedValue(undefined);
-    render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={onStart} />);
-
-    fireEvent.click(screen.getByText("运行详情"));
-    expect(await screen.findByText("本地中文实时识别可用")).toBeVisible();
-    fireEvent.click(screen.getByText("会议与教练设置"));
-    fireEvent.change(screen.getByDisplayValue("通用对话教练"), { target: { value: "interview" } });
-
-    expect(screen.getByText(/中立追问补齐具体行为/)).toBeVisible();
-    await completeBrowserProbe();
-    fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
-    fireEvent.click(screen.getByRole("button", { name: "开始会议" }));
-
-    await waitFor(() => expect(onStart).toHaveBeenCalledWith(expect.objectContaining({
-      presetId: "interview",
-      meetingGoal: "完整记录访谈洞察和待验证假设",
-      focusPoints: ["用户原话", "痛点", "需求", "待验证假设"],
-      outputFormat: "brief",
-    })));
+  it("remembers recording consent on reopening and honors revocation before another meeting", async () => {
+    const renderDialog = () => render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
+    const consent = () => screen.getByLabelText("我已告知参会者并确认可以录音");
+    const first = renderDialog();
+    await screen.findByText("本地中文实时识别可用");
+    expect(consent()).not.toBeChecked();
+    fireEvent.click(consent());
+    first.unmount();
+    const second = renderDialog();
+    await screen.findByText("本地中文实时识别可用");
+    expect(consent()).toBeChecked();
+    expect(screen.getByRole("button", { name: "开始会议" })).toBeEnabled();
+    fireEvent.click(consent());
+    expect(screen.getByRole("button", { name: "开始会议" })).toBeDisabled();
+    second.unmount();
+    renderDialog();
+    await screen.findByText("本地中文实时识别可用");
+    expect(consent()).not.toBeChecked();
   });
 
   it("keeps system audio hidden in the Web runtime", async () => {
@@ -1026,8 +1055,7 @@ describe("MeetingPreflightDialog", () => {
     fireEvent.click(screen.getByText("运行详情"));
     const basic = await screen.findByText("通用模型文字响应正常 · text-only");
     expect(basic.closest("div")).toHaveClass("preflight-status--ready");
-    if (enabled) expect(screen.getByText("Pi 工具测试失败，可在 AI 设置中重试。")).toBeVisible();
-    else expect(screen.queryByText(/Pi 工具测试失败/)).toBeNull();
+    expect(screen.queryByText(/Pi 工具测试失败/)).toBeNull();
   });
 
   it("explicitly syncs saved desktop AI config and refreshes preflight health without probing", async () => {

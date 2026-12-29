@@ -16,6 +16,10 @@ from meeting_copilot_web_mvp.app import create_app
 RUNTIME_MANIFEST_TEMPLATE = (
     Path(__file__).resolve().parents[3] / "desktop_tauri" / "runtime-bundle-manifest.json"
 )
+# The portable Web checkout excludes the desktop application. Exercise the same
+# sealed component checks using only the file-ASR portion of its manifest.
+if not RUNTIME_MANIFEST_TEMPLATE.is_file():
+    RUNTIME_MANIFEST_TEMPLATE = Path(__file__).with_name("fixtures") / "file-asr-manifest.json"
 
 
 def _component_record(bundle: Path, relative: str, *, kind: str) -> dict:

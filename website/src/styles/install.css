@@ -1,0 +1,96 @@
+.segmented {
+  display: inline-flex;
+  align-items: stretch;
+  padding: 4px;
+  border-radius: 14px;
+  background: #e9ebf0cc;
+  box-shadow: inset 0 0 0 1px #131e2c08;
+}
+.segmented button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 17px;
+  min-height: 38px;
+  color: #575b63;
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.35;
+  border-radius: 10px;
+  white-space: nowrap;
+  transition: transform .18s var(--ease);
+}
+.segmented button:hover { color: #101114; }
+.segmented button:active { transform: scale(.97); }
+.segmented .is-active {
+  background: #fff;
+  color: #191a1c;
+  font-weight: 500;
+  box-shadow: 0 1px 4px #1519231a, 0 0 0 1px #14172a08;
+}
+.install-bar { container: install / inline-size; width: min(100%,630px); text-align: center; margin-inline: auto; }
+.install-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 100px;
+  align-items: center;
+  gap: 12px;
+  margin: 24px auto 0;
+  animation: fade .26s var(--ease);
+}
+.install-download {
+  min-height: 54px;
+  padding: 14px 32px;
+  font-size: 17px;
+  box-shadow: inset 0 1px 1px #ffffff35, 0 6px 18px #0063c620;
+}
+.install-bar .install-hint { margin: 0; font-size: 14px; line-height: 1.6; color: var(--color-text-muted); }
+.terminal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 10px 9px 18px;
+  background: #1b1d22;
+  color: white;
+  border-radius: 14px;
+  text-align: left;
+  max-width: 100%;
+  box-shadow: var(--shadow-product);
+}
+.install-bar .terminal code { color: inherit; background: none; font: 14px/1.55 var(--font-mono); padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.command-copy { flex: none; }
+.install-panel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  line-height: 1.4;
+  font-size: 14px;
+  min-height: 30px;
+  transition: transform .2s var(--ease);
+}
+.command-copy button { width: 77px; min-height: 36px; background: #ffffff1a; border-radius: 8px; font-size: 13px; }
+.ai-copy button { color: var(--color-primary-strong); }
+.install-panel button:hover { transform: translateY(-1px); }
+.install-panel button:active { transform: scale(.98); }
+.ai-copy button[data-copied=true] { color: var(--color-success); }
+.command-copy button[data-copied=true] { color: #82e9b4; }
+.install-panel [data-copied=true] svg { animation: confirm .35s var(--ease); }
+@keyframes confirm { 0% { transform: scale(.4); opacity: 0; } 55% { transform: scale(1.22); } }
+.copy-fallback { display: block; color: inherit; margin: 8px 0; font: 13px/1.6 var(--font-sans); }
+.copy-fallback textarea { display: block; width: 100%; color: #17181b; padding: 6px; resize: vertical; }
+.terminal:has(.copy-fallback) { flex-direction: column; align-items: stretch; }
+@container install (max-width: 500px) {
+  .install-tabs { display: grid; grid-template-columns: 1.15fr 1.28fr .64fr; }
+  .install-tabs button { padding-inline: 0; font-size: clamp(11px,3.65cqw,14px); }
+  .install-tabs svg { display: none; }
+  .install-panel { margin-top: 20px; gap: 10px; min-height: 112px; }
+  .install-bar .terminal code { font-size: 12px; }
+  .install-bar .terminal code span { display: inline-block; max-width: 100%; }
+  .terminal { padding-left: 12px; gap: 8px; }
+  .command-copy button { width: 42px; flex-direction: column; font-size: 11px; gap: 1px; }
+  .command-copy button span { display: none; }
+  .ai-copy button, .install-bar .install-hint { font-size: clamp(12px,3.65cqw,14px); }
+}

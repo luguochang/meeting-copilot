@@ -19,6 +19,7 @@ let runtimeReply: () => Promise<Response>;
 let prepareReply: () => Promise<Response>;
 let capabilityReply: (url: string) => Promise<Response>;
 let componentAvailable: boolean;
+let storageAvailable: boolean;
 let fetchMock: ReturnType<typeof vi.fn>;
 const onStart = vi.fn();
 const onCancel = vi.fn();
@@ -27,6 +28,7 @@ beforeEach(() => {
   delete window.__TAURI__; delete window.__TAURI_INTERNALS__;
   sessionStorage.clear(); localStorage.clear();
   componentAvailable = true;
+  storageAvailable = true;
   runtimeReply = async () => response(runtime({ offline: false }));
   prepareReply = async () => response({ ok: true });
   capabilityReply = async (url) => response(correctionCapabilityFixture(requestedCorrectionMode(url)));
@@ -36,7 +38,7 @@ beforeEach(() => {
     if (url.startsWith("/providers/asr/correction-capability?")) return capabilityReply(url);
     if (url === "/providers/asr/runtime") return runtimeReply();
     if (url === "/providers/asr/prewarm" && init?.method === "POST") return prepareReply();
-    if (url === "/v2/storage/preflight") return Promise.resolve(response({ allowed: true, writable_capacity_bytes: 4 * 1024 ** 3, estimated_meeting_bytes: 110 * 1024 ** 2 }));
+    if (url === "/v2/storage/preflight") return Promise.resolve(response({ allowed: storageAvailable, writable_capacity_bytes: 4 * 1024 ** 3, estimated_meeting_bytes: 110 * 1024 ** 2 }));
     if (url === "/providers/status") return Promise.resolve(response({ configured: true, runtime_synced: true, probe_status: "not_run", model: "gpt-test" }));
     if (url === "/providers/health") return Promise.resolve(response({ llm: { configured: true }, asr: { realtime_asr_available: componentAvailable } }));
     throw new Error(`Unexpected mock request: ${url}`);
@@ -51,7 +53,9 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function panel() {
-  return render(<MeetingPreflightDialog open busy={false} initialCorrectionMode="local_and_llm" onCancel={onCancel} onStart={onStart} />);
+  const view = render(<MeetingPreflightDialog open busy={false} initialCorrectionMode="local_and_llm" onCancel={onCancel} onStart={onStart} />);
+  fireEvent.click(screen.getByText("运行详情").closest("summary")!);
+  return view;
 }
 
 function postCalls() { return fetchMock.mock.calls.filter(([url, init]) => url === "/providers/asr/prewarm" && init?.method === "POST"); }
@@ -61,7 +65,6 @@ describe("explicit local ASR preparation", () => {
     runtimeReply = async () => response({ ...runtime(), legacy_funasr_visible: flag });
     panel();
     const details = await screen.findByText("本地轻量转写，原文会持续保存。");
-    fireEvent.click(screen.getByText("转写设置").closest("summary")!);
     expect(details).toBeVisible();
     expect(document.body).not.toHaveTextContent(/本地精修|内存|FunASR|离线精修|8 GiB/i);
     expect(screen.queryByRole("radiogroup", { name: "本场文字校对模式" })).toBeNull();
@@ -102,7 +105,7 @@ describe("explicit local ASR preparation", () => {
       ? Promise.resolve(response({ status, requested_engine: "sherpa_xasr_960", message: "缺少模型" }))
       : previous(input, init));
     render(<MeetingPreflightDialog open busy={false} onCancel={onCancel} onStart={onStart} />);
-    await screen.findByText(status === "failed" ? /缺少模型/ : /X-ASR 960 ms 加载中 · 轻量转写/);
+    await screen.findByText(status === "failed" ? /缺少模型/ : /X-ASR 960 ms 加载中/);
     fireEvent.click(screen.getByLabelText("我已告知参会者并确认可以录音"));
     expect(screen.getByRole("button", { name: "开始会议" })).toBeEnabled();
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url))
@@ -114,12 +117,28 @@ describe("explicit local ASR preparation", () => {
     render(<MeetingPreflightDialog open busy={false} onCancel={vi.fn()} onStart={vi.fn()} />);
     const check = screen.getByRole("button", { name: "检查麦克风" });
     const consent = screen.getByLabelText("我已告知参会者并确认可以录音");
-    const options = await screen.findByText("转写设置");
+    const options = await screen.findByText("运行详情");
     expect(check.compareDocumentPosition(consent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(consent.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(options.closest("details")).not.toHaveAttribute("open");
-    expect(screen.getByText("运行详情").closest("details")).not.toHaveAttribute("open");
+    expect(screen.queryByText("转写设置")).not.toBeInTheDocument();
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("opens status details automatically when storage is unavailable and blocks recording", async () => {
+    storageAvailable = false;
+    render(<MeetingPreflightDialog open busy={false} onCancel={onCancel} onStart={onStart} />);
+    await screen.findByText("本地空间不足或不可用");
+    await waitFor(() => expect(screen.getByText("运行详情").closest("details")).toHaveAttribute("open"));
+    expect(screen.getByRole("button", { name: "开始会议" })).toBeDisabled();
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("keeps a healthy saved local refinement choice collapsed", async () => {
+    runtimeReply = async () => response(runtime());
+    render(<MeetingPreflightDialog open busy={false} initialCorrectionMode="local_and_llm" onCancel={onCancel} onStart={onStart} />);
+    await screen.findByText("离线精修进程已就绪");
+    expect(screen.getByText("运行详情").closest("details")).not.toHaveAttribute("open");
   });
 
   it("defaults a new meeting to lightweight transcription without offline preparation", async () => {
@@ -185,7 +204,7 @@ describe("explicit local ASR preparation", () => {
 
   it("preserves the stored LLM-only choice when an existing meeting is locked", async () => {
     render(<MeetingPreflightDialog open busy={false} initialCorrectionMode="llm_only" liveAnalysisProfileLocked onCancel={onCancel} onStart={onStart} />);
-    fireEvent.click(screen.getByText("转写设置"));
+    fireEvent.click(screen.getByText("运行详情"));
     expect(await screen.findByText("本场将使用：轻量转写")).toBeVisible();
     expect(screen.getByRole("radio", { name: "轻量转写" })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("radio", { name: "本地精修" })).toBeDisabled();

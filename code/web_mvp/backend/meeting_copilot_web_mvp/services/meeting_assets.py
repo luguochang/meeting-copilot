@@ -12,6 +12,8 @@ from fastapi.responses import StreamingResponse
 
 from meeting_copilot_web_mvp import audio_assets
 from meeting_copilot_web_mvp.data_governance import normalize_deletion_scope
+from . import copilot_stream
+from ..repositories.pi_copilot_events import EVENT_TYPE as COPILOT_STATUS
 from ..repositories.recording_integrity import recording_status
 from meeting_copilot_web_mvp.recording_status import recording_attempt_failed, recording_needs_assembly
 from meeting_copilot_web_mvp.v2_persistence import DEFAULT_EVENT_PAGE_LIMIT, MAX_EVENT_PAGE_LIMIT
@@ -119,36 +121,39 @@ class MeetingAssetsMixin:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {
             **page,
-            "events": [self._decorate_v2_formal_event(event) for event in page["events"]],
+            "events": [self._public_meeting_event(event) for event in page["events"]],
         }
+
+    def _public_meeting_event(self, event):
+        if event["type"] == COPILOT_STATUS:
+            payload = self.copilot_v2.events.visible_payload(event["meeting_id"], event["payload"])
+            return {**event, "payload": payload}
+        return self._decorate_v2_formal_event(event)
 
     def _stream_meeting_events(self, after_seq, persistence, meeting_id, limit, once, request):
         async def stream_events():
             cursor = after_seq
-            while True:
-                page = await asyncio.to_thread(
-                    persistence.list_event_page,
-                    meeting_id,
-                    after_seq=cursor,
-                    limit=limit,
-                )
-                events = [self._decorate_v2_formal_event(event) for event in page["events"]]
-                if events:
-                    for event in events:
+            with copilot_stream.subscribe(self, meeting_id, replay_only=once) as inbox:
+                while not inbox.lagged:
+                    page = await asyncio.to_thread(
+                        persistence.list_event_page, meeting_id, after_seq=cursor, limit=limit,
+                    )
+                    # A model may finish while this poll is in flight. Deliver
+                    # all preceding chunks before its durable terminal status.
+                    for frame in inbox.drain():
+                        yield frame
+                    for raw in page["events"]:
+                        event = self._public_meeting_event(raw)
                         cursor = max(cursor, int(event["seq"]))
-                        encoded = json.dumps(
-                            event,
-                            ensure_ascii=False,
-                            separators=(",", ":"),
-                        )
-                        yield (f"id: {event['seq']}\nevent: {event['type']}\ndata: {encoded}\n\n")
-                if not events:
-                    yield f": heartbeat after_seq={cursor}\n\n"
-                if once or await request.is_disconnected():
-                    return
-                if page["has_more"]:
-                    continue
-                await asyncio.sleep(0.25)
+                        encoded = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+                        yield f"id: {event['seq']}\nevent: {event['type']}\ndata: {encoded}\n\n"
+                    if not page["events"]:
+                        yield f": heartbeat after_seq={cursor}\n\n"
+                    if once or await request.is_disconnected():
+                        return
+                    if not page["has_more"]:
+                        async for frame in inbox.until_next_poll():
+                            yield frame
 
         return StreamingResponse(
             stream_events(),

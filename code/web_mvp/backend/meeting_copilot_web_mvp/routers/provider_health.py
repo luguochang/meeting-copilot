@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
 from meeting_copilot_web_mvp import capability_status, llm_service, provider_config_runtime
-from meeting_copilot_web_mvp.pi_coach_runtime import configured_coach_runtime
 
 from ..services.app_constants import REALTIME_PROVIDER_CIRCUIT_SCOPES
+from ..services.copilot_settings import coach_available, coach_requested, experimental_pi_visible, legacy_runtime
 from ..services.provider_policy import _realtime_provider_identity
 
 
@@ -36,6 +35,8 @@ class ProviderHealthMixin:
             .to_dict()
             for scope in REALTIME_PROVIDER_CIRCUIT_SCOPES
         }
+        legacy = legacy_runtime()
+        enabled = coach_available() and coach_requested(self)
         return {
             **runtime_status,
             "text_probe_status": self._text_probe_status(llm_config),
@@ -45,7 +46,7 @@ class ProviderHealthMixin:
                 runtime_status,
                 lane_circuits,
                 self.provider_lane_registry,
-                pi_enabled=(configured_coach_runtime() == "pi" and self._realtime_coach_enabled()),
+                pi_enabled=legacy and enabled,
                 correction_enabled=bool(self._current_settings()["asr"]["l2_correction_enabled"]),
                 snapshots=self.pipeline_traces.slo_snapshots(),
             ),
@@ -56,6 +57,7 @@ class ProviderHealthMixin:
         provider_meta = llm_service.provider_metadata(config)
         runtime_status = provider_config_runtime.get_status(config).to_dict()
         response_errors = list(errors or [])
+        requested = coach_requested(self)
         configured_error = getattr(self.app.state, "web_provider_config_error", None)
         if configured_error:
             response_errors.append(configured_error)
@@ -63,10 +65,10 @@ class ProviderHealthMixin:
             "command_status": "error" if response_errors else "ok",
             "configured": config is not None,
             "config_source": ("web" if llm_service.runtime_configured() else "environment") if config else "none",
-            "experimental_pi_visible": (
-                os.getenv("MEETING_COPILOT_SHOW_EXPERIMENTAL_PI") == "1"
-                or os.getenv("MEETING_COPILOT_REALTIME_COACH_ENABLED") == "1"
-            ),
+            "experimental_pi_visible": experimental_pi_visible(),
+            "realtime_coach_runtime": "pi_legacy" if legacy_runtime() else "python",
+            "realtime_coach_requested": requested,
+            "realtime_coach_enabled": requested and coach_available(),
             "api_key_present": config is not None,
             "base_url": config.base_url if config is not None else None,
             "model": config.model if config is not None else None,

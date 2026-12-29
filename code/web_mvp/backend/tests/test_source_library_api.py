@@ -119,3 +119,20 @@ def test_sources_api_without_sqlite_returns_clear_error():
     with TestClient(app) as client:
         assert client.get("/v2/notes/page").status_code == 503
         assert client.post("/v2/knowledge/notes/x/import", json={"project_id": "p", "expected_source_version": 1}).status_code == 503
+
+
+def test_note_auto_confirm_is_idempotent_and_keeps_later_edits(api):
+    client, persistence, library, project = api
+    persistence.create_note(note_id="copy", meeting_id="meeting", title="结论", body="第一期上线",
+                            source_kind="manual", source_message_id=None, evidence=[], now_ms=500)
+    path = "/v2/knowledge/notes/copy/import"
+    data = {"project_id": project["id"], "expected_source_version": 1, "auto_confirm": True}
+    response = client.post(path, json=data)
+    assert response.status_code == 201
+    document = response.json()["document"]
+    assert document["active_version_id"] == response.json()["version"]["id"]
+    assert document["status"] == "active"
+    replacement = library.add_version(document["id"], "第二期上线")
+    library.confirm_version(document["id"], replacement["id"], expected_revision=document["revision"] + 1)
+    repeated = client.post(path, json=data).json()
+    assert repeated["already_imported"] and repeated["document"]["active_version_id"] == replacement["id"]

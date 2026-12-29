@@ -1,7 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HttpMeetingApi, type MeetingApi } from "../../api/client";
-import type { KnowledgeApi } from "../../api/knowledge";
 import { parseDocumentSourceEvidence, serializeDocumentSource } from "../../api/sourceEvidence";
 import { ReviewAskHistory } from "../review/ReviewAskHistory";
 import { AiWorkspace } from "./AiWorkspace";
@@ -42,19 +41,12 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-it("reads the previous meeting rather than echoing the current one when opening the live goals tab", async () => {
+it("reads the previous meeting rather than echoing the current one in the compact project briefing", async () => {
   const fetcher = vi.fn(async (path: string) => Response.json(path.endsWith("/briefing") ? briefing : {
     items: [briefing.latest_meeting, { meeting_id: "previous", title: "首次评审" }], has_more: false,
   }));
   vi.stubGlobal("fetch", fetcher);
-  const api = { getAskThreads: async () => [], getChapters: async () => [], listNotes: async () => [] } as unknown as MeetingApi;
-  const knowledge = {
-    getMeetingContext: async () => ({ projectId: "p", folderId: null, documentIds: null, revision: 1 }),
-    listProjects: async () => ({ items: [briefing.project] }), listFolders: async () => ({ items: [] }),
-  } as unknown as KnowledgeApi;
-  render(<AiWorkspace {...liveProps} api={api} knowledgeApi={knowledge} />);
-  expect(fetcher).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("tab", { name: "会议目标" }));
+  render(<ProjectBriefingCard currentMeetingId="current" projectId="p" />);
   expect(await screen.findByText("上次会议 · 首次评审")).toBeVisible();
   expect(screen.getByText("上次评审结果")).toBeVisible();
   expect(fetcher.mock.calls.map(([path]) => path)).toEqual([

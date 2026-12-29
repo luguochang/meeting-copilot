@@ -1,4 +1,4 @@
-import { parseProviderProbeResult, type ProviderProbeStatus, type ProviderProbeResult, type ProviderStatus } from "../../api/schema";
+import { type ProviderProbeStatus, type ProviderStatus } from "../../api/schema";
 import { resolveTauriInvoke } from "../../desktop/tauri";
 
 export type ProviderApiStyle = "chat_completions" | "responses";
@@ -116,29 +116,6 @@ function editableCorrectionModel(response: ProviderConfigResponse): string {
   return response.correction_model ?? response.model ?? "";
 }
 
-export function statusAfterProbe(
-  base: ProviderStatus,
-  probeResult: ProviderProbeResult | null,
-): ProviderStatus {
-  return {
-    ...base,
-    // A successful HTTP response without a valid readiness contract is not a
-    // successful probe. Keep the runtime connected, but require a fresh test.
-    probe_status: probeResult ? "succeeded" : "not_run",
-    operational: probeResult?.operational ?? null,
-    realtime_ready: probeResult?.realtime_ready ?? null,
-    probe_latency_ms: probeResult?.probe_latency_ms ?? null,
-    probe_usage: probeResult?.usage ?? null,
-    realtime_cutoff_ms: probeResult?.realtime_cutoff_ms ?? base.realtime_cutoff_ms,
-  };
-}
-
-export function probeSuccessMessage(probeResult: ProviderProbeResult | null, suffix = ""): string {
-  if (probeResult?.realtime_ready === true) return `模型工具调用通过，Pi 实时链路待验收${suffix}`;
-  if (probeResult?.realtime_ready === false) return `模型可调用工具，但超过实时窗口${suffix}`;
-  return `Provider 已连接，模型工具调用待确认${suffix}`;
-}
-
 export async function requestJson<T>(path: string, patch?: { enabled: boolean }): Promise<T> {
   const response = await fetch(path, {
     method: patch ? "PATCH" : "GET",
@@ -175,8 +152,8 @@ export async function requestWebProviderConfig(
   return body as ProviderConfigResponse;
 }
 
-export async function requestProbe(scope: "text" | "pi_tool_call") {
-  const response = await fetch(scope === "text" ? "/providers/llm/probe?scope=text" : "/providers/llm/probe", {
+export async function requestProbe() {
+  const response = await fetch("/providers/llm/probe?scope=text", {
     method: "POST",
     headers: { "X-Meeting-Copilot-Verification": "1" },
   });
@@ -189,16 +166,6 @@ export async function requestProbe(scope: "text" | "pi_tool_call") {
     throw new Error(detailMessage ?? `连接测试失败（${response.status}）`);
   }
   return body;
-}
-
-export function piProbeResult(body: unknown): ProviderProbeResult | null {
-  try {
-    return parseProviderProbeResult(body);
-  } catch {
-    // Older sidecars returned only {ok:true}. The connection result remains
-    // useful, but readiness must stay unknown until a full probe is available.
-    return null;
-  }
 }
 
 export function connectionDraft(config: ProviderConfigResponse) {

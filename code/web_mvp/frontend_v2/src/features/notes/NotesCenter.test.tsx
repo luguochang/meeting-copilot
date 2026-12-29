@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HttpMeetingApi, type MeetingApi } from "../../api/client";
+import type { KnowledgeApi } from "../../api/knowledge";
 import type { MeetingNote } from "../../domain/events";
 import { NotesCenter } from "./NotesCenter";
 
@@ -45,9 +46,11 @@ it("counts attachment citations in a saved answer's original sources after archi
   await waitFor(() => expect(screen.queryByRole("button", { name: "归档笔记" })).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "已归档" }));
   await screen.findByRole("button", { name: "恢复笔记" });
-  const info = within(screen.getByRole("complementary", { name: "笔记信息" }));
-  expect(info.getByText("1 条")).toBeVisible();
-  expect(info.getByText("预算附件 · 第 1 版")).toBeVisible();
+  const info = within(screen.getByRole("region", { name: "笔记依据" }));
+  expect(info.getByRole("heading", { name: "原文依据 · 1 条" })).toBeVisible();
+  fireEvent.click(info.getByText("查看全部依据 · 1 条"));
+  expect(info.getByRole("button", { name: /预算附件 · 第 1 版/ })).toBeVisible();
+  expect(screen.queryByRole("complementary", { name: "笔记信息" })).toBeNull();
 });
 
 it("autosaves title and body through the actual HttpMeetingApi instance", async () => {
@@ -85,11 +88,10 @@ it("explains how first-time users save meeting answers and provides the existing
   const api = { listMeetings: vi.fn().mockResolvedValue({ meetings: [] }), listNotes: vi.fn().mockResolvedValue([]), createNote: vi.fn() } as unknown as MeetingApi;
   const openMeetings = vi.fn();
   render(<NotesCenter api={api} onOpenMeetings={openMeetings} onOpenMeeting={vi.fn()} onOpenEvidence={vi.fn()} />);
-  expect(await screen.findByText("尚未保存会议笔记")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "把重要回答留成会议笔记" })).toBeVisible();
-  expect(screen.getByText(/在「询问 AI」中提问，再点击回答下的「存为笔记」/)).toBeVisible();
-  expect(screen.getByText(/笔记保存后不会自动成为会议背景/)).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "查看会议" }));
+  expect(await screen.findByText("收藏会中副驾建议、划词摘录，或随时新建一条笔记。")).toBeVisible();
+  expect(screen.getByRole("button", { name: "新建笔记" })).toBeEnabled();
+  expect(screen.queryByText("笔记信息")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "会议记录" }));
   expect(openMeetings).toHaveBeenCalledOnce();
   expect(api.createNote).not.toHaveBeenCalled();
 });
@@ -158,7 +160,7 @@ it("preserves a conflicted note and explicitly compares the latest revision befo
   render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={vi.fn()} onOpenEvidence={vi.fn()} />); const field = await screen.findByRole("textbox", { name: "笔记正文" }); fireEvent.change(field, { target: { value: "我的内容" } }); fireEvent.click(await screen.findByRole("button", { name: "读取最新版本，保留我的编辑" }, { timeout: 1500 })); await screen.findByText(/最新已保存内容：发布风险.*别人最新保存/); expect(field).toHaveValue("我的内容"); expect(api.updateNote).toHaveBeenCalledTimes(1); fireEvent.click(screen.getByRole("button", { name: "确认按我的编辑继续保存" })); await waitFor(() => expect(api.updateNote).toHaveBeenLastCalledWith("note-1", 2, expect.objectContaining({ body: "我的内容" })), { timeout: 1500 });
 });
 
-it("guards both evidence links while a note is dirty or saving", async () => {
+it("guards the consolidated evidence link while a note is dirty or saving", async () => {
   const api = { listMeetings: vi.fn().mockResolvedValue({ meetings: [] }),
     listNotes: vi.fn().mockResolvedValue([note()]), updateNote: vi.fn(() => new Promise(() => {})) } as unknown as MeetingApi;
   const onOpenEvidence = vi.fn();
@@ -168,7 +170,7 @@ it("guards both evidence links while a note is dirty or saving", async () => {
   fireEvent.click(screen.getByRole("button", { name: /风险项需要在周五前关闭/ }));
   expect(onOpenEvidence).not.toHaveBeenCalled();
   await screen.findByText("正在保存", {}, { timeout: 1800 });
-  fireEvent.click(screen.getByRole("button", { name: "从笔记信息打开第 1 条原文证据" }));
+  fireEvent.click(screen.getByRole("button", { name: /风险项需要在周五前关闭/ }));
   expect(onOpenEvidence).not.toHaveBeenCalled();
   expect(body).toHaveValue("保留这句话");
 });
@@ -223,4 +225,123 @@ it("stays on the unsaved draft when immediate save fails", async () => {
   expect(await screen.findByText("写入失败")).toBeVisible();
   expect(onOpenMeeting).not.toHaveBeenCalled();
   expect(field).toHaveValue("未落盘");
+});
+
+
+it("creates an independent note in the two-column editor, paginates only when needed and saves the title first", async () => {
+  const deleted = { note_id: "old", meeting_id: null, source_kind: "manual", title: "历史记录", body: "内容", version: 1 };
+  const fresh = { ...deleted, note_id: "independent", title: "未命名笔记", body: "", standalone: true };
+  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+  let created = false;
+  const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/v2/meetings") return json({ meetings: [] });
+    if (path === "/v2/notes/page") return json({ items: created ? [fresh, deleted] : [deleted], has_more: false });
+    if (path === "/v2/notes" && init?.method === "POST") {
+      expect(JSON.parse(String(init.body))).toMatchObject({ body: "", source_kind: "manual" });
+      created = true;
+      return json({ note: fresh }, 201);
+    }
+    if (path === "/v2/notes/independent" && init?.method === "PATCH") {
+      const changes = JSON.parse(String(init.body));
+      expect(changes.expected_version).toBe(fresh.version);
+      Object.assign(fresh, changes, { version: fresh.version + 1 });
+      return json({ note: fresh });
+    }
+    throw new Error(path);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const api = new HttpMeetingApi("http://localhost");
+  render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={vi.fn()} onOpenEvidence={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: /历史记录.*原会议已删除/ })).toBeVisible();
+  expect(screen.queryByText("下一页笔记")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "新建笔记" }));
+  expect(await screen.findByRole("button", { name: /未命名笔记.*独立笔记/ })).toBeVisible();
+  expect(screen.getByText("独立笔记")).toBeVisible();
+  const title = screen.getByRole("textbox", { name: "笔记标题" });
+  fireEvent.change(title, { target: { value: "单独记录" } });
+  await waitFor(() => expect(fresh.title).toBe("单独记录"), { timeout: 1600 });
+  fireEvent.change(screen.getByRole("textbox", { name: "笔记正文" }), { target: { value: "下一次发布" } });
+  await waitFor(() => expect(fresh.body).toBe("下一次发布"), { timeout: 1600 });
+  expect(fresh.version).toBe(3);
+});
+
+it("flushes edits before creating another note and preserves the draft on error", async () => {
+  const createNote = vi.fn(async () => ({ ...note(), noteId: "next", title: "新建", standalone: true, meetingId: null }));
+  const api = { listMeetings: vi.fn().mockResolvedValue({ meetings: [] }),
+    listNotes: vi.fn().mockResolvedValue([note()]), createNote,
+    updateNote: vi.fn().mockRejectedValue(new Error("暂时无法保存")),
+  } as unknown as MeetingApi;
+  render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={vi.fn()} onOpenEvidence={vi.fn()} />);
+  const field = await screen.findByRole("textbox", { name: "笔记正文" });
+  fireEvent.change(field, { target: { value: "保留本地草稿" } });
+  fireEvent.click(screen.getByRole("button", { name: "新建笔记" }));
+  expect(await screen.findByText("暂时无法保存")).toBeVisible();
+  expect(createNote).not.toHaveBeenCalled();
+  expect(field).toHaveValue("保留本地草稿");
+});
+
+it("flushes a standalone draft before project import, using the new version and automatic activation", async () => {
+  const initial = { ...note(), standalone: true, meetingId: null, sourceKind: "manual", evidence: [] };
+  let resolve!: (value: unknown) => void;
+  const api = {
+    listMeetings: vi.fn().mockResolvedValue({ meetings: [] }),
+    listNotes: vi.fn().mockResolvedValue([initial]),
+    updateNote: vi.fn(() => new Promise(done => { resolve = done; })),
+  } as unknown as MeetingApi;
+  const page = { items: [], hasMore: false, nextCursor: null };
+  const knowledgeApi = {
+    listProjects: vi.fn().mockResolvedValue({ ...page, items: [{ id: "p", name: "发布项目", archivedAtMs: null }] }),
+    listDocuments: vi.fn().mockResolvedValue(page),
+    listFolders: vi.fn().mockResolvedValue(page),
+    importNote: vi.fn().mockResolvedValue({
+      document: { id: "d", projectId: "p", status: "active", activeVersionId: "v2" },
+      version: { id: "v2" }, alreadyImported: false,
+    }),
+  } as unknown as KnowledgeApi;
+  render(<NotesCenter api={api} knowledgeApi={knowledgeApi}
+    onOpenMeetings={vi.fn()} onOpenMeeting={vi.fn()} onOpenEvidence={vi.fn()} />);
+  const field = await screen.findByRole("textbox", { name: "笔记正文" });
+  fireEvent.change(field, { target: { value: "新的发布时间" } });
+  fireEvent.click(screen.getByRole("button", { name: "加入项目资料" }));
+  expect(api.updateNote).toHaveBeenCalledWith("note-1", 1, { title: initial.title, body: "新的发布时间" });
+  expect(knowledgeApi.listProjects).not.toHaveBeenCalled();
+  await act(async () => resolve({ ...initial, version: 2, body: "新的发布时间" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "加入项目资料库" }));
+  await dialog.findByRole("option", { name: "发布项目" });
+  fireEvent.change(dialog.getByLabelText("入库项目"), { target: { value: "p" } });
+  const submit = dialog.getByRole("button", { name: "加入项目资料" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  fireEvent.click(submit);
+  expect(knowledgeApi.importNote).toHaveBeenCalledWith("note-1", {
+    projectId: "p", expectedSourceVersion: 2, folderId: null, autoConfirm: true,
+  });
+  expect(await dialog.findByText(/已加入项目资料，可用于后续会议/)).toBeVisible();
+});
+
+it.each(["archive", "search"])("locks previous editor until the %s request selects the new note", async (mode) => {
+  let finish!: (value: MeetingNote[]) => void;
+  const second = { ...note(), noteId: "new-note", title: "目标笔记", body: "目标正文",
+    status: mode === "archive" ? "archived" as const : "active" as const };
+  const listNotes = vi.fn().mockResolvedValueOnce([note()])
+    .mockImplementationOnce(() => new Promise<MeetingNote[]>(done => { finish = done; }));
+  const api = { listNotes, listMeetings: vi.fn().mockResolvedValue({ meetings: [] }),
+    updateNote: vi.fn() } as unknown as MeetingApi;
+  render(<NotesCenter api={api} onOpenMeetings={vi.fn()} onOpenMeeting={vi.fn()} onOpenEvidence={vi.fn()} />);
+  const body = await screen.findByRole("textbox", { name: "笔记正文" });
+  const title = screen.getByRole("textbox", { name: "笔记标题" });
+  await waitFor(() => expect(body).toHaveValue(note().body));
+  if (mode === "archive") fireEvent.click(screen.getByRole("button", { name: "已归档" }));
+  else fireEvent.change(screen.getByRole("textbox", { name: "搜索笔记" }), { target: { value: "目标" } });
+  expect(body).toHaveAttribute("readonly");
+  expect(title).toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "归档笔记" })).toBeDisabled();
+  await waitFor(() => expect(listNotes).toHaveBeenCalledTimes(2));
+  fireEvent.change(body, { target: { value: "不应写入旧笔记" } });
+  await act(async () => finish([second]));
+  await waitFor(() => expect(body).toHaveValue(second.body));
+  expect(title).toHaveValue(second.title);
+  expect(body).not.toHaveAttribute("readonly");
+  expect(title).not.toHaveAttribute("readonly");
+  expect(api.updateNote).not.toHaveBeenCalled();
 });

@@ -1,86 +1,53 @@
 import { useRef } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { Brand } from './Brand'
 import { Icon } from './Icon'
 import { site } from '../content/site'
 
-function closeDialog(dialog: HTMLDialogElement | null) {
-  if (dialog?.open) dialog.close()
+function Navigation({ onSelect }: { onSelect?: () => void }) {
+  const { pathname } = useLocation()
+  return (
+    <nav aria-label={onSelect ? '手机导航' : '主导航'}>
+      {site.navigation.map(({ href, label }) => (
+        <Link key={href} to={href} aria-current={pathname === href ? 'page' : undefined} onClick={onSelect}>
+          {label}{onSelect && <Icon name="arrow-right" size={16} />}
+        </Link>
+      ))}
+    </nav>
+  )
 }
 
 export function SiteHeader() {
-  const menuRef = useRef<HTMLDialogElement>(null)
-
+  const menu = useRef<HTMLDialogElement>(null)
+  const close = () => menu.current?.close()
   return (
     <header className="site-header">
-      <div className="site-header__inner">
-        <div className="site-header__identity">
-          <Brand />
-        </div>
-
-        <nav className="desktop-nav" aria-label="主导航">
-          {site.navigation.map((item) => (
-            <a key={item.href} href={item.href}>
-              {item.label}
-            </a>
-          ))}
-        </nav>
-
-        <div className="site-header__actions">
-          <a className="button button--primary button--small desktop-action" href={site.windowsDownloadUrl}>
-            <Icon name="download" size={16} />
-            下载 Windows 版
+      <div className="container header-row">
+        <Brand />
+        <Navigation />
+        <div className="header-actions">
+          <a className="github-link" href={site.externalLinks.repository} target="_blank" rel="noreferrer">
+            GitHub <Icon name="external-link" size={14} />
           </a>
-          <a className="button button--outline button--small desktop-action" href={site.externalLinks.repository}>
-            GitHub
-          </a>
-          <button
-            className="icon-button mobile-menu-trigger"
-            type="button"
-            aria-label="打开导航"
-            onClick={() => menuRef.current?.showModal()}
-          >
+          <Link className="button compact-download" to="/#download">免费下载</Link>
+          <button className="icon-button mobile-menu-trigger" aria-label="打开导航" aria-haspopup="dialog"
+            onClick={() => menu.current?.showModal()}>
             <Icon name="menu" size={22} />
           </button>
         </div>
       </div>
-
-      <dialog
-        ref={menuRef}
-        className="mobile-menu"
-        aria-label="移动端导航"
-        onClick={(event) => {
-          if (event.target === menuRef.current) closeDialog(menuRef.current)
-        }}
-      >
-        <div className="mobile-menu__panel">
-          <div className="mobile-menu__head">
-            <Brand compact />
-            <button
-              className="icon-button"
-              type="button"
-              aria-label="关闭导航"
-              onClick={() => closeDialog(menuRef.current)}
-            >
-              <Icon name="x" size={22} />
-            </button>
+      <dialog ref={menu} className="mobile-menu" aria-label="移动端导航"
+        onClick={(e) => { if (e.target === menu.current) close() }}>
+        <div>
+          <div className="menu-heading">
+            <Brand compact onClick={close} />
+            <button className="icon-button" aria-label="关闭导航" onClick={close}><Icon name="x" size={22} /></button>
           </div>
-          <nav aria-label="移动端主导航">
-            {site.navigation.map((item) => (
-              <a key={item.href} href={item.href} onClick={() => closeDialog(menuRef.current)}>
-                <span>{item.label}</span>
-                <Icon name="arrow-right" size={18} />
-              </a>
-            ))}
-          </nav>
-          <div className="mobile-menu__actions">
-            <a className="button button--primary" href={site.windowsDownloadUrl} onClick={() => closeDialog(menuRef.current)}>
-              <Icon name="download" size={17} />
-              下载 Windows 版
-            </a>
-            <a className="button button--outline" href="/#download" onClick={() => closeDialog(menuRef.current)}>
-              下载与校验
-            </a>
-          </div>
+          <Navigation onSelect={close} />
+          <a className="github-link" href={site.externalLinks.repository} onClick={close}>
+            GitHub <Icon name="external-link" size={15} />
+          </a>
+          <Link to="/#download" className="button button--primary" onClick={close}>选择安装方式</Link>
         </div>
       </dialog>
     </header>

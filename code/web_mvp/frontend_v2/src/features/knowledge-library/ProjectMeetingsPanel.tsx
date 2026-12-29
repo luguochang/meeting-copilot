@@ -23,10 +23,11 @@ function MeetingRow({ meeting, onOpen }: { meeting: ProjectMeeting; onOpen: () =
 
 interface Props {
   projectId: string | null;
+  onStartMeeting?: () => void;
   onOpenMeeting: (id: string) => void;
 }
 
-export function ProjectMeetingsPanel({ projectId, onOpenMeeting }: Props) {
+export function ProjectMeetingsPanel({ projectId, onOpenMeeting, onStartMeeting }: Props) {
   const [page, setPage] = useState<ProjectMeetingsPage>();
   const [cursors, setCursors] = useState<string[]>([]);
   const [retry, setRetry] = useState(0);
@@ -46,13 +47,15 @@ export function ProjectMeetingsPanel({ projectId, onOpenMeeting }: Props) {
   }, [projectId, cursor, retry]);
 
   return <section className="project-workspace library-meetings" aria-label="关联会议">
-    <header><div><h2>关联会议</h2><p>按时间从近到远排列，点击会议查看详情。</p></div></header>
+    <header><h2>关联会议</h2>
+      {onStartMeeting && <button type="button" className="knowledge-primary" onClick={onStartMeeting}>为此项目开始会议</button>}
+    </header>
     {!projectId ? <p>请选择一个项目，查看关联会议。</p>
       : error ? <div className="knowledge-alert" role="alert">暂时无法读取关联会议。
         <button type="button" onClick={() => setRetry((n) => n + 1)}>重试</button>
       </div>
       : !page ? <p role="status">正在读取关联会议…</p>
-      : !page.items.length ? <p>暂无关联会议。开始会议时选择此项目，或在会议复盘中归档到此项目。</p>
+      : !page.items.length ? <p>暂无关联会议。</p>
       : <ul>{page.items.map((meeting) => <MeetingRow key={meeting.meeting_id} meeting={meeting}
           onOpen={() => onOpenMeeting(meeting.meeting_id)} />)}</ul>}
     {(cursors.length > 0 || page?.has_more) && <div className="knowledge-pagination">

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import type { KnowledgeApi } from "../../api/knowledge";
@@ -110,9 +110,9 @@ it("refreshes the expanded advanced panel after manual archive, syncing the fina
     </>;
   }
   render(<Host />);
-  await user.click(screen.getByText("项目归档与资料复用"));
+  expect(screen.queryByText("项目归档与资料复用")).toBeNull();
   const advanced = () => screen.getByRole("combobox", { name: "使用哪份人工终稿" });
-  await waitFor(() => expect(advanced()).toHaveValue("minutes"));
+  expect(screen.queryByRole("combobox", { name: "使用哪份人工终稿" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "归档到项目" }));
   await user.selectOptions(await screen.findByRole("combobox", { name: "目标项目" }), "project2");
   expect(screen.getByText(/将改绑到所选项目/)).toBeVisible();
@@ -124,11 +124,11 @@ it("refreshes the expanded advanced panel after manual archive, syncing the fina
     project_id: "project2", document_kind: "action_items", accept_ai_draft_as_final: false, trigger_reconcile: true,
   }));
   expect(await screen.findByText(/项目核对任务已创建/)).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "完成" }));
+  await user.click(screen.getByRole("button", { name: "更多资料操作" }));
   expect(refresh).toHaveBeenCalledOnce();
   expect(advanced()).toHaveValue("action_items");
   expect(await screen.findByText(/使用已保存的第 3 版/)).toBeVisible();
-  expect(props.knowledgeApi.getMeetingContext).toHaveBeenCalledTimes(3);
+  expect(props.knowledgeApi.getMeetingContext).toHaveBeenCalledTimes(2);
 });
 
 it("shows a duplicate receipt without implying a superseded version is usable, even if refresh fails", async () => {

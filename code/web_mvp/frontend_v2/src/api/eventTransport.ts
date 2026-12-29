@@ -1,5 +1,6 @@
 import type { EventsPage, MeetingEvent } from "../domain/events";
 import { parseMeetingEvent } from "./schema";
+import { parseCopilotDelta, type CopilotCard } from "../domain/copilotV2";
 import type { MeetingApi } from "./client";
 import { resolveLocalApiBase, resolveLocalApiUrl } from "./localApiBase";
 
@@ -8,6 +9,7 @@ export interface EventSubscription {
   afterSeq: number;
   signal: AbortSignal;
   onEvents(events: MeetingEvent[]): void;
+  onCopilotDelta?(chunk: CopilotCard): void;
   onConnection(state: "connecting" | "live" | "reconnecting" | "offline", error?: string): void;
 }
 
@@ -28,6 +30,7 @@ const V2_NAMED_EVENT_TYPES = [
   "suggestion.evidence.remapped",
   "suggestion.feedback.updated",
   "meeting.intelligence.applied",
+  "copilot_v2.status",
   "meeting.topic.updated",
   "meeting.open_question.updated",
   "meeting.ended",
@@ -151,6 +154,19 @@ export class SseEventTransport implements MeetingEventTransport {
         subscription.onConnection("live");
       };
       source.onmessage = receive;
+      // Transient deltas have no seq. Do not advance the durable cursor or
+      // ask the backend for a full snapshot for every few characters.
+      source.addEventListener("copilot_v2.delta", (message) => {
+        if (stopped || subscription.signal.aborted || eventSource !== source) return;
+        let raw: unknown;
+        try {
+          raw = JSON.parse((message as MessageEvent<string>).data);
+        } catch {
+          return; // An invalid transient frame is recovered by the durable status.
+        }
+        const chunk = parseCopilotDelta(raw, subscription.meetingId);
+        if (chunk) subscription.onCopilotDelta?.(chunk);
+      });
       for (const eventType of V2_NAMED_EVENT_TYPES) {
         source.addEventListener(eventType, receive as EventListener);
       }

@@ -36,6 +36,8 @@ class MeetingCloseMixin:
                 meeting_id=meeting_id,
                 now_ms=now_ms,
             )
+            # In-flight copilot deltas and queued manual requests must stop at the same boundary.
+            getattr(self, "_copilot_claims", {}).pop(meeting_id, None)
             if row["state"] != "ended":
                 self._conn.execute(
                     "UPDATE meetings SET state = 'ended', ended_at_ms = ?, "

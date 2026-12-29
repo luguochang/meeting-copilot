@@ -13,13 +13,15 @@ export function meetingStore(api: MeetingApi) {
 }
 
 // An unacknowledged POST is not a failed transaction. Reuse its identity after remounts.
-export function beginAttempt(parts: unknown[], create: () => string) {
+export function beginAttempt(parts: unknown[], create: () => string, recordedIds?: ReadonlySet<string>) {
   const key = "talktrace:pending:" + JSON.stringify(parts);
   let prior = pending.get(key);
   try {
     prior ??= JSON.parse(sessionStorage.getItem(key) ?? "null") as Attempt | undefined;
   } catch { /* session storage may be disabled */ }
-  const replay = prior && typeof prior.id === "string" && Date.now() - prior.started < 30 * 60_000;
+  // A meeting which has already recorded audio is not an unconfirmed create.
+  const replay = prior && typeof prior.id === "string" && !recordedIds?.has(prior.id)
+    && Date.now() - prior.started < 30 * 60_000;
   const attempt = replay && prior ? prior : { id: create(), started: Date.now() };
   pending.set(key, attempt);
   try { sessionStorage.setItem(key, JSON.stringify(attempt)); } catch { /* retain in memory */ }

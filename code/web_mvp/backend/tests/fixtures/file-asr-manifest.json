@@ -1,0 +1,57 @@
+{
+  "schema_version": "meeting_copilot.runtime_bundle.v1",
+  "runtimes": {
+    "funasr": {
+      "executable": "runtime/funasr-python/bin/python3.11",
+      "site_packages": "runtime/funasr-venv/lib/python3.11/site-packages",
+      "root": "runtime/funasr-venv"
+    }
+  },
+  "workers": {
+    "file_asr": "app/code/asr_runtime/scripts/transcribe_funasr.py"
+  },
+  "worker_inventory": {
+    "file_asr": {
+      "version": "funasr-file-worker-v1"
+    }
+  },
+  "file_asr": {
+    "runtime": {
+      "root": "runtime/funasr-venv"
+    },
+    "worker": {
+      "version": "funasr-file-worker-v1"
+    },
+    "converter": {
+      "path": "runtime/backend-venv/lib/python3.13/site-packages/imageio_ffmpeg/binaries/ffmpeg-macos-aarch64-v7.1",
+      "license_path": "runtime/backend-venv/lib/python3.13/site-packages/imageio_ffmpeg-0.6.0.dist-info/LICENSE",
+      "version": "0.6.0-ffmpeg-7.1"
+    },
+    "models": {
+      "offline": {
+        "model_id": "iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch",
+        "root": "models/funasr-file/offline-paraformer",
+        "required_files": [
+          "model.pt",
+          "config.yaml"
+        ]
+      },
+      "vad": {
+        "model_id": "iic/speech_fsmn_vad_zh-cn-16k-common-pytorch",
+        "root": "models/funasr-file/vad",
+        "required_files": [
+          "model.pt",
+          "config.yaml"
+        ]
+      },
+      "punc": {
+        "model_id": "iic/punc_ct-transformer_cn-en-common-vocab471067-large",
+        "root": "models/funasr-file/punc",
+        "required_files": [
+          "model.pt",
+          "config.yaml"
+        ]
+      }
+    }
+  }
+}

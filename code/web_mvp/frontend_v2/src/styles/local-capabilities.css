@@ -1,0 +1,299 @@
+/* Local capability packages */
+
+.capabilities-shell {
+  width: 100%;
+  height: 100dvh;
+  overflow-y: auto;
+  background: var(--background);
+}
+
+.capabilities-header {
+  display: flex;
+  min-height: 116px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 22px clamp(24px, 4vw, 52px);
+  background: var(--background);
+  border-bottom: 0;
+}
+
+.capabilities-header h1,
+.capabilities-section-heading h2 {
+  margin: 0;
+  color: var(--text);
+}
+
+.capabilities-header h1 {
+  margin-top: 4px;
+  font-size: 26px;
+}
+
+.capabilities-header p {
+  margin: 7px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.capabilities-state {
+  display: flex;
+  min-width: 210px;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 14px;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.capabilities-state.is-installed {
+  color: var(--success);
+  background: var(--success-soft);
+  border-color: #b8e3d4;
+}
+
+.capabilities-state:not(.is-installed):not(:has(.spin)) {
+  color: #b54708;
+  background: var(--warning-soft);
+  border-color: #fedf89;
+}
+
+.capabilities-state:not(.is-installed):not(:has(.spin)) strong {
+  color: inherit;
+}
+
+.capabilities-state > div {
+  display: grid;
+  gap: 2px;
+}
+
+.capabilities-state strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.capabilities-state span {
+  font-size: 11px;
+}
+
+.capabilities-notice {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  width: min(960px, calc(100% - 48px));
+  align-items: center;
+  gap: 10px;
+  margin: 20px auto -2px;
+  padding: 12px 14px;
+  border: 1px solid;
+  border-radius: 7px;
+}
+
+.capabilities-notice > div {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.capabilities-notice strong {
+  font-size: 12px;
+}
+
+.capabilities-notice span {
+  font-size: 12px;
+}
+
+.capabilities-notice--restart {
+  color: #315de8;
+  background: var(--info-soft);
+  border-color: #c9d6ff;
+}
+
+.capabilities-notice--warning {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: #f0d399;
+}
+
+.capabilities-overview,
+.capabilities-import {
+  width: min(1080px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 26px 28px;
+  background: #ffffff;
+  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+
+.capabilities-overview {
+  margin-top: 24px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-radius: 8px 8px 0 0;
+}
+
+.capabilities-import {
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0 0 8px 8px;
+}
+
+.capabilities-section-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+
+.capabilities-section-heading h2 {
+  margin-top: 4px;
+  font-size: 18px;
+}
+
+.capabilities-local-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.capability-rows {
+  background: #ffffff;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.capability-rows article {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  min-height: 72px;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  color: var(--text-muted);
+}
+
+.capability-rows article + article {
+  border-top: 1px solid var(--border);
+}
+
+.capability-rows article > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.capability-rows strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.capability-rows span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.capability-rows b {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.capability-rows b[data-ready="true"],
+.capability-rows article:has(b[data-ready="true"]) > svg {
+  color: var(--success);
+}
+
+.capability-rows b[data-ready="false"],
+.capability-rows article:has(b[data-ready="false"]) > svg {
+  color: #b54708;
+}
+
+.capability-dropzone {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  min-height: 112px;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  background: #ffffff;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.capability-dropzone.is-dragging {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.capability-dropzone.has-file {
+  border-style: solid;
+  border-color: #aab8f7;
+}
+
+.capability-dropzone-icon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-radius: 7px;
+}
+
+.capability-dropzone-copy {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.capability-dropzone-copy strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capability-dropzone-copy span,
+.capability-import-actions > span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.capability-import-actions {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.capability-import-actions .primary-button,
+.capability-dropzone .secondary-button,
+.capabilities-section-heading .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.capabilities-section-heading a.secondary-button {
+  text-decoration: none;
+}
+
+.capability-import-error {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: -2px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+}

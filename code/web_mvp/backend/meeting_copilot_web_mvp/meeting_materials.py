@@ -20,6 +20,8 @@ from .knowledge_repository import (
     KnowledgeConflict, KnowledgeRepository, KnowledgeScopeError, MAX_CONTENT_CHARACTERS,
     MAX_SPANS, MAX_SPAN_CHARACTERS, _tokens, content_spans,
 )
+from .repositories.attachment_jobs import enqueue as _enqueue
+from .repositories.attachment_paths import linked as _linked, material_storage_root
 from .storage_governance import ensure_private_directory, harden_private_file
 
 
@@ -29,10 +31,6 @@ def _now() -> int:
 
 def _id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
-
-
-def _linked(path: Path) -> bool:
-    return path.is_symlink() or path.is_junction()
 
 
 def _json(value: Any) -> str:
@@ -216,22 +214,6 @@ def delete_meeting_materials(connection: sqlite3.Connection, meeting_id: str, no
         raise RuntimeError("material deletion requires a write transaction")
     for row in connection.execute("SELECT id FROM material_sets WHERE meeting_id=? AND state='bound'", (meeting_id,)).fetchall():
         _delete_set(connection, row[0], now_ms)
-
-
-def _enqueue(connection: sqlite3.Connection, attachment_id: str, job_type: str, now_ms: int) -> dict[str, Any]:
-    row = connection.execute("SELECT * FROM meeting_attachment_jobs WHERE attachment_id=? AND type=? "
-                             "AND status IN ('queued','running')", (attachment_id, job_type)).fetchone()
-    if row is not None:
-        return dict(row)
-    attachment = connection.execute("SELECT * FROM meeting_attachments WHERE id=?", (attachment_id,)).fetchone()
-    if attachment is None:
-        raise KeyError("attachment not found")
-    job_id = _id("material_job")
-    connection.execute("INSERT INTO meeting_attachment_jobs(id,set_id,attachment_id,type,input_revision,input_sha256,"
-                       "created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?)",
-                       (job_id, attachment["set_id"], attachment_id, job_type, attachment["content_revision"],
-                        attachment["original_sha256"], now_ms, now_ms))
-    return dict(connection.execute("SELECT * FROM meeting_attachment_jobs WHERE id=?", (job_id,)).fetchone())
 
 
 def _delete_attachment(connection: sqlite3.Connection, attachment_id: str, now_ms: int) -> dict[str, Any]:
@@ -503,7 +485,7 @@ class MeetingMaterialsRepository:
 class MeetingMaterialImportService:
     def __init__(self, repository: MeetingMaterialsRepository, data_dir: str | Path) -> None:
         self.repository = repository
-        self.data_dir = ensure_private_directory(data_dir)
+        self.data_dir = material_storage_root(data_dir)
         if _linked(self.data_dir / "meeting_material_assets"):
             raise ValueError("material asset directory must not be linked")
         self.assets_dir = ensure_private_directory(self.data_dir / "meeting_material_assets")
@@ -511,7 +493,7 @@ class MeetingMaterialImportService:
             raise ValueError("material asset directory escapes managed storage")
 
     def stage(self, set_id: str, filename: str, data: bytes, *, title: str | None = None,
-              purpose: str = "", content_type: str | None = None) -> dict[str, Any]:
+              purpose: str = "", content_type: str | None = None, auto_enable: bool = False) -> dict[str, Any]:
         extension = validate_upload(filename, data, content_type)
         title = title.strip() if isinstance(title, str) else Path(filename).stem
         if not title or len(title) > 200 or len(purpose) > 100 or any(ord(c) < 32 for c in title + purpose):
@@ -540,7 +522,7 @@ class MeetingMaterialImportService:
                                               "original_relative_path,original_sha256,file_size_bytes,created_at_ms,updated_at_ms) "
                                               "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (attachment_id, set_id, title, filename, content_type, purpose,
                                               relative, hashlib.sha256(data).hexdigest(), len(data), now, now))
-                _enqueue(self.repository._conn, attachment_id, "import", now)
+                _enqueue(self.repository._conn, attachment_id, "import", now, auto_enable=auto_enable)
                 self.repository._conn.execute("UPDATE material_sets SET revision=revision+1,updated_at_ms=? WHERE id=?", (now, set_id))
             except BaseException:
                 temporary.unlink(missing_ok=True)

@@ -5,6 +5,9 @@ from typing import Any, Mapping
 
 class MeetingProfilesMixin:
     def _live_analysis_profile(self, meeting_id: str) -> str:
+        override = self.copilot_v2.selected_profile()
+        if override in {"participation", "legacy"}:
+            return override
         preparation = (
             self.meeting_preparation_store.get(meeting_id) if self.meeting_preparation_store is not None else None
         )
@@ -30,6 +33,8 @@ class MeetingProfilesMixin:
         trigger = str(job.get("trigger_type") or "delta")
         if trigger == "user_request":
             return False
+        if self.copilot_v2.running:
+            return True
         participation = self._live_analysis_profile(str(job.get("meeting_id") or "")) == "participation"
         if str(job.get("kind") or "") in {"answer", "suggestion"}:
             return participation

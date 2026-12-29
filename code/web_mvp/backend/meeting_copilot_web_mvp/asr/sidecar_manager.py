@@ -12,7 +12,7 @@ from ..funasr_resident import (
     FunasrResidentWorkerManager,
 )
 from .constants import _log
-from .engine_registry import SHERPA
+from .registry import get_asr_engine
 from .engine_workers import LazySession, current_engine
 from .funasr_sidecar import FunasrSidecarRecognizer
 from .hotwords import session_hotwords
@@ -30,8 +30,8 @@ def get_recognizer(session_id: str) -> StreamRecognizer:
     """Official WebSocket captures resolve only their explicitly selected engine."""
     controller = current_engine.get()
     if controller is not None:
-        factory = _maybe_sherpa_sidecar if controller.capture_engine == SHERPA else _maybe_funasr_sidecar
-        recognizer = factory(session_id)
+        adapter = get_asr_engine(controller.capture_engine)
+        recognizer = adapter.create_stream_session(session_id)
         if recognizer is not None:
             return recognizer
         if controller.allow_demo:

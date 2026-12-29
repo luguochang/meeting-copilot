@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MeetingSpeaker, SemanticParagraph, TranscriptSegment } from "../../domain/events";
 import { TranscriptPane } from "./TranscriptPane";
 import { parseMeetingSnapshot } from "../../api/schema";
+
+afterEach(() => vi.unstubAllGlobals());
 
 function segment(
   id: string,
@@ -67,14 +69,15 @@ describe("TranscriptPane", () => {
     expect(within(body).getByText("已经保存的讨论。")).toBeVisible();
     expect(within(body).getByText("新发言的识别原文。")).toBeVisible();
     expect(screen.getByText("2 段已保存")).toBeVisible();
-    expect(screen.getByText("识别原文", { exact: true })).toBeVisible();
+    expect(screen.queryByText("识别原文", { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText("等待校对")).not.toBeInTheDocument();
     expect(body).not.toContainElement(screen.getByLabelText("未确认识别草稿"));
     view.rerender(<TranscriptPane {...props} activePartial={{ segmentId: "draft",
       text: "草稿继续变化", startedAtMs: 2_100, endedAtMs: 4_000, updatedAtMs: 4_000 }} />);
     expect(within(body).getByText("新发言的识别原文。")).toBeVisible();
   });
-  it.each(["semantic", "merged"])("keeps incomplete correction visible in a mixed %s paragraph", (projection) => {
+  it.each(["semantic", "merged"])("keeps incomplete correction visible in a mixed %s paragraph", async (projection) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ enabled: true })));
     const checkpoints: TranscriptSegment[] = [
       { ...segment("verified", 1, "权益先到账。", 0, 1_000), correctionStatus: "changed" },
       { ...segment("raw", 2, "通知的时间需要核对。", 1_200, 2_000), correctionStatus: "failed_preserved_original" },
@@ -86,12 +89,13 @@ describe("TranscriptPane", () => {
     }];
     const { rerender } = render(<TranscriptPane {...baseProps} segments={checkpoints}
       semanticParagraphs={projection === "semantic" ? paragraphs : []} mergeSegments />);
-    expect(screen.getByText("部分已校对，仍有原文")).toBeVisible();
+    expect(await screen.findByText("校对未完成")).toBeVisible();
     expect(screen.queryByText("已校对", { exact: true })).not.toBeInTheDocument();
     rerender(<TranscriptPane {...baseProps} segments={[
       checkpoints[0], { ...checkpoints[1], correctionStatus: "pending" },
     ]} semanticParagraphs={projection === "semantic" ? paragraphs : []} mergeSegments />);
-    expect(screen.getByText("部分已校对，仍有原文")).toBeVisible();
+    expect(screen.queryByText("校对未完成")).not.toBeInTheDocument();
+    expect(screen.queryByText("已校对")).not.toBeInTheDocument();
     rerender(<TranscriptPane {...baseProps} segments={[
       checkpoints[0], { ...checkpoints[1], correctionStatus: "no_change" },
     ]} semanticParagraphs={projection === "semantic" ? paragraphs : []} mergeSegments />);
@@ -291,7 +295,8 @@ describe("TranscriptPane", () => {
       />,
     );
 
-    expect(screen.getByText("识别原文")).toBeVisible();
+    expect(screen.getByText("原始识别文字")).toBeVisible();
+    expect(screen.queryByText("识别原文")).not.toBeInTheDocument();
     expect(screen.queryByText("等待校对")).not.toBeInTheDocument();
   });
 
@@ -576,4 +581,35 @@ describe("TranscriptPane", () => {
     expect(screen.getByText("需要回看较早的容量结论")).toBeVisible();
     expect(document.querySelectorAll(".transcript-segment")).toHaveLength(1);
   });
+});
+
+it("offers keyboard-accessible actions for a whole paragraph and preserves its original evidence", async () => {
+  const ask = vi.fn();
+  const save = vi.fn();
+  render(<TranscriptPane {...baseProps} segments={[segment("s", 1, "如何避免重试风暴？", 1000, 3000)]}
+    onAskSelection={ask} onSaveSelection={save} />);
+  const controls = within(screen.getByRole("group", { name: "这段会议文字" }));
+  const selection = { text: "如何避免重试风暴？", segmentIds: ["s"] };
+  const explain = controls.getByRole("button", { name: "解释" });
+  explain.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(ask).toHaveBeenCalledWith(selection, "explain");
+  fireEvent.click(controls.getByRole("button", { name: "问 AI" }));
+  expect(ask).toHaveBeenCalledWith(selection, "ask");
+  fireEvent.click(controls.getByRole("button", { name: "记笔记" }));
+  expect(save).toHaveBeenCalledWith(selection);
+});
+
+it("does not call disabled correction a failure and follows the live switch", async () => {
+  const response = vi.fn().mockResolvedValueOnce(Response.json({ enabled: false }))
+    .mockResolvedValueOnce(Response.json({ enabled: true }));
+  vi.stubGlobal("fetch", response);
+  const row = { ...segment("first", 1, "讨论预算", 0, 900), correctionStatus: "failed_preserved_original" as const };
+  const ui = render(<TranscriptPane {...baseProps} segments={[row]} />);
+  await waitFor(() => expect(response).toHaveBeenCalledOnce());
+  expect(screen.queryByText(/已保留原文|校对未完成/)).not.toBeInTheDocument();
+  window.dispatchEvent(new Event("talktrace:correction-changed"));
+  expect(await screen.findByText("校对未完成")).toBeVisible();
+  ui.rerender(<TranscriptPane {...baseProps} segments={[{ ...row, correctionErrorClass: "correction_disabled_by_setting" }]} />);
+  expect(screen.queryByText(/已保留原文|校对未完成/)).not.toBeInTheDocument();
 });

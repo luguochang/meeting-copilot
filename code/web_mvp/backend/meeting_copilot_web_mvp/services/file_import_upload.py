@@ -17,6 +17,13 @@ from ..repositories.errors import MeetingDeletedError
 from ..repositories.import_receipts import ReceiptConflict, Upload, accept_import
 
 
+def recording_suffix(filename: str | None) -> str:
+    suffix = Path((filename or "").replace("\\", "/")).suffix.lower()
+    if suffix not in {".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".webm", ".mp4", ".wma", ".amr", ".mov", ".mkv"}:
+        raise HTTPException(422, detail="不支持此音视频格式，请选择 WAV、MP3、M4A 等录音文件。")
+    return suffix
+
+
 class FileImportUploadMixin:
     async def import_v2_meeting_audio(
         self,
@@ -113,11 +120,9 @@ class FileImportUploadMixin:
         }
 
     def _prepare_audio_upload(self, file):
-        raw_filename = str(file.filename or "recording")
-        original_filename = Path(raw_filename.replace("\\", "/")).name[:255] or "recording"
-        suffix = Path(original_filename).suffix.lower() or ".audio"
-        if len(suffix) > 12 or "/" in suffix or "\\" in suffix:
-            suffix = ".audio"
+        suffix = recording_suffix(file.filename)
+        name = Path(file.filename.replace("\\", "/"))
+        original_filename = name.stem[:255 - len(suffix)] + name.suffix
         meeting_id = "import_" + uuid.uuid4().hex[:20]
         session_dir = audio_assets.safe_audio_path(
             self.data_dir_path,

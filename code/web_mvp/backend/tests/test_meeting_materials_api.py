@@ -199,3 +199,19 @@ def test_streamed_multipart_without_content_length_is_bounded(api, monkeypatch):
                            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
     assert response.status_code == 413, response.text
     assert library._conn.execute("SELECT COUNT(*) FROM meeting_attachments").fetchone()[0] == 0
+
+def test_web_upload_enables_readable_attachment_without_preview_and_respects_disable(api):
+    client, _, _ = api
+    group = client.post("/v2/material-sets").json()["material_set"]
+    base = f"/v2/material-sets/{group['id']}"
+    upload = client.post(f"{base}/attachments", data={"auto_enable": "true"},
+                         files={"file": ("plan.txt", b"Approved budget 300", "text/plain")}).json()
+    assert poll(client, group["id"], upload["job"]["id"])["status"] == "succeeded"
+    result = client.get(base).json()
+    item = result["attachments"][0]
+    assert item["enabled"] and item["active_version_id"] == item["latest_version_id"]
+    assert result["material_set"]["revision"] == upload["material_set"]["revision"]
+    disable = client.put(f"{base}/attachments/{item['id']}/usage",
+                         json={"enabled": False, "expected_revision": item["revision"]})
+    assert disable.status_code == 200
+    assert client.get(base).json()["attachments"][0]["enabled"] is False

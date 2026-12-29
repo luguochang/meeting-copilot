@@ -1,0 +1,48 @@
+.meeting-preflight-dialog.launch-sheet:has(.web-sound-options) {
+  width: min(630px, calc(100vw - 28px));
+}
+.web-sound-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.web-sound-options {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 11px;
+  background: rgb(29 29 31 / 6%);
+}
+.web-sound-options button {
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  min-height: 30px;
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--tt-ink-secondary);
+}
+.web-sound-options button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+  color: var(--tt-ink);
+  font-weight: 600;
+}
+.web-sound-options button:not(:disabled):hover { color: var(--tt-accent); }
+.web-sound-options button:disabled { opacity: .56; }
+.web-sound-options button:focus-visible { outline: 2px solid var(--tt-accent); }
+.launch-sheet .web-sound-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--tt-ink-secondary);
+}
+.web-sound-status { font-weight: 500; }
+@media (max-height: 835px) {
+  .launch-sheet:has(.web-sound-options) .meeting-preflight-body { gap: 10px; padding-block: 10px; }
+  .launch-sheet:has(.web-sound-options) .preflight-recording-setup { padding-block: 10px; }
+  .meeting-preflight-dialog.launch-sheet:has(.web-sound-options) .drawer-header { padding-block: 8px; }
+}

@@ -1,4 +1,4 @@
-Talktrace v1.1.0 · Windows x64 portable web edition
+Talktrace v1.2.0 · Windows x64 portable web edition
 Copyright (c) 2026 luguochang.
 
 First-party code
@@ -18,6 +18,10 @@ NOTICE where provided). Principal components include the following.
   FastAPI, Pydantic, sounddevice       MIT
   Starlette, Uvicorn, httpx, pypdf     BSD-3-Clause
   structlog                           MIT OR Apache-2.0
+  websockets                          BSD-3-Clause
+  python-dotenv                       BSD-3-Clause
+  anyio, h11, PyYAML                  MIT
+  httpcore, click                     BSD-3-Clause
   python-multipart, websocket-client  Apache-2.0
   sherpa-onnx, sherpa-onnx-core       Apache-2.0
   NumPy                               BSD-3-Clause and bundled notices
@@ -27,22 +31,37 @@ The Apache license for both sherpa-onnx packages is provided in
 runtime/sherpa/site-packages/sherpa_onnx-2.0.4.dist-info/licenses/LICENSE.
 See third-party/ONNX-Runtime-MIT.txt for ONNX Runtime and
 third-party/ThirdPartyNotices.txt for PortAudio and web client dependencies
-including React, React DOM, lucide-react and react-markdown.
+including React and React DOM (MIT), lucide-react (ISC and MIT notices)
+and react-markdown (MIT). The v1.2 browser audio mixer uses browser-native
+Web Audio and screen capture APIs. The Python live copilot does not bundle
+Node.js or the legacy Pi bridge.
 
 FFmpeg executable
 
 The imageio-ffmpeg 0.6.0 wheel includes an unmodified, separately executed
-FFmpeg 7.1 essentials build by www.gyan.dev for media conversion.
+FFmpeg 7.1-essentials_build-www.gyan.dev for media conversion. It was
+built with GCC 14.2.0 (Rev1, MSYS2), using static linking. The binary is
+runtime/backend/site-packages/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v7.1.exe.
 Copyright (c) 2000-2024 the FFmpeg developers. The executable reports
 --enable-gpl and --enable-version3. It is licensed under GPL-3.0-or-later.
 See third-party/FFmpeg-GPL-3.0.txt and run the binary with -L or -buildconf.
 It is supplied without warranty. Its SHA-256 is
 2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3.
 
+Gyan's 7.1 build record   https://github.com/GyanD/codexffmpeg/releases/tag/7.1
+FFmpeg source identified by that build (including upstream build scripts)
+https://github.com/FFmpeg/FFmpeg/tree/b08d7969c550a804a59511c7b83f2dd8cc0499b8
+Direct source archive
+https://github.com/FFmpeg/FFmpeg/archive/b08d7969c550a804a59511c7b83f2dd8cc0499b8.tar.gz
 Upstream release source   https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+Python wrapper source     https://github.com/imageio/imageio-ffmpeg/tree/v0.6.0
 Build information         https://www.gyan.dev/ffmpeg/builds/
 License information       https://ffmpeg.org/legal.html
 
+For the exact enabled components, run the above executable with -buildconf.
+For a source-access problem, report the build ID and SHA-256 to the distributor
+at https://github.com/luguochang/meeting-copilot/issues without private data.
+See section 6 of third-party/FFmpeg-GPL-3.0.txt for distribution conditions.
 The upstream FFmpeg archive alone does not identify all linked libraries,
 patches or build scripts. Distributors must provide access to the complete
 corresponding source for their binary under GPL section 6. This notice is
@@ -61,6 +80,8 @@ Mirror                    https://talktrace.codexai.club/models/
 Optional development and legacy compatibility resources, including FunASR,
 ModelScope, PyTorch and the iic Paraformer, FSMN VAD and CT punctuation models,
 are separately licensed and excluded from the portable distribution.
+The Python source includes first-party compatibility adapters only. It does
+not include the FunASR runtime, a PyTorch installation or model weights.
 The repository inventory sbom.cdx.json and configs/release-provenance.json
 record supply-chain status. An unresolved entry is not approved for public
 or commercial redistribution. Preserve all applicable upstream notices.

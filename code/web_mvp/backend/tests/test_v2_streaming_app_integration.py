@@ -10,6 +10,12 @@ import pytest
 
 from meeting_copilot_web_mvp import asr_stream
 from meeting_copilot_web_mvp.app import create_app
+from pi_coach_fixture import select_legacy_coach
+
+
+@pytest.fixture(autouse=True)
+def _structured_streaming_lanes(monkeypatch):
+    select_legacy_coach(monkeypatch, "legacy")
 
 
 class _Recognizer:

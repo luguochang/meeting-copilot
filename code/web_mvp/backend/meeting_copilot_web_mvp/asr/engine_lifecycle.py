@@ -6,14 +6,15 @@ import os
 import threading
 import time
 import uuid
-from functools import partial
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
 from .. import asr_refiner
 from ..runtime_paths import resolve_data_root
 from .constants import _log
-from .engine_registry import ENGINES, FUNASR, SHERPA, EngineError, engine_spec
+from .engine_registry import FUNASR, SHERPA, EngineError, engine_spec
+from .registry import get_asr_engine, supports_engine
 from .engine_workers import EngineWorkers, current_engine
 
 
@@ -25,12 +26,12 @@ def _preference(path: Path | None) -> str:
     if path and path.is_file():
         try:
             name = json.loads(path.read_text(encoding="utf-8")).get("engine")
-            if name in ENGINES:
+            if supports_engine(name):
                 return name
         except (ValueError, OSError, AttributeError):
             pass
     name = os.getenv("MEETING_COPILOT_ASR_ENGINE", SHERPA)
-    return name if name in ENGINES else SHERPA
+    return name if supports_engine(name) else SHERPA
 
 
 def _idle_seconds():
@@ -52,7 +53,8 @@ class EngineController:
         self._manager = None
         self.allow_demo = allow_demo
         self._factory = factory
-        self._registry = registry or partial(engine_spec, data_dir=self._data_dir)
+        self._default_registry = partial(engine_spec, data_dir=self._data_dir)
+        self._registry = registry or self._default_registry
         self._selected = _preference(self._path)
         self._loading = None
         self._pending = None
@@ -166,7 +168,7 @@ class EngineController:
                 self._failure = self._notice = ""
 
     def select(self, name: str, *, require_idle=False):
-        if name not in ENGINES:
+        if not supports_engine(name):
             raise EngineError("不支持的语音引擎。")
         with self._lock:
             if self._closed:
@@ -281,8 +283,11 @@ class EngineController:
             resident = self.resident()
             name = self.capture_engine
             try:
-                spec = self._registry(name)
-                version, missing = spec.model_version, spec.missing()
+                if self._registry is not self._default_registry:
+                    spec = self._registry(name)
+                    version, missing = spec.model_version, spec.missing()
+                else:
+                    version, missing = get_asr_engine(name).health(self._data_dir)
             except EngineError as exc:
                 version, missing = None, str(exc)
             running = bool(resident.get("process_running"))

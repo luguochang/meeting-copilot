@@ -1,0 +1,18 @@
+.provider-today {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 14px 16px;
+  background: var(--tt-surface-subtle);
+  border-radius: 16px;
+  color: var(--tt-ink-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.provider-today strong {
+  margin-right: auto;
+  color: var(--tt-ink);
+  font-size: 14px;
+}

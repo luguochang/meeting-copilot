@@ -1,0 +1,237 @@
+.segment-time-button {
+  padding: 0;
+  color: var(--info);
+  font-size: inherit;
+  background: transparent;
+  border: 0;
+}
+
+.segment-time-button:hover {
+  text-decoration: underline;
+}
+
+.audio-review audio {
+  width: min(720px, 100%);
+  margin-top: 26px;
+}
+
+.audio-review-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: min(720px, 100%);
+  margin: 18px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+}
+
+.audio-review-notice > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.audio-review-notice strong,
+.audio-review-notice p {
+  display: block;
+  margin: 0;
+}
+
+.audio-review-notice p {
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.audio-review-notice--warning {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.audio-review-notice--error {
+  color: var(--danger-strong);
+  background: var(--danger-soft);
+}
+
+.audio-track-list {
+  display: grid;
+  width: min(720px, 100%);
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.audio-track-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 72px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.audio-track-row.is-selected,
+.audio-mixed-row.is-selected {
+  background: var(--surface-subtle);
+}
+
+.audio-track-icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  color: var(--accent-strong);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+
+.audio-track-copy,
+.audio-mixed-row > div {
+  min-width: 0;
+}
+
+.audio-track-title,
+.audio-track-meta,
+.audio-mixed-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.audio-track-title {
+  flex-wrap: wrap;
+}
+
+.audio-track-title strong,
+.audio-mixed-row strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.audio-track-meta,
+.audio-mixed-row span {
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.audio-track-meta span + span::before {
+  margin-right: 9px;
+  content: "·";
+  color: var(--border-strong);
+}
+
+.audio-track-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 7px;
+  font-size: 11px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+
+.audio-track-status--ready {
+  color: var(--accent-strong);
+}
+
+.audio-track-status--active,
+.audio-track-status--sealed,
+.audio-track-status--exporting {
+  color: var(--accent-strong);
+}
+
+.audio-track-status--failed,
+.audio-track-status--interrupted {
+  color: var(--danger-strong);
+}
+
+.audio-track-status--missing,
+.audio-track-status--unknown {
+  color: var(--text-muted);
+}
+
+.audio-track-play {
+  flex: 0 0 auto;
+}
+
+.audio-mixed-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 16px;
+}
+
+.audio-mixed-row {
+  justify-content: space-between;
+  width: min(720px, 100%);
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.audio-mixed-row > div {
+  display: grid;
+  gap: 2px;
+}
+
+.audio-current-replay {
+  width: min(720px, 100%);
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.audio-current-replay-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.audio-current-replay-heading strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.audio-current-replay audio {
+  margin-top: 12px;
+}
+
+.audio-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(110px, 1fr));
+  gap: 1px;
+  width: min(720px, 100%);
+  margin: 18px 0 0;
+  overflow: hidden;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.audio-facts > div {
+  padding: 11px 13px;
+  background: var(--surface-subtle);
+}
+
+.audio-facts dt,
+.audio-facts dd {
+  margin: 0;
+  font-size: 11px;
+}
+
+.audio-facts dt {
+  color: var(--text-muted);
+}
+
+.audio-facts dd {
+  margin-top: 3px;
+  color: var(--text);
+  font-weight: 650;
+}

@@ -6,12 +6,12 @@ import { site } from '../content/site'
 
 const pageMetadata: Record<string, { title: string; description: string }> = {
   '/': {
-    title: '言迹 Talktrace · 免费本地转写与 AI 会议纪要',
+    title: '言迹 Talktrace · 免费本地 AI 会议助手',
     description: site.description,
   },
   '/docs': {
-    title: '产品文档 · 言迹 Talktrace',
-    description: '言迹 v1.1.0 使用指南，涵盖 Windows 便携 ZIP 校验、安装语音模型、导入录音、AI 设置、归档和备份。',
+    title: '使用指南 · 言迹 Talktrace',
+    description: '言迹 v1.2.0 使用指南，涵盖安装、双路收音、实时副驾、划词解释、笔记与项目资料备份。',
   },
   '/changelog': {
     title: '更新日志 · 言迹 Talktrace',
@@ -43,7 +43,7 @@ function PageMetadata() {
 }
 
 function ScrollManager() {
-  const { pathname, hash } = useLocation()
+  const { pathname, hash, key } = useLocation()
 
   useEffect(() => {
     if (!hash) {
@@ -53,7 +53,7 @@ function ScrollManager() {
     function scrollToTarget() {
       const target = document.getElementById(hash.slice(1))
       if (!target) return false
-      target.scrollIntoView({ block: 'start', behavior: 'instant' })
+      target.scrollIntoView({ block: 'start' })
       return true
     }
     if (scrollToTarget() || !document.querySelector('.route-loading')) return
@@ -63,7 +63,7 @@ function ScrollManager() {
     })
     observer.observe(document.getElementById('root')!, { childList: true, subtree: true })
     return () => observer.disconnect()
-  }, [pathname, hash])
+  }, [pathname, hash, key])
 
   return null
 }

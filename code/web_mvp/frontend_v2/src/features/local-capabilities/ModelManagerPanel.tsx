@@ -1,6 +1,7 @@
 import { CheckCircle2, FolderOpen, LoaderCircle, RefreshCw, TriangleAlert, Waves } from "lucide-react";
 import { ModelInstallControls } from "./ModelInstallControls";
 import { useState } from "react";
+import "./modelManager.css";
 import type { ModelCatalog, ModelProgress } from "../../api/models";
 import type { useAsrEngine } from "./useAsrEngine";
 import type { useModelCatalog } from "./useModelCatalog";
@@ -38,15 +39,20 @@ interface LocationProps {
   edit: (draft: string | null) => void;
 }
 
+function compactDirectory(path: string) {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length > 3 ? "…/" + parts.slice(-2).join("/") : path;
+}
+
 function LocationCard({ state, engine, draft, edit }: LocationProps) {
   const { catalog, downloading, pending, failure, notice, run, clearFeedback } = state;
   if (!catalog) return null;
   const locked = catalog.models_dir_locked;
   const disabled = downloading || !!pending || engine.busy || !!engine.engine?.inUse;
-  const info = locked ? "存储位置由环境变量指定。"
+  const info = locked ? "已由启动配置指定目录。"
     : engine.engine?.inUse ? "会议期间无法修改模型目录。"
     : downloading ? "请在安装完成或取消后修改目录。"
-    : "路径支持中文和空格。已有模型会自动校验，原文件保留在原目录。";
+    : draft !== null ? "仅切换目录，原文件会保留。" : null;
   return (
     <section className="model-card" aria-labelledby="model-location-title">
       <div className="model-card-heading">
@@ -55,7 +61,7 @@ function LocationCard({ state, engine, draft, edit }: LocationProps) {
         {draft === null && !locked && <button type="button" className="secondary-button compact-button"
           disabled={disabled} onClick={() => { clearFeedback(); edit(catalog.models_dir); }}>修改目录</button>}
       </div>
-      {draft === null ? <p className="model-path" dir="auto">{catalog.models_dir}</p> : (
+      {draft === null ? <p className="model-path" dir="auto" title={catalog.models_dir}>{compactDirectory(catalog.models_dir)}</p> : (
         <form className="model-location-form" onSubmit={async (event) => {
           event.preventDefault();
           if (!disabled && draft.trim() && await run("config", draft.trim())) edit(null);
@@ -70,7 +76,7 @@ function LocationCard({ state, engine, draft, edit }: LocationProps) {
         </form>
       )}
       {failure?.action === "config" ? <p className="model-alert" role="alert">{failure.message}</p>
-        : notice ? <p className="model-success" role="status">{notice}</p> : <p>{info}</p>}
+        : notice ? <p className="model-success" role="status">{notice}</p> : info && <p>{info}</p>}
     </section>
   );
 }
@@ -87,53 +93,59 @@ function ModelError({ state }: { state: State }) {
   );
 }
 
-export function ModelManagerPanel({ state, engine }: { state: State; engine: Engine }) {
-  const [draft, edit] = useState<string | null>(null);
-  const { catalog, downloading, pending, failure, run } = state;
-  if (!catalog) return failure ? <div className="model-card"><ModelError state={state} /></div> : null;
+function ModelStatus({ state, engine, disabled }: { state: State; engine: Engine; disabled: boolean }) {
+  const { catalog, pending, downloading, run } = state;
+  if (!catalog) return null;
   const model = catalog.model;
   const ready = model.status === "ready";
   const selected = (engine.engine?.requested ?? catalog.selected_engine) === "sherpa_xasr_960";
-  const loaded = engine.engine ? engine.engine.actual : catalog.active_engine;
-  const active = ready && !engine.unavailable && loaded === "sherpa_xasr_960";
-  const disabled = !!pending || engine.busy || (!downloading && draft !== null) ||
-    (ready && engine.engine?.status === "preparing");
-  const action = downloading ? "cancel" : "activate";
-  const actionLabel = downloading ? "取消下载" : "一键启用";
-  const error = model.status === "failed" ? model.error || "安装未完成，请重新下载。" : "";
-  const hint = active ? "已启用，无需重启即可开始会议。"
-    : ready && selected && !engine.unavailable && engine.engine?.status !== "failed"
-      ? "开会时自动加载，无需重启即可开始会议。"
-    : ready ? "启用后即可在本机实时转写。"
-    : "本地免费转写，支持中文、中英混说和自动标点。";
+  const failed = selected && engine.engine?.status === "failed";
+  const enabled = ready && selected && !engine.unavailable && !failed;
+  const cancel = downloading && model.current_source !== "local_archive";
+  const action = cancel ? "cancel" : "activate";
+  const label = cancel ? "取消下载" : failed ? "重试启用" : "一键启用";
+
+  return <div className="model-card-content">
+    <div>
+      <span className="model-edition">X-ASR 960ms INT8</span>
+      {downloading ? <Transfer model={model} /> : model.status === "failed"
+        ? <p role="alert" className="model-alert"><TriangleAlert size={15} aria-hidden="true" />
+          {model.error || "安装未完成，请重新下载。"}</p>
+        : enabled ? <p className="model-enabled" role="status"><CheckCircle2 size={16} aria-hidden />已启用（开会自动加载）</p>
+        : !ready ? <p>支持中文、中英混说和自动标点。</p>
+        : engine.unavailable ? <p>暂时无法确认启用状态。</p>
+        : failed ? <p>加载失败，请重试。</p> : <p>启用后即可在本机实时转写。</p>}
+    </div>
+    {(cancel || (ready && !enabled && !engine.unavailable)) && (
+      <button type="button" className="secondary-button"
+        disabled={disabled || (ready && !!engine.engine?.inUse)} onClick={() => void run(action)}>
+        {pending === action && <LoaderCircle className="spin" size={16} aria-hidden="true" />}
+        {label}
+      </button>
+    )}
+  </div>;
+}
+
+export function ModelManagerPanel({ state, engine }: { state: State; engine: Engine }) {
+  const [draft, edit] = useState<string | null>(null);
+  const { catalog, downloading, pending, failure } = state;
+  if (!catalog) return failure ? <div className="model-card"><ModelError state={state} /></div> : null;
+  const model = catalog.model;
+  const ready = model.status === "ready";
+  const disabled = !!pending || engine.busy || (!downloading && draft !== null)
+    || (ready && engine.engine?.status === "preparing");
   return (
     <div className="model-cards">
       <section className="model-card" aria-labelledby="model-install-title">
         <div className="model-card-heading">
           <Waves size={19} aria-hidden="true" />
-          <h2 id="model-install-title">轻量语音模型</h2>
+          <h2 id="model-install-title">轻量中文语音模型</h2>
           <span className="model-state" data-state={model.status} role="status">
-            {ready && <CheckCircle2 size={14} aria-hidden="true" />}
             {downloading && <LoaderCircle className="spin" size={14} aria-hidden="true" />}
-            {labels[model.status]}{ready && " · 占用 " + size(model.used_bytes)}
+            {labels[model.status]}{ready && model.used_bytes > 0 && " · 占用 " + size(model.used_bytes)}
           </span>
         </div>
-        <div className="model-card-content">
-          <div>
-            <strong>X-ASR 960ms INT8</strong>
-            {!ready && !downloading && model.download_bytes > 0 && <span> · 下载约 {Math.round(model.download_bytes / 1048576)} MB</span>}
-            {downloading ? <Transfer model={model} /> : error
-              ? <p role="alert" className="model-alert"><TriangleAlert size={15} aria-hidden="true" />{error}</p>
-              : <p>{hint}</p>}
-          </div>
-          {!active && (ready || (downloading && model.current_source !== "local_archive")) && (
-            <button type="button" className={downloading ? "secondary-button" : "primary-button"}
-              disabled={disabled || (ready && !!engine.engine?.inUse)} onClick={() => void run(action)}>
-              {pending === action && <LoaderCircle className="spin" size={16} aria-hidden="true" />}
-              {actionLabel}
-            </button>
-          )}
-        </div>
+        <ModelStatus state={state} engine={engine} disabled={disabled} />
         <ModelInstallControls state={state} disabled={disabled} />
         <ModelError state={state} />
       </section>

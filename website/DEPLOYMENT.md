@@ -23,6 +23,23 @@ server {
     root /var/www/meeting-copilot;
     index index.html;
 
+    # 脚本缺失时返回 404，不能让终端把 SPA 首页当作脚本执行。
+    location ~ ^/install\.(ps1|sh)$ {
+        types { }
+        default_type text/plain;
+        charset utf-8;
+        expires -1;
+        try_files $uri =404;
+    }
+
+    location ^~ /models/ {
+        types { application/octet-stream bz2; }
+        default_type application/octet-stream;
+        max_ranges 1;
+        send_timeout 180s;
+        try_files $uri =404;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
     }
@@ -32,18 +49,24 @@ server {
         add_header Cache-Control "public, immutable";
     }
 
-    location = /releases/latest.json {
+    location ~ ^/(?:releases/)?latest\.json$ {
         expires -1;
-        add_header Cache-Control "no-cache";
+        try_files $uri =404;
     }
 }
 ```
 
-正式环境应启用 HTTPS。
+正式环境应启用 HTTPS。发布前备份子站旧版本，切换静态目录时保留原有 `/models/` 镜像。切勿用只包含 dist 的目录覆盖模型。保留旧域名的兼容入口和根域的独立配置。
+
+## 安装入口
+
+将 `public/install.ps1` 和 `public/install.sh` 经 Vite 原样复制到站点根目录。两个脚本均使用无 BOM 的 UTF-8 和 LF 换行。上线后先通过 HTTPS 取回两份脚本，确认 HTTP 200、内容与已审核文件逐字节相同，再对外分享命令。不能向命令行返回 HTML、登录页或缓存中的旧脚本。
+
+Windows 安装器只接受本仓库对应公开版本的 ZIP 与同名校验文件。升级时同步维护脚本内的版本摘要、模型压缩包和四个解压文件的摘要。macOS 预览入口从对应发布标签构建源码，发布前应在 Apple Silicon 上复核依赖、启动与停止。
 
 ## 下载清单
 
-`public/releases/latest.json` 记录平台、版本、签名状态和下载地址。下载区会核对公开状态及 URL。请同步更新 `src/content/site.ts` 中供站头、首屏和文档使用的直链，确认版本、ZIP 与校验文件地址一致。
+`public/latest.json` 和兼容路径 `public/releases/latest.json` 需逐字节一致。每次发版同时更新 `package.json`、锁文件和安装脚本。核对 Windows 条目的 `sizeBytes`、`sha256`、ZIP 和校验文件地址。两个清单路径都要返回 JSON 和 `Cache-Control: no-cache`。
 
 Windows 便携版通过 GitHub Release 分发 ZIP 与校验文件，X-ASR 模型单独下载。上线前请核对 [第三方声明](THIRD_PARTY_NOTICES.md) 与随包 FFmpeg 的对应源码获取安排，并完成以下检查。
 

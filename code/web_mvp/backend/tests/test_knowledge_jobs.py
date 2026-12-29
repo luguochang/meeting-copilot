@@ -196,3 +196,23 @@ def test_new_process_connection_recovers_expired_persistent_import(tmp_path):
         assert current.get_version(document["id"])["content"] == "重启后的资料"
     finally:
         current.close()
+
+
+@pytest.mark.parametrize("status, warning", [
+    ("extracted", ""), ("extracted", "docx_complex_tables_review_required"),
+    ("needs_ocr", "pdf_partial_ocr_required"), ("unavailable", ""), ("failed", ""),
+])
+def test_auto_confirm_survives_release_and_skips_unsafe_content(services, status, warning):
+    repository, importer, queue, project = services
+    document = importer.stage_document(project["id"], "材料.txt", "预算三万".encode())
+    queue.enqueue(document["id"], auto_confirm=True)
+    queue.release(queue.claim())
+    resumed = KnowledgeJobQueue(repository)
+    claim = resumed.claim()
+    text = "预算三万" if status in {"needs_ocr", "extracted"} else ""
+    result = DocumentExtraction(status, text, ({"text": text, "locator": {}},), warnings=(warning,) if warning else ())
+    assert resumed.finish(claim, result)
+    latest = repository.get_document(document["id"])
+    should_activate = status == "extracted" and not warning
+    assert latest["status"] == ("active" if should_activate else "draft")
+    assert bool(latest["active_version_id"]) is should_activate

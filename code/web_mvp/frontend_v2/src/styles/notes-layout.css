@@ -1,0 +1,95 @@
+/* Notes workspace */
+
+.notes-shell {
+  grid-template-rows: 116px minmax(0, 1fr);
+  background: var(--background);
+}
+
+.notes-header {
+  min-height: 116px;
+  padding: 22px clamp(24px, 4vw, 52px);
+  background: var(--background);
+  border-bottom: 0;
+}
+
+.notes-header h1 {
+  margin-top: 4px;
+  font-size: 26px;
+}
+
+.notes-header p {
+  margin: 7px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.notes-layout {
+  grid-template-columns: minmax(280px, 330px) minmax(440px, 1fr) minmax(250px, 300px);
+  gap: 0;
+  padding: 0 clamp(24px, 4vw, 52px) 24px;
+  background: var(--background);
+}
+
+.notes-index,
+.note-editor {
+  min-height: 0;
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+
+.notes-index {
+  border-radius: 8px 0 0 8px;
+}
+
+.note-editor {
+  border-right: 0;
+  border-left: 0;
+}
+
+.notes-index-controls {
+  padding: 16px;
+  background: #fbfcff;
+}
+
+.notes-search,
+.notes-index-controls select,
+.notes-status-switch {
+  border-radius: 7px;
+}
+
+.notes-list-item {
+  padding: 15px 16px;
+}
+
+.notes-list-item.is-selected {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.note-editor-toolbar {
+  min-height: 52px;
+  padding: 10px 26px;
+  background: #fbfcff;
+  border-bottom: 1px solid var(--border);
+}
+
+.note-import-button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.note-title-input,
+.note-body-input {
+  margin-inline: 32px;
+}
+
+.note-title-input {
+  padding-top: 22px;
+  font-size: 26px;
+}
+
+.note-body-input {
+  font-size: 14px;
+  line-height: 1.85;
+}

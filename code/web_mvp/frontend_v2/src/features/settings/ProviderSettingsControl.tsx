@@ -1,17 +1,18 @@
 import { AlertTriangle, CheckCircle2, LoaderCircle, Settings, X } from "lucide-react";
-import { type ReactNode, type Ref, useCallback, useEffect, useId, useState } from "react";
+import { type Ref, useCallback, useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { requestJson, type ProviderConnectionState } from "./providerSettingsApi";
 import { ProviderConnectionForm } from "./ProviderConnectionForm";
-import { ProviderDiagnostics } from "./ProviderDiagnostics";
+import { ProviderDiagnostics, TodayUsage } from "./ProviderDiagnostics";
+import "./providerSummary.css";
 import { useProviderSettings, type ProviderPanel } from "./useProviderSettings";
 
-function AiFeatureSwitch({ endpoint, label, description, onChange, children }: {
+function AiFeatureSwitch({ endpoint, label, description, onChange, unavailableLabel }: {
   endpoint: string;
   label: string;
   description: string;
   onChange: () => void;
-  children?: ReactNode;
+  unavailableLabel?: string;
 }) {
   const descriptionId = useId();
   const [value, setValue] = useState<{ enabled: boolean; available?: boolean } | null>(null);
@@ -34,6 +35,7 @@ function AiFeatureSwitch({ endpoint, label, description, onChange, children }: {
     setError(null);
     try {
       setValue(await requestJson<{ enabled: boolean; available?: boolean }>(endpoint, { enabled }));
+      if (endpoint === "/settings/llm-correction") window.dispatchEvent(new Event("talktrace:correction-changed"));
       onChange();
     } catch {
       setError("保存失败，请重试");
@@ -50,8 +52,7 @@ function AiFeatureSwitch({ endpoint, label, description, onChange, children }: {
         onChange={(event) => void save(event.currentTarget.checked)} />
     </label>
     <p id={descriptionId}>{description}</p>
-    {value?.enabled && value.available !== false ? children : null}
-    {value?.available === false ? <small>当前服务不可用</small> : null}
+    {value?.available === false ? <small>{unavailableLabel ?? "当前服务不可用"}</small> : null}
     {error ? <small role="status">{error}{!value ? (
       <> <button type="button" className="secondary-button" onClick={() => void load()}>重试</button></>
     ) : null}</small> : null}
@@ -173,30 +174,28 @@ function ProviderActions({ panel }: PanelProps) {
 }
 
 function ProviderBody({ panel }: PanelProps) {
-  const { busy, config, dirty, refreshFeatureStatus, probe } = panel;
+  const { config, refreshFeatureStatus } = panel;
   return (
     <div className="provider-settings-body">
       <ConnectionStatus panel={panel} />
-      <div className="provider-boundary-strip" aria-label="本地与远程能力分工">
+      {!config.configured && <div className="provider-boundary-strip" aria-label="本地与远程能力分工">
         <div className="provider-boundary-card">
           <strong>本地语音识别（免费）</strong>
-          <span>录音与实时转文字在本机运行，不依赖 API Key。</span>
+          <span>录音和转写在本机完成。</span>
         </div>
         <div className="provider-boundary-card">
           <strong>远程文本 AI（可选）</strong>
-          <span>用于纪要、问答与校对；支持 DeepSeek 与 OpenAI 中转。</span>
+          <span>用于副驾、纪要、问答与校对。</span>
         </div>
-      </div>
+      </div>}
 
       <section className="provider-features" aria-label="AI 功能开关">
+        <AiFeatureSwitch key={String(config.configured)} endpoint="/settings/pi-coach" label="实时副驾"
+          description="会中解答问题，提示相关资料"
+          unavailableLabel={config.configured ? "当前环境未启用副驾" : "配置 AI 后可用"} onChange={refreshFeatureStatus} />
         <AiFeatureSwitch endpoint="/settings/llm-correction" label="大模型校对" description="用 AI 校对转写文字" onChange={refreshFeatureStatus} />
-        {panel.showExperimentalPi && (
-          <AiFeatureSwitch endpoint="/settings/pi-coach" label="Pi 教练" description="会中主动给建议，关闭后仍可手动问答" onChange={refreshFeatureStatus}>
-            <button type="button" className="secondary-button compact-button" disabled={Boolean(busy) || dirty || !config.configured}
-              onClick={() => void probe("pi_tool_call")}>{busy === "piProbe" ? "正在测试 Pi…" : "测试 Pi 工具调用"}</button>
-          </AiFeatureSwitch>
-        )}
       </section>
+      {config.configured && <TodayUsage panel={panel} />}
       <ProviderConnectionForm panel={panel} />
       {config.config_source === "environment" && config.configured ? (
         <p className="provider-feedback">当前使用环境变量配置的模型：{config.model}</p>

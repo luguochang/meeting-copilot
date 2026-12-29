@@ -9,11 +9,18 @@ import sys
 
 import pytest
 
+from pi_coach_fixture import select_legacy_coach
+
 ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location("coach_material_lifecycle_fixture", ROOT / "tools/coach_material_lifecycle_fixture.py")
 fixture_tool = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = fixture_tool
 SPEC.loader.exec_module(fixture_tool)
+
+
+@pytest.fixture(autouse=True)
+def _typed_pi_publications(monkeypatch):
+    select_legacy_coach(monkeypatch, "participation")
 
 
 def test_dry_plan_discloses_no_model_no_device_and_unmodified_clock():

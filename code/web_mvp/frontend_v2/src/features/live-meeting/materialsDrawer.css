@@ -1,0 +1,127 @@
+/* Project scope shared by preflight and the in-meeting materials drawer. */
+:is(.launch-sheet .launch-project, .materials-drawer .drawer-project) .knowledge-scope-picker {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+:is(.launch-sheet .launch-project, .materials-drawer .drawer-project) .knowledge-scope-picker > label { margin: 0; }
+:is(.launch-sheet, .materials-drawer) .scope-details {
+  margin-block: 6px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--tt-ink-secondary);
+}
+:is(.launch-sheet, .materials-drawer) .scope-details summary { cursor: pointer; padding-block: 3px; }
+:is(.launch-sheet, .materials-drawer) .scope-details > label {
+  display: grid;
+  margin-top: 8px;
+  gap: 5px;
+}
+:is(.launch-sheet, .materials-drawer) .project-briefing-card {
+  gap: 6px;
+  padding: 12px 14px;
+  font-size: 12px;
+  border-radius: 12px;
+}
+:is(.launch-sheet, .materials-drawer) .project-briefing-card h4 { font-size: 13px; }
+:is(.launch-sheet, .materials-drawer) .project-briefing-card li small { display: inline; margin-left: 6px; }
+:is(.launch-sheet, .materials-drawer) .project-briefing-card ul { gap: 3px; }
+
+.launch-sheet .project-briefing-card {
+  gap: 4px;
+  padding-block: 10px;
+  line-height: 1.45;
+}
+.launch-sheet .project-briefing-card .briefing-counts { padding-top: 4px; }
+.launch-sheet .project-briefing-card .briefing-last-meeting p { margin-top: 2px; }
+
+.meeting-attachments-dialog.materials-drawer {
+  position: fixed;
+  inset: 16px 16px auto auto;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--tt-line);
+  border-radius: 18px;
+  box-shadow: var(--tt-shadow-lg);
+  color: var(--tt-ink);
+}
+.materials-drawer > header {
+  flex-shrink: 0;
+  align-items: center;
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--tt-line);
+}
+.materials-drawer > header h2 { font-size: 17px; }
+.materials-scroll {
+  padding: 16px 18px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.materials-scroll p {
+  margin: 6px 0;
+  line-height: 1.6;
+}
+.materials-drawer .drawer-project { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.materials-drawer .drawer-project + .launch-label {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--tt-line);
+}
+.materials-drawer .drawer-scope-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.materials-drawer .attachment-upload {
+  flex-direction: column;
+  align-items: start;
+  padding: 10px 0;
+  gap: 6px;
+}
+.materials-drawer .attachment-upload small { font-size: 12px; line-height: 1.5; color: var(--tt-ink-secondary); }
+.materials-drawer .meeting-attachments-content {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.materials-drawer .meeting-attachments-content nav { max-height: none; overflow: visible; }
+.materials-drawer .meeting-attachments-content nav p {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--tt-surface-subtle);
+  font-size: 12px;
+  color: var(--tt-ink-secondary);
+}
+.materials-drawer .meeting-attachments-content nav button {
+  padding: 10px 12px;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--tt-surface-subtle);
+  color: var(--tt-ink);
+}
+.materials-drawer .meeting-attachments-content nav button span { min-width: 0; }
+.materials-drawer .meeting-attachments-content nav svg { flex-shrink: 0; }
+.materials-drawer .meeting-attachments-content nav button[aria-pressed=true] {
+  background: rgb(0 113 227 / 7%);
+  border-color: rgb(0 113 227 / 25%);
+  color: var(--tt-accent);
+}
+.materials-drawer .meeting-attachments-content > section { overflow: visible; }
+.materials-drawer .attachment-body-scroll { overflow: visible; flex: none; padding-right: 0; }
+.materials-drawer .attachment-body-scroll h3 { font-size: 15px; margin: 8px 0; }
+.materials-drawer .attachment-range { min-width: 0; }
+.materials-drawer .attachment-range label { min-height: 28px; }
+.materials-drawer .attachment-spans { max-height: 240px; overflow-y: auto; }
+.materials-drawer .attachment-spans p { font-size: 13px; }
+.materials-drawer .meeting-attachments-content footer { margin-top: 8px; }
+.materials-drawer .meeting-attachments-content .attachment-management { padding-top: 0; }
+.materials-drawer .meeting-attachments-content .attachment-management .secondary-button { color: var(--tt-danger, #b3261e); }
+.materials-drawer .attachment-draft-tools { padding: 8px 0; }
+.materials-drawer .attachment-draft-tools small { font-size: 12px; }
+.materials-drawer .attachment-draft-tools .secondary-button { padding-inline: 10px; font-size: 12px; }
+
+@media (max-width: 540px) {
+  .meeting-attachments-dialog.materials-drawer { inset: 8px 8px auto; width: auto; max-height: calc(100dvh - 16px); }
+}

@@ -1,7 +1,7 @@
 {
   "name": "言迹 Talktrace",
   "short_name": "Talktrace",
-  "description": "免费本地转写、可选 AI 纪要与项目资料库",
+  "description": "本地免费转写、双路收音、实时副驾与项目资料库",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F7F8FA",
@@ -9,7 +9,7 @@
   "icons": [
     {
       "src": "/brand/app-icon.png",
-      "sizes": "512x512",
+      "sizes": "256x256",
       "type": "image/png"
     }
   ]

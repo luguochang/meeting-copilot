@@ -35,10 +35,38 @@ export function SourceLibraryImport({ api, source, onClose, onOpenDocument }: { 
     if (!projectId || loading || scopeLoading || busy) return; setBusy(true); setError(null);
     try {
       const input = { expectedSourceVersion: source.version, folderId: folderId || null, ...(linked ? { expectedDocumentRevision: linked.revision } : {}) };
-      const value = source.kind === "note" ? await api.importNote?.(source.id, { ...input, projectId }) : await api.importFinal?.(source.meetingId, { ...input, documentKind: source.documentKind });
+      const value = source.kind === "note" ? await api.importNote?.(source.id, { ...input, projectId, autoConfirm: true }) : await api.importFinal?.(source.meetingId, { ...input, documentKind: source.documentKind });
       if (!value) throw new Error("当前未提供来源入库功能。"); setResult(value);
     } catch (e) { setError(e instanceof Error ? e.message : "来源入库失败，请刷新版本后重试。"); }
     finally { setBusy(false); }
   };
-  return <div className="knowledge-modal-backdrop"><section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="加入项目资料库" className="knowledge-modal"><h2>加入项目资料库</h2><p>导入当前已保存的第 {source.version} 版原文。先生成资料草稿，检查确认后才用于后续会议。</p>{error ? <p className="knowledge-alert" role="alert">{error}<button type="button" disabled={busy} onClick={() => setReload((x) => x + 1)}>刷新入库范围</button></p> : null}{loading || scopeLoading ? <p role="status">正在读取项目、文件夹与已有入库版本…</p> : null}<label>入库项目<select aria-label="入库项目" disabled={busy || loading || source.kind === "final" || !!result} value={projectId ?? ""} onChange={(event) => { setProjectId(event.target.value || null); setFolderId(""); }}><option value="">请选择项目</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>存放文件夹<select aria-label="入库文件夹" disabled={busy || scopeLoading || !!result} value={folderId} onChange={(event) => setFolderId(event.target.value)}><option value="">项目根目录</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>{linked ? <p>已有资料「{linked.title}」。同一来源版重复导入不会覆盖修正文字；来源更新后会另存草稿，保留原确认版。</p> : null}{result ? <><p>下一步：到资料库核对文本并确认。项目事项与 Wiki 仍需独立审核，不会因入库自动更新。</p><p role="status">{result.alreadyImported ? "这一来源版已经入库，保留已有修正内容。" : "已保存为资料草稿，尚未用于会议。"}</p>{onOpenDocument ? <button type="button" onClick={() => onOpenDocument({ documentId: result.document.id, projectId: result.document.projectId })}>到资料库检查并确认</button> : null}</> : <button type="button" className="knowledge-primary" disabled={busy || loading || scopeLoading || !projectId || !!error || linked?.status === "disabled" || linked?.status === "deleted"} onClick={() => void submit()}>导入当前原文为草稿</button>}<button type="button" disabled={busy} onClick={onClose}>关闭入库窗口</button></section></div>;
+  const locked = busy || loading || scopeLoading || !!result;
+  const blocked = linked?.status === "disabled" || linked?.status === "deleted";
+  return <div className="knowledge-modal-backdrop"><section ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="加入项目资料库" className="knowledge-modal">
+    <h2>加入项目资料库</h2>
+    {error && <p className="knowledge-alert" role="alert">{error}<button type="button" disabled={busy} onClick={() => setReload((x) => x + 1)}>刷新入库范围</button></p>}
+    {(loading || scopeLoading) && <p role="status">正在读取项目…</p>}
+    {!loading && !error && !projects.length && <p>请先在资料库新建项目。</p>}
+    <label>入库项目<select aria-label="入库项目" disabled={locked || source.kind === "final"} value={projectId ?? ""} onChange={(event) => { setProjectId(event.target.value || null); setFolderId(""); }}>
+      <option value="">请选择项目</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+    <label>存放文件夹<select aria-label="入库文件夹" disabled={locked} value={folderId} onChange={(event) => setFolderId(event.target.value)}>
+      <option value="">项目根目录</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>
+    {linked && !result && <p>已有资料「{linked.title}」{blocked ? "已停用或删除，请先处理。" : "，保留旧版。"}</p>}
+    {result ? <ImportedSource result={result} onOpen={onOpenDocument} /> :
+      <button type="button" className="knowledge-primary" disabled={locked || !projectId || !!error || blocked} onClick={() => void submit()}>加入项目资料</button>}
+    <button type="button" disabled={busy} onClick={onClose}>关闭入库窗口</button>
+  </section></div>;
+}
+
+function ImportedSource({ result, onOpen }: {
+  result: KnowledgeImportResult;
+  onOpen?: (target: { documentId: string; projectId: string }) => void;
+}) {
+  const { document, version, alreadyImported } = result;
+  const active = document.status === "active" && document.activeVersionId === version.id;
+  return <>
+    <p role="status">{active ? "已加入项目资料，可用于后续会议。"
+      : alreadyImported ? "该版本已加入，保留已有修正内容。" : "已加入，请在资料库核对并保存后使用。"}</p>
+    {onOpen && <button type="button" onClick={() => onOpen({ documentId: document.id, projectId: document.projectId })}>查看项目资料</button>}
+  </>;
 }

@@ -41,6 +41,7 @@
 }
 
 /* Always keep the verbose updated-at stamp hidden on desktop header */
+
 .app-header .meeting-header-meta > .meeting-header-updated-at {
   display: none;
 }
@@ -249,6 +250,7 @@
 }
 
 /* Let the collapse control take its own row, outside the scrollable workspace. */
+
 @media (min-width: 981px) {
   .meeting-grid.meeting-split-pane {
     grid-template-columns: minmax(0, calc(var(--transcript-share) - 4px)) 8px minmax(360px, 1fr);
@@ -397,7 +399,6 @@
   box-shadow: 0 1px 4px rgb(0 0 0 / 8%);
 }
 
-.meeting-context-panel,
 .ask-ai-panel {
   grid-template-columns: minmax(0, 1fr);
   scrollbar-gutter: stable;
@@ -405,46 +406,13 @@
 }
 
 /* The library places memory in its second column. The live rail has only one. */
-.meeting-context-panel > .memory-panel {
-  grid-column: 1;
-}
-
-.meeting-context-panel > * {
-  min-width: 0;
-}
-
-.meeting-context-panel .knowledge-scope-documents label {
-  display: flex;
-  align-items: flex-start;
-}
-
-.meeting-context-panel input[type="checkbox"] {
-  width: auto;
-  flex: none;
-  margin: 2px 0 0;
-  padding: 0;
-}
-
-.meeting-context-panel .knowledge-scope-documents label > span {
-  color: var(--tt-ink);
-  font-size: 13px;
-}
-
-.meeting-context-panel .knowledge-actions button {
-  min-height: 32px;
-  padding-inline: 10px;
-  border: 0;
-  border-radius: var(--tt-radius-pill);
-  color: var(--tt-ink);
-  background: var(--tt-bg);
-  font-size: 12px;
-}
 
 .meeting-context-panel .knowledge-actions button:hover:not(:disabled) {
   background: var(--tt-surface-hover);
 }
 
 /* Thread selector, recent discussion, message history, composer. */
+
 .ask-ai-panel {
   grid-template-rows: auto auto minmax(96px, 1fr) auto;
   padding: 0 8px 10px 16px;
@@ -462,10 +430,18 @@
 }
 
 /* Only the author belongs in the first column, even for optional rows. */
+
 .ask-ai-message > :not(span:first-child) {
   grid-column: 2;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* Keep the spinner row flex, but let inline Markdown wrap as normal prose. */
+
+.ask-ai-message--streaming > div p {
+  display: block;
+  color: inherit;
 }
 
 .ask-ai-message > .inline-error {
@@ -601,8 +577,7 @@
 }
 
 .ask-ai-toolbar select,
-.ask-ai-scope-row select,
-.preflight-ai-context select {
+.ask-ai-scope-row select {
   min-height: 34px;
   height: 34px;
   padding: 0 30px 0 10px;
@@ -633,7 +608,9 @@
     display: none;
   }
 }
+
 /* A local project snapshot in both the setup dialog and the live context rail. */
+
 .project-briefing-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -646,11 +623,6 @@
   font-size: 13px;
   line-height: 1.55;
   overflow-wrap: anywhere;
-}
-
-.preflight-optional-settings .project-briefing-card {
-  margin-block: 12px;
-  background: #fff;
 }
 
 .project-briefing-card h4,
@@ -712,6 +684,7 @@
 }
 
 /* Each badge can occupy a whole row. A long title never squeezes its neighbor. */
+
 .knowledge-citation-badges {
   display: flex;
   flex-wrap: wrap;

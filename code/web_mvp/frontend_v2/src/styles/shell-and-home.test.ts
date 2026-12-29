@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
-import base from "../styles.css?raw";
+import base from "../styles.css?inline";
 import tokens from "./tokens.css?raw";
 import home from "./shell-and-home.css?raw";
+import frame from "./workspace-frame.css?raw";
+import onboarding from "./onboarding.css?raw";
 
 // jsdom calculates the cascade but does not evaluate viewport media queries.
 // Apply the matching width rules in source order for each regression viewport.
 function homeAt(width: number) {
   const sheet = document.createElement("style");
-  sheet.textContent = [base, tokens, home].join("\n");
+  sheet.textContent = [base, tokens, home, frame, onboarding].join("\n");
   document.head.append(sheet);
   const rules = Array.from(sheet.sheet!.cssRules).flatMap((rule) => {
     if (rule.type !== CSSRule.MEDIA_RULE) return rule.cssText;

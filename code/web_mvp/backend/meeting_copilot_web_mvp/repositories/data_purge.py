@@ -10,6 +10,8 @@ from .validation import _required, _validated_deletion_scope
 
 class DataPurgeMixin:
     def _purge_derived_data_locked(self, meeting_id: str) -> dict[str, int]:
+        # A streaming job has no durable row yet. Revoke its right to publish as well.
+        getattr(self, "_copilot_claims", {}).pop(meeting_id, None)
         counts: dict[str, int] = {}
         counts["review_document_revisions"] = int(
             self._conn.execute(
@@ -222,6 +224,7 @@ class DataPurgeMixin:
         elif deletion_scope == "transcript":
             deleted_counts = self._purge_transcript_data_locked(meeting_id)
         else:
+            getattr(self, "_copilot_claims", {}).pop(meeting_id, None)
             deleted_counts = self._purge_all_meeting_data_locked(meeting_id, now_ms=now_ms)
         if deletion_scope != "all":
             self._conn.execute(

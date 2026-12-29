@@ -1,6 +1,7 @@
 import type { KnowledgeApi } from "../../api/knowledge";
 import type { MaterialsApi, MaterialSet } from "../../api/materials";
 import { MATERIAL_START_KEY } from "./materialStartAttempt";
+import { beginAttempt, meetingStore } from "./meetingAttempts";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { useMeetingProjection } from "../../app/useMeetingProjection";
 import userEvent from "@testing-library/user-event";
@@ -24,6 +25,7 @@ class WorkbenchProbeAudioContext {
 }
 
 beforeEach(() => {
+  window.localStorage.removeItem("talktrace.recording_notice_ack");
   sessionStorage.removeItem(MATERIAL_START_KEY);
   for (let index = window.localStorage.length - 1; index >= 0; index--) {
     const key = window.localStorage.key(index);
@@ -83,12 +85,13 @@ async function completeDialogMicrophoneCheck(dialog: HTMLElement) {
   expect(within(dialog).getByText("正常收到声音，麦克风可用")).toBeVisible();
 }
 
-async function confirmMeetingPreflight(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "开始会议" }));
+async function confirmMeetingPreflight(user: ReturnType<typeof userEvent.setup>, command = "开始会议") {
+  await user.click(await screen.findByRole("button", { name: command }));
   const dialog = await screen.findByRole("dialog", { name: "准备开始会议" });
   await within(dialog).findByText("本地中文实时识别可用");
   await completeDialogMicrophoneCheck(dialog);
-  await user.click(within(dialog).getByLabelText("我已告知参会者并确认可以录音"));
+  const consent = within(dialog).getByLabelText<HTMLInputElement>("我已告知参会者并确认可以录音");
+  if (!consent.checked) await user.click(consent);
   await user.click(within(dialog).getByRole("button", { name: "开始会议" }));
 }
 
@@ -649,13 +652,13 @@ describe("LiveMeetingWorkbench", () => {
     render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport} />);
     await screen.findByRole("heading", { level: 1, name: "支付服务发布评审" });
     const views = within(screen.getByRole("group", { name: "会中视图" }));
-    await user.click(views.getByRole("button", { name: "实时教练" }));
-    await user.click(screen.getByRole("button", { name: "收起实时教练面板" }));
+    await user.click(views.getByRole("button", { name: "实时副驾" }));
+    await user.click(screen.getByRole("button", { name: "收起实时副驾面板" }));
     expect(views.getByRole("button", { name: "会议文字" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("会议文字视图")).toHaveClass("is-selected");
-    await user.click(screen.getByRole("link", { name: "跳到实时教练" }));
-    expect(screen.getByLabelText("实时教练视图")).toHaveClass("is-selected");
-    expect(screen.queryByRole("button", { name: "展开实时教练面板" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "跳到实时副驾" }));
+    expect(screen.getByLabelText("实时副驾视图")).toHaveClass("is-selected");
+    expect(screen.queryByRole("button", { name: "展开实时副驾面板" })).not.toBeInTheDocument();
     await user.click(views.getByRole("button", { name: "会议文字" }));
   });
 
@@ -670,7 +673,7 @@ describe("LiveMeetingWorkbench", () => {
       );
       const view = render(atLevel(0.004));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      expect(screen.getByText("当前较安静")).toBeVisible();
+      expect(screen.getByRole("meter", { name: "输入音量" })).toHaveAttribute("aria-valuetext", "当前较安静");
       for (let step = 0; step < 20; step++) {
         view.rerender(atLevel(step % 2 === 0 ? 0.007 : 0.004));
         expect(screen.queryByText(/声音持续偏弱/)).not.toBeInTheDocument();
@@ -678,7 +681,7 @@ describe("LiveMeetingWorkbench", () => {
       }
       expect(screen.getByText(/声音持续偏弱/)).toBeVisible();
       view.rerender(atLevel(0.1));
-      expect(screen.getByText("检测到声音")).toBeVisible();
+      expect(screen.getByRole("meter", { name: "输入音量" })).toHaveAttribute("aria-valuetext", "检测到声音");
       expect(screen.queryByText(/声音持续偏弱/)).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
@@ -693,15 +696,15 @@ describe("LiveMeetingWorkbench", () => {
     await screen.findByRole("heading", { level: 1, name: "支付服务发布评审" });
     const switcher = screen.getByRole("group", { name: "会中视图" });
     const transcriptButton = within(switcher).getByRole("button", { name: "会议文字" });
-    const coachButton = within(switcher).getByRole("button", { name: "实时教练" });
+    const coachButton = within(switcher).getByRole("button", { name: "实时副驾" });
     const transcriptPanel = screen.getByLabelText("会议文字视图");
-    const coachPanel = screen.getByLabelText("实时教练视图");
+    const coachPanel = screen.getByLabelText("实时副驾视图");
 
     expect(transcriptButton).toHaveAttribute("aria-pressed", "true");
     expect(transcriptPanel).toHaveClass("is-selected");
     expect(coachPanel).not.toHaveClass("is-selected");
 
-    await user.click(screen.getByRole("link", { name: "跳到实时教练" }));
+    await user.click(screen.getByRole("link", { name: "跳到实时副驾" }));
     await waitFor(() => expect(coachPanel).toHaveFocus());
     expect(coachPanel).toHaveClass("is-selected");
 
@@ -826,7 +829,82 @@ describe("LiveMeetingWorkbench", () => {
     expect(api.importRecording).not.toHaveBeenCalled();
   });
 
-  it("replaces the new-meeting command with the discovered active meeting action", async () => {
+  it("starts a separate meeting without resuming, ending or deleting the recoverable one", async () => {
+    const user = userEvent.setup();
+    const { api, transport } = dependencies();
+    const capture = microphoneController();
+    const resume = vi.fn();
+    const open = vi.fn();
+    beginAttempt(["create", meetingStore(api), undefined, "microphone"], () => "old");
+    render(<LiveMeetingWorkbench meetingId={null} api={api} transport={transport} microphoneController={capture}
+      activeMeeting={{ meetingId: "old", state: "recoverable", elapsedMs: null }}
+      onCreateMeeting={() => "new"} onOpenMeeting={open} onOpenActiveMeeting={resume} />);
+
+    expect(screen.getByRole("button", { name: "恢复未结束会议" })).toBeEnabled();
+    await confirmMeetingPreflight(user, "开始新会议");
+    await waitFor(() => expect(capture.start).toHaveBeenCalledWith("new", expect.any(Object)));
+    expect(api.createMeeting).toHaveBeenCalledWith("new", null, "microphone");
+    expect(api.saveMeetingPreparation).toHaveBeenCalledWith("new", expect.any(Object));
+    expect(open).toHaveBeenCalledWith("new");
+    expect(resume).not.toHaveBeenCalled();
+    expect(api.endMeeting).not.toHaveBeenCalled();
+    expect(api.deleteMeeting).not.toHaveBeenCalled();
+  });
+
+  it("does not start over a new capture detected between home polls", async () => {
+    const user = userEvent.setup();
+    const { api, transport } = dependencies();
+    const capture = microphoneController();
+    const old = { meetingId: "old", state: "recoverable" as const, elapsedMs: null };
+    api.listMeetingsPage = vi.fn().mockImplementation(async (query) => ({
+      meetings: query.status === "live" ? [{
+        meetingId: "other", phase: "live", capture: { state: "active", leaseUntilMs: Date.now() + 30_000 },
+      }] : [],
+      hasMore: false, nextCursor: null,
+    }));
+    render(<LiveMeetingWorkbench meetingId={null} api={api} transport={transport} microphoneController={capture}
+      activeMeeting={old} onCreateMeeting={() => "new"} />);
+    await confirmMeetingPreflight(user, "开始新会议");
+    expect(await screen.findByText(/另一窗口正在录音/)).toBeVisible();
+    expect(api.createMeeting).not.toHaveBeenCalled();
+    expect(capture.start).not.toHaveBeenCalled();
+  });
+
+  it("keeps quick start separate from recovery and rechecks capture during preflight", async () => {
+    const user = userEvent.setup();
+    const { api, transport } = dependencies();
+    const resume = vi.fn();
+    const props = { api, transport, meetingId: null, onOpenActiveMeeting: resume, onCreateMeeting: () => "new" };
+    const old = { meetingId: "old", state: "recoverable" as const, elapsedMs: null };
+    const view = render(<LiveMeetingWorkbench {...props} activeMeeting={old} />);
+    await user.click(screen.getByRole("button", { name: "恢复未结束会议" }));
+    expect(resume).toHaveBeenCalledOnce();
+    const toggle = screen.getByRole("button", { name: /3 步快速上手/ });
+    if (toggle.getAttribute("aria-expanded") === "false") await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: /开始首场会议/ }));
+    expect(resume).toHaveBeenCalledOnce();
+    const dialog = await screen.findByRole("dialog", { name: "准备开始会议" });
+    await within(dialog).findByText("本地中文实时识别可用");
+    await completeDialogMicrophoneCheck(dialog);
+    await user.click(within(dialog).getByLabelText("我已告知参会者并确认可以录音"));
+    view.rerender(<LiveMeetingWorkbench {...props} activeMeeting={{ ...old, state: "external" }} />);
+    await user.click(within(dialog).getByRole("button", { name: "开始会议" }));
+    expect(await within(dialog).findByText(/另一窗口正在录音/)).toBeVisible();
+    expect(api.createMeeting).not.toHaveBeenCalled();
+  });
+
+  it.each(["capturing", "paused", "reconnecting", "external"] as const)(
+    "protects %s capture until the old meeting becomes recoverable", (state) => {
+      const props = { ...dependencies(), meetingId: null, onOpenActiveMeeting: vi.fn() };
+      const old = { meetingId: "old", state, elapsedMs: null };
+      const view = render(<LiveMeetingWorkbench {...props} activeMeeting={old} />);
+      expect(screen.getByRole("button", { name: "开始新会议" })).toBeDisabled();
+      view.rerender(<LiveMeetingWorkbench {...props} activeMeeting={{ ...old, state: "recoverable" }} />);
+      expect(screen.getByRole("button", { name: "开始新会议" })).toBeEnabled();
+    },
+  );
+
+  it("lets the user view the meeting recording in another window", async () => {
     const user = userEvent.setup();
     const { api, transport } = dependencies();
     const onOpenActiveMeeting = vi.fn();
@@ -895,7 +973,37 @@ describe("LiveMeetingWorkbench", () => {
     expect(order).toEqual(["meeting-created", "preparation-saved", "meeting-opened", "microphone-started"]);
   });
 
-  it("refreshes the coach skill after preparation is first missing and then saved", async () => {
+  it("does not repeat preflight on the live route while the granted pair is connecting", async () => {
+    const { api, transport } = dependencies();
+    const microphone = microphoneController();
+    let ready!: () => void;
+    const connecting = new Promise<void>((resolve) => { ready = resolve; });
+    const grant = { getTracks: () => [], getAudioTracks: () => [{ readyState: "live" }], getVideoTracks: () => [] };
+    Object.assign(navigator.mediaDevices, { getDisplayMedia: vi.fn().mockResolvedValue(grant) });
+    vi.mocked(microphone.start).mockImplementation(async (_, options) => {
+      expect(options?.webCapture?.take().display).toBe(grant);
+      await connecting;
+    });
+    const props = { api, transport, microphoneController: microphone, onCreateMeeting: () => "web_pair", onOpenMeeting: vi.fn() };
+    const view = render(<LiveMeetingWorkbench {...props} meetingId={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "开始会议" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "准备开始会议" }));
+    await dialog.findByText("本地中文实时识别可用");
+    fireEvent.click(dialog.getByRole("button", { name: "麦克风 + 会议声音" }));
+    const consent = dialog.getByLabelText<HTMLInputElement>("我已告知参会者并确认可以录音");
+    if (!consent.checked) fireEvent.click(consent);
+    fireEvent.click(dialog.getByRole("button", { name: "开始会议" }));
+    await waitFor(() => expect(microphone.start).toHaveBeenCalledOnce());
+    expect(api.createMeeting).toHaveBeenCalledWith("web_pair", null, "microphone");
+    expect(api.saveMeetingPreparation).toHaveBeenCalledWith("web_pair", expect.objectContaining({ inputSource: "microphone" }));
+    expect(vi.mocked(api.saveMeetingPreparation).mock.calls[0][1]).not.toHaveProperty("webCapture");
+    view.rerender(<LiveMeetingWorkbench {...props} meetingId="web_pair" />);
+    await act(async () => { ready(); await connecting; });
+    const storageChecks = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/v2/storage/preflight"));
+    expect(storageChecks).toHaveLength(1);
+  });
+
+  it("refreshes the saved preparation without asking users to choose a coach skill", async () => {
     const user = userEvent.setup();
     const { api, transport } = dependencies();
     const microphone = microphoneController();
@@ -943,14 +1051,13 @@ describe("LiveMeetingWorkbench", () => {
     const dialog = await screen.findByRole("dialog", { name: "准备开始会议" });
     await within(dialog).findByText("本地中文实时识别可用");
     await completeDialogMicrophoneCheck(dialog);
-    await user.click(within(dialog).getByText("会议与教练设置"));
-    await user.selectOptions(within(dialog).getByRole("combobox", { name: /^教练技能包/ }), "project");
+    expect(within(dialog).queryByRole("combobox", { name: /^教练技能包/ })).not.toBeInTheDocument();
     await user.click(within(dialog).getByLabelText("我已告知参会者并确认可以录音"));
     await user.click(within(dialog).getByRole("button", { name: "开始会议" }));
 
     await waitFor(() => expect(api.saveMeetingPreparation).toHaveBeenCalledWith(
       "meeting-1",
-      expect.objectContaining({ presetId: "project" }),
+      expect.objectContaining({ noticeAcknowledged: true, hotwords: [] }),
     ));
     expect(await screen.findByText("项目执行")).toBeVisible();
     expect(api.getMeetingPreparation).toHaveBeenCalledTimes(3);
@@ -1294,8 +1401,9 @@ describe("LiveMeetingWorkbench", () => {
 
     render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport} />);
 
-    expect(await screen.findByText("校对未改字")).toBeVisible();
-    expect(screen.queryByText("已校对")).not.toBeInTheDocument();
+    const mark = await screen.findByText("已校对");
+    expect(mark).toHaveAttribute("title", "校对未改字");
+    expect(screen.queryByText("查看识别原文")).not.toBeInTheDocument();
   });
 
   it("shows one compact corrected paragraph without repeating the raw recognition", async () => {
@@ -2241,7 +2349,8 @@ describe("LiveMeetingWorkbench", () => {
 
     render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport} />);
 
-    await user.click(await screen.findByRole("tab", { name: "会议目标" }));
+    await user.click(await screen.findByRole("tab", { name: "询问 AI" }));
+    await user.click(await screen.findByText("会议事实与待办"));
     const facts = await screen.findByRole("region", { name: "会议事实" });
     expect(within(facts).getByText("候选决策")).toBeVisible();
     expect(within(facts).getByText("已确认决策")).toBeVisible();
@@ -2253,11 +2362,11 @@ describe("LiveMeetingWorkbench", () => {
     await user.click(within(facts).getByRole("button", { name: "查看“先灰度 5%”的依据" }));
     const segment = screen.getByText("支付服务周五上线，但是负责人还没确定。").closest(".transcript-segment");
     await waitFor(() => expect(segment).toHaveClass("is-evidence-target"));
-    expect(screen.getByRole("button", { name: "返回实时教练" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "返回实时副驾" })).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "返回实时教练" }));
-    await waitFor(() => expect(screen.getByLabelText("实时教练视图")).toHaveFocus());
-    expect(screen.queryByRole("button", { name: "返回实时教练" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "返回实时副驾" }));
+    await waitFor(() => expect(screen.getByLabelText("实时副驾视图")).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "返回实时副驾" })).not.toBeInTheDocument();
 
     await user.click(within(facts).getByRole("button", { name: "确认候选决策“先灰度 5%”" }));
     expect(api.saveFactStatus).toHaveBeenCalledWith("meeting-1", "decision", "decision-1", "confirmed");
@@ -2268,7 +2377,7 @@ describe("LiveMeetingWorkbench", () => {
 
     expect(screen.getByRole("heading", { name: "当前议题" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "未闭环问题" })).toBeVisible();
-    await user.click(screen.getByRole("tab", { name: "实时教练" }));
+    await user.click(screen.getByRole("tab", { name: "实时副驾" }));
     expect(screen.getByRole("heading", { name: "AI 实时教练" })).toBeVisible();
     expect(screen.queryByRole("region", { name: "会议事实" })).not.toBeInTheDocument();
   });
@@ -2303,7 +2412,8 @@ function wireLiveProfileHttp(api: MeetingApi, read: () => Response | Promise<Res
 }
 const profileResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-it.each(["participation", "legacy"] as const)("persists a new meeting's explicit %s mode through real HTTP before capture", async (profile) => {
+it.each(["", "订单评审"])("persists default settings through real HTTP before capture with optional title '%s'", async (title) => {
+  const profile = "participation";
   const user = userEvent.setup(); const { api, transport } = dependencies(); const capture = microphoneController();
   const fetcher = wireLiveProfileHttp(api, () => profileResponse({ meeting_id: "rec-profile", live_analysis_profile: profile }));
   const order: string[] = [];
@@ -2314,32 +2424,34 @@ it.each(["participation", "legacy"] as const)("persists a new meeting's explicit
   await user.click(screen.getByRole("button", { name: "开始会议" }));
   const dialog = await screen.findByRole("dialog", { name: "准备开始会议" });
   await within(dialog).findByText("本地中文实时识别可用");
-  expect(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })).toHaveAttribute("aria-checked", "true");
-  if (profile === "legacy") await user.click(within(dialog).getByRole("radio", { name: "优先回答听到的问题" }));
+  expect(within(dialog).queryByRole("radio", { name: "帮助我参与讨论" })).not.toBeInTheDocument();
+  if (title) await user.type(within(dialog).getByLabelText(/会议名称/), title);
   await completeDialogMicrophoneCheck(dialog); await user.click(within(dialog).getByLabelText("我已告知参会者并确认可以录音")); await user.click(within(dialog).getByRole("button", { name: "开始会议" }));
   await waitFor(() => expect(capture.start).toHaveBeenCalledWith("rec-profile", expect.any(Object)));
+  expect(vi.mocked(api.createMeeting).mock.calls[0][1]).toBe(title || null);
   const puts = fetcher.mock.calls.filter(([url, init]) => String(url).endsWith("/preparation") && init?.method === "PUT");
   expect(puts).toHaveLength(1); const body = JSON.parse(String(puts[0][1]?.body));
   expect(body.live_analysis_profile).toBe(profile); expect(body).not.toHaveProperty("meeting_goal"); expect(body).not.toHaveProperty("participant_role");
   expect(order).toEqual(["preparation-committed", "capture-started"]);
 });
 
-it("recovers an old preparation via HTTP and preserves legacy while changing the goal", async () => {
+it("recovers an old preparation via HTTP and preserves the legacy mode without showing goal fields", async () => {
   const user = userEvent.setup(); const { api, transport } = dependencies(); const capture = microphoneController();
   const fetcher = wireLiveProfileHttp(api, () => profileResponse({ meeting_id: "meeting-1", version: 1 }));
   render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport} microphoneController={capture} />);
   await user.click(await screen.findByRole("button", { name: "恢复录音" }));
   const dialog = await screen.findByRole("dialog", { name: "准备开始会议" });
-  await waitFor(() => expect(within(dialog).getByRole("radio", { name: "优先回答听到的问题" })).toHaveAttribute("aria-checked", "true"));
-  expect(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })).toBeDisabled();
+  expect(within(dialog).queryByRole("radio", { name: /帮助我参与讨论|优先回答听到的问题/ })).not.toBeInTheDocument();
   expect(capture.start).not.toHaveBeenCalled();
   await within(dialog).findByText("本地中文实时识别可用"); await completeDialogMicrophoneCheck(dialog);
-  await user.click(within(dialog).getByText("会议与教练设置"));
-  await user.type(within(dialog).getByPlaceholderText("本场会议需要达成什么结果"), "继续评审订单边界");
+  expect(within(dialog).queryByPlaceholderText("本场会议需要达成什么结果")).not.toBeInTheDocument();
   await user.click(within(dialog).getByLabelText("我已告知参会者并确认可以录音")); await user.click(within(dialog).getByRole("button", { name: "开始会议" }));
   await waitFor(() => expect(capture.start).toHaveBeenCalled());
   const writes = fetcher.mock.calls.filter(([url, init]) => String(url).endsWith("/preparation") && init?.method === "PUT");
-  expect(writes).toHaveLength(1); expect(JSON.parse(String(writes[0][1]?.body))).toMatchObject({ live_analysis_profile: "legacy", meeting_goal: "继续评审订单边界" });
+  expect(writes).toHaveLength(1);
+  const body = JSON.parse(String(writes[0][1]?.body));
+  expect(body).toMatchObject({ live_analysis_profile: "legacy", notice_acknowledged: true });
+  expect(body).not.toHaveProperty("meeting_goal");
   expect(fetcher.mock.calls.findIndex(([, init]) => init?.method === "PUT")).toBeGreaterThan(fetcher.mock.calls.findIndex(([url, init]) => String(url).endsWith("/preparation") && init?.method === undefined));
 });
 
@@ -2350,34 +2462,36 @@ it("does not use the new-meeting default after a failed recovery read and only r
   await user.click(await screen.findByRole("button", { name: "恢复录音" }));
   const dialog = await screen.findByRole("dialog", { name: "准备开始会议" }); await within(dialog).findByRole("button", { name: "重新读取本场帮助方式" });
   expect(within(dialog).getByRole("button", { name: "开始会议" })).toBeDisabled();
-  expect(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })).toBeDisabled();
+  expect(within(dialog).queryByRole("radio", { name: /帮助我参与讨论|优先回答听到的问题/ })).not.toBeInTheDocument();
   expect(fetcher.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false); expect(api.createMeeting).not.toHaveBeenCalled(); expect(capture.start).not.toHaveBeenCalled();
   unavailable = false; await user.click(within(dialog).getByRole("button", { name: "重新读取本场帮助方式" }));
-  await waitFor(() => expect(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })).toHaveAttribute("aria-checked", "true"));
-  expect(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })).toBeDisabled();
+  await waitFor(() => expect(within(dialog).queryByRole("button", { name: "重新读取本场帮助方式" })).not.toBeInTheDocument());
+  expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/preparation")).length).toBeGreaterThan(1);
   expect(fetcher.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false); expect(capture.start).not.toHaveBeenCalled();
 });
 
-it("does not treat backend live phase without audio or final text as a profile lock", async () => {
+it("keeps the saved legacy profile even when no first-audio lock exists", async () => {
   const user = userEvent.setup(); const { api, transport } = dependencies();
   const empty = { ...realSnapshot(), segments: [], activePartial: null, archivedSegmentCount: 0, audio: { status: "unknown" as const, chunkCount: 0, durationMs: 0, fileSizeBytes: 0, tracks: [] } };
   vi.mocked(api.getSnapshot).mockResolvedValue(empty); vi.mocked(api.getTranscript).mockResolvedValue([]);
-  wireLiveProfileHttp(api, () => profileResponse({ meeting_id: "meeting-1", live_analysis_profile: "legacy" }));
+  const fetcher = wireLiveProfileHttp(api, () => profileResponse({ meeting_id: "meeting-1", live_analysis_profile: "legacy" }));
   render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport} microphoneController={microphoneController()} />);
-  await user.click(await screen.findByRole("button", { name: "恢复录音" })); const dialog = await screen.findByRole("dialog", { name: "准备开始会议" });
-  await waitFor(() => expect(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })).toBeEnabled());
-  await user.click(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })); expect(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })).toHaveAttribute("aria-checked", "true");
+  expect(screen.queryByRole("radio", { name: /帮助我参与讨论|优先回答听到的问题/ })).not.toBeInTheDocument();
+  await confirmMeetingPreflight(user, "恢复录音");
+  const write = fetcher.mock.calls.find(([, init]) => init?.method === "PUT");
+  expect(JSON.parse(String(write?.[1]?.body)).live_analysis_profile).toBe("legacy");
 });
 
 it("respects the host's first-audio lock before any audio chunk or final text is available", async () => {
   const user = userEvent.setup(); const { api, transport } = dependencies();
   const empty = { ...realSnapshot(), liveAnalysisProfile: "participation" as const, liveAnalysisProfileLocked: true, segments: [], activePartial: null, audio: { status: "unknown" as const, chunkCount: 0, durationMs: 0, fileSizeBytes: 0, tracks: [] } };
   vi.mocked(api.getSnapshot).mockResolvedValue(empty); vi.mocked(api.getTranscript).mockResolvedValue([]);
-  wireLiveProfileHttp(api, () => profileResponse({ meeting_id: "meeting-1", live_analysis_profile: "participation" }));
+  const fetcher = wireLiveProfileHttp(api, () => profileResponse({ meeting_id: "meeting-1", live_analysis_profile: "participation" }));
   render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport} microphoneController={microphoneController()} />);
-  await user.click(await screen.findByRole("button", { name: "恢复录音" })); const dialog = await screen.findByRole("dialog", { name: "准备开始会议" });
-  await waitFor(() => expect(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })).toHaveAttribute("aria-checked", "true"));
-  expect(within(dialog).getByRole("radio", { name: "优先回答听到的问题" })).toBeDisabled();
+  expect(screen.queryByRole("radio", { name: /帮助我参与讨论|优先回答听到的问题/ })).not.toBeInTheDocument();
+  await confirmMeetingPreflight(user, "恢复录音");
+  const write = fetcher.mock.calls.find(([, init]) => init?.method === "PUT");
+  expect(JSON.parse(String(write?.[1]?.body)).live_analysis_profile).toBe("participation");
 });
 
 it("keeps a restored bound meeting ID while reading its original mode and never captures before explicit start", async () => {
@@ -2388,7 +2502,8 @@ it("keeps a restored bound meeting ID while reading its original mode and never 
   render(<LiveMeetingWorkbench meetingId={null} api={api} materialsApi={materials} transport={transport} microphoneController={capture} onCreateMeeting={newId} />);
   await screen.findByText(/上次会议准备已恢复/); await user.click(screen.getByRole("button", { name: "开始会议" }));
   const dialog = await screen.findByRole("dialog", { name: "准备开始会议" });
-  await waitFor(() => expect(within(dialog).getByRole("radio", { name: "优先回答听到的问题" })).toHaveAttribute("aria-checked", "true"));
+  await within(dialog).findByText("本地中文实时识别可用");
+  await waitFor(() => expect(within(dialog).queryByText(/正在读取已有会议的设置/)).not.toBeInTheDocument());
   expect(fetcher.mock.calls.some(([url]) => String(url) === "/v2/meetings/rec_bound/preparation")).toBe(true);
   expect(fetcher.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
   expect(capture.start).not.toHaveBeenCalled(); expect(newId).not.toHaveBeenCalled(); expect(api.createMeeting).not.toHaveBeenCalled();
@@ -2403,12 +2518,13 @@ it("shows a server audio-lock race in Chinese and does not capture or delete the
   const fetcher = wireLiveProfileHttp(api, () => profileResponse({ meeting_id: "meeting-1", live_analysis_profile: "legacy" }), () => profileResponse({ detail: { error: "live_analysis_profile_locked" } }, 409));
   render(<LiveMeetingWorkbench meetingId="meeting-1" api={api} transport={transport} microphoneController={capture} />);
   await user.click(await screen.findByRole("button", { name: "恢复录音" })); const dialog = await screen.findByRole("dialog", { name: "准备开始会议" });
-  await within(dialog).findByText("本地中文实时识别可用"); await waitFor(() => expect(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })).toBeEnabled());
-  await user.click(within(dialog).getByRole("radio", { name: "帮助我参与讨论" })); await completeDialogMicrophoneCheck(dialog); await user.click(within(dialog).getByLabelText("我已告知参会者并确认可以录音")); await user.click(within(dialog).getByRole("button", { name: "开始会议" }));
+  await within(dialog).findByText("本地中文实时识别可用");
+  await completeDialogMicrophoneCheck(dialog); await user.click(within(dialog).getByLabelText("我已告知参会者并确认可以录音")); await user.click(within(dialog).getByRole("button", { name: "开始会议" }));
   expect(await within(dialog).findByText(/本场已产生录音或会议文字，不能切换帮助方式/)).toBeVisible();
   expect(capture.start).not.toHaveBeenCalled(); expect(api.deleteMeeting).not.toHaveBeenCalled();
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
-  await waitFor(() => expect(within(dialog).getByRole("radio", { name: "优先回答听到的问题" })).toHaveAttribute("aria-checked", "true"));
+  expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith("/preparation")).length).toBeGreaterThan(1);
+  expect(within(dialog).queryByRole("radio", { name: /帮助我参与讨论|优先回答听到的问题/ })).not.toBeInTheDocument();
 });
 
 describe("truthful automatic policy and unprocessed discussion through HttpMeetingApi", () => {

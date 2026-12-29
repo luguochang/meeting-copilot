@@ -34,6 +34,18 @@ _WEB = "app/backend/meeting_copilot_web_mvp/"
 _COMPAT = {_WEB + name for name in (
     "funasr_resident.py", "asr/funasr_sidecar.py", "pi_coach_pool.py", "pi_coach_runtime.py", "pi_evidence_registry.py",
 )}
+# R1–R5 moved Python application code into packages whose names overlap excluded
+# runtimes. Permit only the shipped first-party modules, never a directory glob.
+_APP_MODULES = {
+    "legacy_intelligence/pi_bridge.py", "legacy_intelligence/pi_repairs.py",
+    "repositories/pi_copilot_events.py", "services/pi_copilot_tools.py",
+    "services/pi_copilot_v2.py", "services/pi_host_tools.py",
+    *(f"asr/adapters/funasr_legacy/{name}.py" for name in (
+        "__init__", "acks", "diagnostics", "engine", "generation", "inference",
+        "leases", "manager", "offline_config", "offline_io", "offline_start",
+        "offline_worker", "pool", "refinement", "session", "slot", "wire",
+    )),
+}
 _TEST_FILE = re.compile(r"(?:_tests?|\.spec|\.test)\.(?:py[co]?|js|tsx?|.*\.pyd)$")
 _DATA = re.compile(r"\.(?:db(?:-wal|-shm|-journal)?|sqlite.*|log(?:\.\d+)?|wav|mp3|flac|ogg|m4a|webm)$")
 _TK = re.compile(r"_?(?:tcl|tk)\d+[a-z]*\.dll|_tkinter\.pyd|tcl\d+(?:\.\d+)?")
@@ -58,6 +70,8 @@ def _path_hits(name: str, *, distribution: bool = False) -> set[str]:
         hits.add("tests")
     if _CACHE.intersection(parts) or (not distribution and leaf.endswith((".pyc", ".pyo"))):
         hits.add("cache")
+    if "desktop_tauri" in parts or any(p.startswith(".venv") for p in parts):
+        hits.add("dev_tools")
     if ".git" in parts or "/docs/plan/" in f"/{path}/" or any(_TK.fullmatch(p) for p in parts):
         hits.add("dev_tools")
     if _USER_DIRS.intersection(parts) or _DATA.search(leaf):
@@ -154,6 +168,19 @@ def _unsafe_member(member: zipfile.ZipInfo, name: str, seen: set[str]) -> bool:
     )
 
 
+def _matches_app_source(archive, member, origin, source):
+    module = origin.removeprefix(_WEB)
+    if not origin.startswith(_WEB) or module not in _APP_MODULES:
+        return False
+    root = Path(__file__).resolve().parents[2] / "code/web_mvp/backend/meeting_copilot_web_mvp"
+    expected = root / module
+    if not expected.is_file() or not expected.resolve().is_relative_to(root.resolve()):
+        return False
+    if source is not None:  # distribution_source already verified the compiled member
+        return source == expected.read_bytes()
+    return member.file_size == expected.stat().st_size and archive.read(member) == expected.read_bytes()
+
+
 def _scan_member(archive: zipfile.ZipFile, member: zipfile.ZipInfo, relative: str, audit: _Audit, depth: int) -> set[str]:
     hits = _content_hits(relative, member.comment + member.extra)
     if member.filename.lower().endswith(_ARCHIVES):
@@ -204,6 +231,8 @@ class _Audit:
                 source = distribution_source(prefix + name, archive.read(member))
             origin = "app/backend/" + name[:-1] if source is not None and prefix == APPLICATION + "!/" else name
             hits = _path_hits(origin, distribution=source is not None)
+            if hits & {"funasr", "pi"} and _matches_app_source(archive, member, origin, source):
+                hits.difference_update(("funasr", "pi"))
             if source is not None:
                 self.compiled += 1
                 hits.update(_content_hits(prefix + name[:-1], source))

@@ -57,7 +57,7 @@ afterEach(() => {
 it("shows just the portable model workflow and the current realtime engine in the thin bundle", async () => {
   document.documentElement.dataset.talktraceEdition = "thin";
   mount(model, false, "sherpa_xasr_960");
-  expect(await screen.findByRole("button", { name: "在线下载" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "一键下载（约 80 MB）" })).toBeEnabled();
   expect(await screen.findByText("请先完成上方轻量模型安装。")).toBeVisible();
   expect(screen.getByText("轻量便携版")).toBeVisible();
   expect(screen.getByText(/实时转写和导入录音共用轻量模型/)).toBeVisible();
@@ -71,7 +71,7 @@ it("downloads, reports live progress and cancels without switching engines", asy
   const { backend } = mount();
   await screen.findByText("未下载");
   expect(screen.queryByText("未找到轻量语音模型。")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "在线下载" }));
+  fireEvent.click(screen.getByRole("button", { name: "一键下载（约 80 MB）" }));
   expect(await screen.findByRole("progressbar")).toHaveAttribute("aria-valuenow", "25");
   expect(screen.getByText(/20.0 MB.*80.0 MB/)).toBeVisible();
   expect(screen.getByText(/2.0 MB\/s/)).toBeVisible();
@@ -90,7 +90,7 @@ it("rejoins an existing job and refreshes engine state after one-click activatio
   service.model = ready;
   expect(await screen.findByText(/已就绪.*占用 100.0 MB/, {}, { timeout: 2500 })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "一键启用" }));
-  await screen.findByText(/无需重启即可开始会议/);
+  await screen.findByText("已启用（开会自动加载）");
   expect(backend).toHaveBeenCalledWith(base + "/activate", expect.objectContaining({ method: "POST" }));
   await waitFor(() => expect(screen.getByLabelText("实时语音引擎")).toHaveValue("sherpa_xasr_960"));
 });
@@ -100,7 +100,7 @@ it("preserves edited paths on a rejected change and recognizes pre-installed fil
   fireEvent.click(await screen.findByRole("button", { name: "修改目录" }));
   const draft = screen.getByRole("textbox", { name: "模型存储位置" });
   expect(draft).toHaveValue(location);
-  expect(screen.getByRole("button", { name: "在线下载" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "一键下载（约 80 MB）" })).toBeDisabled();
   const next = "E:/语音 模型/本机";
   fireEvent.change(draft, { target: { value: next } });
   service.configError = true;
@@ -136,9 +136,10 @@ it.each([
 
 it("does not confuse a selected idle model with a loaded engine", async () => {
   mount(ready, false, "sherpa_xasr_960");
-  await screen.findByText(/开会时自动加载/);
-  expect(screen.getByRole("button", { name: "一键启用" })).toBeVisible();
-  expect(screen.queryByText(/已启用，无需重启/)).not.toBeInTheDocument();
+  expect(await screen.findByText("已启用（开会自动加载）")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "一键启用" })).not.toBeInTheDocument();
+  expect(screen.getByText(location)).toHaveAttribute("title", location);
+  expect(screen.queryByText(/正在加载语音引擎/)).not.toBeInTheDocument();
 });
 
 it("allows the existing engine and package controls on older servers without a model catalog", async () => {
@@ -148,5 +149,5 @@ it("allows the existing engine and package controls on older servers without a m
   render(<LocalCapabilities api={api} onOpenMeetings={vi.fn()} onOpenNotes={vi.fn()} />);
   expect(await screen.findByLabelText("实时语音引擎")).toHaveValue("funasr_pytorch");
   expect(screen.getByRole("button", { name: "复制启动命令" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "在线下载" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "一键下载（约 80 MB）" })).not.toBeInTheDocument();
 });

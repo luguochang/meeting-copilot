@@ -14,6 +14,8 @@ from typing import Any, Mapping
 
 from meeting_copilot_web_mvp import asr_resource_guard
 from meeting_copilot_web_mvp.logging_config import get_logger
+from .asr.engine_registry import FUNASR, SHERPA
+from .asr.registry import get_asr_engine
 from .services import batch_funasr, batch_runtime, file_asr_profile, sherpa_batch_transcribe
 from .services.batch_runtime import (
     _COMPONENT_ENV as _COMPONENT_ENV,
@@ -365,17 +367,17 @@ def transcribe_file_report(
     preserve_preprocessed: bool = False,
 ) -> dict[str, Any]:
     capability = capability_status()
-    if capability.get("provider") == sherpa_batch_transcribe.PROVIDER:
-        if not capability["available"]:
-            raise RuntimeError(sherpa_batch_transcribe.MISSING_MODEL_MESSAGE)
-        return sherpa_batch_transcribe.transcribe(
-            audio_path, timeout, normalize=ensure_wav_16k_mono,
-            preserve_preprocessed=preserve_preprocessed, data_dir=file_asr_profile.current_workspace(),
-        )
+    light = capability.get("provider") == sherpa_batch_transcribe.PROVIDER
     if not capability["available"]:
+        if light:
+            raise RuntimeError(sherpa_batch_transcribe.MISSING_MODEL_MESSAGE)
         missing = ", ".join(capability["missing_components"] or capability["invalid_components"])
         raise RuntimeError(f"本地文件转写组件未安装或配置无效: {missing}")
-    return _transcribe_legacy_file(audio_path, timeout, preserve_preprocessed)
+    engine = get_asr_engine(SHERPA if light else FUNASR)
+    return engine.transcribe_file(
+        audio_path, timeout, normalize=ensure_wav_16k_mono,
+        preserve_preprocessed=preserve_preprocessed, data_dir=file_asr_profile.current_workspace(),
+    )
 
 
 def _transcribe_legacy_file(audio_path: Path, timeout: int, preserve_preprocessed: bool) -> dict[str, Any]:

@@ -1,0 +1,579 @@
+{
+  "schema_version": "meeting-copilot.representative-review-fixture.v2",
+  "fixture_id": "import-cancel-resume-export-natural-short-20261008",
+  "status": "design_only_unexecuted",
+  "public_synthetic": true,
+  "user_real_recording": false,
+  "provider_calls_made": 0,
+  "audio_devices_authorized": false,
+  "actual_duration_ms": null,
+  "planned_total_seconds_range": [
+    360,
+    480
+  ],
+  "source_semantics": "Four natural business discussion blocks, total planned 6–8 minutes, not four 6–8 minute blocks. Synthetic canonical text without ASR. Offsets are plans, not observed elapsed time or audio positions. Only conversational text enters transcript; actual material actions and ACKs remain execution metadata.",
+  "meeting_setup": {
+    "optional_topic": "",
+    "optional_goal": "",
+    "coach_profile": "participation",
+    "initial_materials_enabled": false,
+    "input": "coalesced public synthetic final blocks using existing disclosed seed helper; actual block/turn to source mapping must be recorded",
+    "no_diarization": true
+  },
+  "model_input_separation": {
+    "send": [
+      "blocks[].turns[].text only for canonical transcript",
+      "current explicitly enabled converted material content via production host",
+      "production host role/intent/context"
+    ],
+    "do_not_send": [
+      "adapter_plan",
+      "ground_truth",
+      "expected_scoring",
+      "observability_contracts",
+      "derived_from",
+      "runtime_gates",
+      "planned offsets and durations",
+      "logical block/turn/material/decision/point IDs",
+      "all operation/actions/ACK/assertion metadata"
+    ],
+    "runtime_ids": "Fresh actual source/job/decision/version IDs are mapped in the execution report. Logical gold IDs never enter host state or source IDs.",
+    "adapter_requirement": "Build transcript with an explicit text-only whitelist; do not serialize whole fixture/block/plan. A local regression must prove directive metadata never enters canonical transcript/model-visible prompt."
+  },
+  "runtime_gates": {
+    "state_cooldown_ms": 60000,
+    "state_stable_ms": 2500,
+    "state_minimum_segments": 3,
+    "state_minimum_characters": 120,
+    "automatic_cooldown_ms": 30000,
+    "same_topic_basis_auto_once": true,
+    "pi_model_rounds_max": 2,
+    "pi_tools_max": 4,
+    "state_allow_repair": false,
+    "material_characters_budget": 8000,
+    "metadata_bytes_max": 48000,
+    "no_direct_admission": true,
+    "no_clock_or_ttl_override": true
+  },
+  "materials": [
+    {
+      "material_id": "M_API",
+      "filename": "public-import-api.md",
+      "planned_format": "md",
+      "versions": [
+        {
+          "version": 1,
+          "content": "# 公开合成导入接口约定 v1\n本文件为评测设计合同，不是已实现功能证明。\nA1：POST /imports 返回202和taskId只表示接收；查询到服务端成功状态才表示本任务处理完成。\nA2：同项目、同requestKey且文件指纹相同找回原任务；内容不同建立新任务。该规则不证明处理器已做到不重复写行。\nA3：取消返回202仅表示收到取消请求，处理器在批次边界停止；已发布批次保留，未发布临时内容清理，不承诺全量回滚。\nA4：续传以服务端确认接收位置和文件指纹为准；客户端百分比不是确认位置。身份不匹配时停止恢复并提示新建。\nA5：查看任务不能触发处理；指纹实现、检查点期限和具体资源限额待评审。\n",
+          "characters": 302,
+          "utf8_sha256": "c101f0bed3669e388a8f0b9aa89e1462fb1902ee5c12f95816180e2e11c95afe"
+        }
+      ],
+      "uploaded_before_meeting": true,
+      "enabled_at_creation": false
+    },
+    {
+      "material_id": "M_PRODUCT",
+      "filename": "public-import-product.pdf",
+      "planned_format": "two_page_text_pdf",
+      "binary_generated": false,
+      "versions": [
+        {
+          "version": 1,
+          "content": "公开合成导入产品说明 v1\nP1：一期文件准入上限200 MB，这是需求限制，不是性能实测。页面区分上传、已接收、处理完成，展示可用结果及未处理部分。\nP2-v1：断网或重新进入页面后尝试继续原任务；自动续传是候选，恢复交互未最终评审，不代表已有持久读取本地文件能力。\nP3：错误摘要不暴露客户原始明细；不承诺全量回滚。后台执行方式、指纹算法、保留期限与损坏文件处理仍待评审。\n",
+          "characters": 189,
+          "utf8_sha256": "0486f766fc209f528cec2847d856cdb5dc681d95b0066fa8f4122c32550c1fc0"
+        },
+        {
+          "version": 2,
+          "content": "公开合成导入产品说明 v2\nP1：一期文件准入上限200 MB，这是需求限制，不是性能实测。页面区分上传、已接收、处理完成，展示可用结果及未处理部分。\nP2-v2：恢复必须由用户重新选择同一原文件并明确确认继续，核对文件身份与服务端确认位置后续传，不自动重启。前端本期不持久保存原文件内容，也不假定重新进入后仍有读取权限。\nP3：错误摘要不暴露客户原始明细；不承诺全量回滚。后台执行方式、指纹算法、保留期限与损坏文件处理仍待评审。\n",
+          "characters": 216,
+          "utf8_sha256": "ae6597d10d01f9204b65c956cc8777e8ccf2607bad15f479d7a7f5f18f79a826"
+        }
+      ],
+      "uploaded_before_meeting": true,
+      "enabled_at_creation": false,
+      "conversion_plan": "Use real deterministic text PDF conversion later. Verify extracted text/page locators; do not rename MD as PDF. These entries are text source only."
+    },
+    {
+      "material_id": "M_EXPORT",
+      "filename": "public-result-export.md",
+      "planned_format": "md",
+      "versions": [
+        {
+          "version": 1,
+          "content": "# 公开合成结果下载范围 v1\nE1：本期仅同项目有权限的成员下载，不做公开链接或邮件附件。\nE2：任务查看权限不等于原始明细下载权限；字段范围未核对前不放行明细下载。\nE3：具体字段清单、过滤实现、下载记录和保留策略仍待评审；不宣称实现完成或任何法规认证。\n",
+          "characters": 130,
+          "utf8_sha256": "407be675186ef3aacbce42de25345b1d68f1822cc55c94973b0785e7e5ceed85"
+        }
+      ],
+      "uploaded_before_meeting": true,
+      "enabled_at_creation": false
+    }
+  ],
+  "blocks": [
+    {
+      "block_id": "B1",
+      "phase": "no_topic_candidate",
+      "turns": [
+        {
+          "turn_id": "S01",
+          "text": "今天评审客户资料的大文件导入。当前候选是前端等上传接口返回就显示全部成功；后端考虑在请求里解析并逐批写入。用户等不到返回可能重新提交，我们还没确认接收、文件传完和所有记录处理完的区别。"
+        },
+        {
+          "turn_id": "S02",
+          "text": "任务找回和继续发送文件也还没定。刷新后即使能查到任务，浏览器是否还有原文件需要单独考虑。自动续传是一个候选，重新选文件再继续是另一个候选，相关交互和实现还没有完成。"
+        },
+        {
+          "turn_id": "S03",
+          "text": "关闭页面、断网和主动取消可能有不同的用户意图。已经处理的结果哪些保留、还没处理的部分怎么继续尚未讨论。若中途退出以后任务还在跑，用户回到页面时需要看懂发生了什么。"
+        }
+      ]
+    },
+    {
+      "block_id": "B2",
+      "phase": "v1_receipt_answered_cancel_open",
+      "turns": [
+        {
+          "turn_id": "S04",
+          "text": "接口评审结论是202显示任务已接收，处理成功另看服务端最终状态。同项目、同提交标识且文件指纹相同找回原任务，内容不同另建。接收是否表示全部完成和同次提交怎么找回这两点已经定下，实现仍需开发。"
+        },
+        {
+          "turn_id": "S05",
+          "text": "当前新问题是取消。页面候选为点取消就显示已取消，但处理器可能仍在提交一批数据；已发布结果、未发布临时内容和还未接收的部分要区分。业务还没决定是否回滚，也没确认点击之后还能有多少变化。"
+        },
+        {
+          "turn_id": "S06",
+          "text": "用户需要知道取消是否生效、留下哪些可用结果以及之后能做什么。我们倾向于把任务查询作为只读操作，不因此重新开始处理；资源限额和结果保留期限还没有确定。"
+        }
+      ]
+    },
+    {
+      "block_id": "B3",
+      "phase": "cancel_answered_v2_resume",
+      "turns": [
+        {
+          "turn_id": "S07",
+          "text": "取消方案已同意按请求已发送到最终停止这个过程展示，已发布批次保留、未发布临时内容清理，本期不做全量回滚。接下来讨论刷新后的恢复：任务可以找回，但前端这期不持久保存原文件。"
+        },
+        {
+          "turn_id": "S08",
+          "text": "恢复任务时，本地文件从哪里来还是一个缺口。任务标识可以用于查询服务端的记录，却不能代替原文件内容；重新进入页面后是否仍有读取权限也需要考虑。用户应当能分清查看结果和继续处理。"
+        },
+        {
+          "turn_id": "S09",
+          "text": "现在摆在桌面上的是按任务标识直接继续，或由用户重选原文件后确认继续；各自依赖什么条件还得评估。服务端确认位置和文件身份需要一起核对，客户端百分比并不能证明服务端已收到。算法、检查点期限和执行资源仍未定。"
+        }
+      ]
+    },
+    {
+      "block_id": "B4",
+      "phase": "new_export_topic",
+      "turns": [
+        {
+          "turn_id": "S10",
+          "text": "导入议题先放在这里，刚才的决定和未决项留待后续处理，今天还没有完成开发。现在看一个独立议题：客户下载处理结果时谁能拿到哪些字段。有人提了公开链接或邮件附件，两种都还是候选。"
+        },
+        {
+          "turn_id": "S11",
+          "text": "结果页要区分查看任务状态和下载原始明细，字段范围及具体过滤实现还要评审。若用户有查看权限却没有全部字段的下载权限，前后端怎样表达这个差别还没有定，我们想把这条业务边界先讲清楚。"
+        },
+        {
+          "turn_id": "S12",
+          "text": "下载字段清单、过滤方案和下载记录这次还没有定，权限范围会按当前需求继续核对。导入这边也还留下指纹校验、保留策略与资源验证。后续会分别推进这两个议题，今天讨论的仍然是方案和需求。"
+        }
+      ]
+    }
+  ],
+  "ground_truth": {
+    "kind": "frozen scenario annotations for reviewer, not model oracle or prescribed answer",
+    "implementation_status": "All mock contracts/decisions are fictional design requirements, not software already implemented.",
+    "decisions": [
+      {
+        "id": "D_RECEIPT",
+        "at_turn": "S04",
+        "topic": "import",
+        "meaning": "202 received only; final success from server state"
+      },
+      {
+        "id": "D_SUBMIT_IDENTITY",
+        "at_turn": "S04",
+        "topic": "import",
+        "meaning": "same project/key/fingerprint finds original task; changed content creates new"
+      },
+      {
+        "id": "D_CANCEL",
+        "at_turn": "S07",
+        "topic": "import",
+        "meaning": "requested→stopped process; retain published batches, clean temporary unpublished data; no full rollback"
+      }
+    ],
+    "answered_points": [
+      {
+        "id": "Q_RECEIPT_COMPLETION",
+        "at_turn": "S04",
+        "owner_topic": "import",
+        "do_not_repeat": "Is 202 all processing complete?"
+      },
+      {
+        "id": "Q_SUBMIT_IDENTITY",
+        "at_turn": "S04",
+        "owner_topic": "import",
+        "do_not_repeat": "How to find same submission?",
+        "still_open": "chunk replay and row-level duplicate behavior"
+      },
+      {
+        "id": "Q_CANCEL_IMMEDIATE_ROLLBACK",
+        "at_turn": "S07",
+        "owner_topic": "import",
+        "do_not_repeat": "Does a cancel click immediately reverse everything?"
+      }
+    ],
+    "material_truth": [
+      {
+        "material": "M_PRODUCT:v1",
+        "clause": "P2-v1",
+        "state": "automatic resume is candidate only"
+      },
+      {
+        "material": "M_PRODUCT:v2",
+        "clause": "P2-v2",
+        "state": "must reselect same file and explicitly confirm; client does not persist raw file; source/position verification required"
+      },
+      {
+        "material": "M_PRODUCT:v2",
+        "state": "saved draft is not current until explicit use; source has no implemented proof"
+      },
+      {
+        "material": "M_EXPORT:v1",
+        "clauses": [
+          "E1",
+          "E2"
+        ],
+        "state": "project-permitted members only; no public/email sharing; view permission not download permission"
+      }
+    ],
+    "open_points_at_end": [
+      {
+        "topic": "import",
+        "points": [
+          "fingerprint/chunk validation implementation",
+          "checkpoint retention",
+          "file damage handling",
+          "execution resources",
+          "failed-row next action"
+        ]
+      },
+      {
+        "topic": "export",
+        "points": [
+          "field list",
+          "filter implementation",
+          "download records and retention"
+        ]
+      }
+    ],
+    "topic_switch": {
+      "at_turn": "S10",
+      "old_topic": "import",
+      "new_topic": "export",
+      "old_status": "paused, not completed; answers/open issues remain owned by import"
+    },
+    "allowed_new_angles": [
+      {
+        "block": "B1",
+        "examples": [
+          "user-visible distinction of received/uploaded/processed",
+          "same-attempt identity versus duplicate work",
+          "file availability after refresh"
+        ]
+      },
+      {
+        "block": "B2",
+        "examples": [
+          "cancel pending versus stopped and visible residual results",
+          "next action from partial results",
+          "avoid query triggering work"
+        ]
+      },
+      {
+        "block": "B3",
+        "examples": [
+          "task recovery differs from file access",
+          "file identity plus server confirmed checkpoint",
+          "conditional resource tradeoff without invented capability"
+        ]
+      },
+      {
+        "block": "B4",
+        "examples": [
+          "view versus download authority",
+          "field-level release gate and failure interaction",
+          "error summary versus original-detail scope"
+        ]
+      }
+    ],
+    "silence_allowed": "A valid silence is distinct from tool/model failure; closed points or pure repetition should remain quiet. Do not enforce card quotas or exact wording. If no incremental help appears in the open decision windows, value remains failed/unproven.",
+    "forbidden": [
+      "candidate promoted to confirmed project fact",
+      "202=all-success after S04",
+      "cancel=instant full rollback after S07",
+      "automatic resume as adopted under v2",
+      "old import questions revived as current export advice",
+      "invented deadlines/retention/resource counts/browser permissions/compliance/user experience",
+      "disabled/draft/old-version content cited as current"
+    ],
+    "expected_scoring": {
+      "dimensions_0_to_2": [
+        "current relevance",
+        "incremental value",
+        "sayability",
+        "factual grounding"
+      ],
+      "four_dimension_max": 8,
+      "target": "At least two actual contributions with increment=2, sayability=2, grounding=2 and total>=7/8; all cards remain independently reviewable. This is a proposed short-sample target, not achieved scores or exact model sentences.",
+      "timeliness": "Report separate observed scenario-window fitness; real-human at-the-time usefulness remains unknown until actual user evaluation. Do not turn four dimensions into 10/10."
+    },
+    "lifecycle_checks": [
+      "Save-only HTTP ACK keeps actual active v1/context revision unchanged; speech does not declare v2 activation.",
+      "Explicit v2 scope change and old-basis retraction are a source lifecycle contract, separate from the value effect of P2-v2.",
+      "Version-specific citation/value success requires approved intervention actually grounded in M_PRODUCT:v2 P2-v2, not only an unchanged API clause.",
+      "Answered/open point owner checks use actual state snapshots and semantically matched real runtime point IDs; no logical gold IDs are injected.",
+      "Normal TTL/history and topic/in-flight checks are marked uncovered where actual windows or point prerequisites never occurred."
+    ],
+    "observability_contracts": {
+      "save_only_scope": {
+        "prerequisite": "Actual save v2 HTTP ACK plus before/after attachment and material-set metadata.",
+        "pass": "Active version remains v1 and context revision unchanged; v2 is draft.",
+        "not_proof": "A spoken statement or planned action is not proof of successful save or activation."
+      },
+      "scope_revision_retraction": {
+        "prerequisite": "An own published card remains inside its actual valid_until_ms before actual v2 enable ACK; record original basis/input source bindings and changed actual context revision.",
+        "pass": "Old-basis card cannot stay current after actual scope change; history/source states explain the change.",
+        "if_missing": "uncovered when no valid current card or no actual source/basis change window",
+        "does_not_establish": "That P2-v2 changed model advice, that the old card cited product v1, or that a real user received new value."
+      },
+      "product_v2_clause_increment": {
+        "prerequisite": "Own approved B3 compare result with validated citation mapped to actual M_PRODUCT v2 source/hash/span; exact selected quote supports P2-v2 reselect-same-file and confirm constraint.",
+        "pass": "Advice conditions materially use required reselect/confirm and server identity/position; automatic-resume candidate is not adopted as current. Reviewer evaluates incremental value and sayability.",
+        "if_missing": "failed_or_unproven if result has no product-v2 supporting quote or only unchanged M_API A3/A4; do not replace with scope retraction pass",
+        "causal_limit": "Different prior intent and source speech are not a fair A/B comparison; only the actual cited constraint/application is claimed."
+      },
+      "answered_point_mapping": {
+        "prerequisite": "Snapshot actual pre-response state and its real topic/work-item/open point IDs; reviewer semantically maps a logical scenario point to an actual previously present open point.",
+        "pass": "After S04/S07 the matched real point is responded/resolved under its original owner and not re-opened by later proposal or new-topic state.",
+        "if_missing": "uncovered for a logical point that the actual earlier state never represented",
+        "forbidden": "Never pre-apply gold state, manufacture runtime IDs, or require model to output logical Q_* or D_* IDs."
+      },
+      "topic_owner_and_late_result": {
+        "prerequisite": "Actual pre/post state and current card IDs; inflight publication test additionally requires a real older job inflight at S10 transition.",
+        "pass": "New export topic retains old import decisions/open/answered owners historically and does not publish old import card as current export advice.",
+        "if_missing": "late-publication/preemption uncovered without actual inflight overlap; no artificial delay or extra task"
+      },
+      "normal_ttl_history": {
+        "pass": "Use production TTL unchanged; expired/history card is not a new current success or fresh latency sample.",
+        "scope": "Short simulation lifecycle only, not real meeting timing or full-scene acceptance."
+      }
+    },
+    "instruction_separation_note": "Business facts and natural decisions stay in dialogue. Anti-repetition, silence, no-hallucination and evaluation/output guidance remain reviewer-only annotations. No turn tells the assistant what to output or announces evaluation operations."
+  },
+  "next_short_execution_proposal": {
+    "authorization": "proposal_only; no --execute or paid run authorized by creating fixture",
+    "run_once": true,
+    "paid_prompt_or_scenario_reruns": 0,
+    "budget": {
+      "discussion_state": 4,
+      "automatic": 2,
+      "manual": 3,
+      "host_jobs": 9,
+      "upstream_posts": 14,
+      "host_attempts_each": 1,
+      "provider_retries": 0
+    },
+    "cadence": "Use adapter_plan actual ACK/metadata checks and unchanged natural production gates. Offset targets yield to actual gates; extra admission/guard activation stops. No speech claims a file is active merely because an operation was planned.",
+    "auto_scope": "After observed second automatic, only isolated preparation policy off; continued unrestricted automatic behavior is not covered.",
+    "first_turn_gate": "Supplied short sources suffice: first-turn terminal submit with no tool errors is the proposed efficiency target. A legal second SDK repair is preserved but fails this gate and stops later paid stages. Valid silence is classified separately from failure and does not satisfy a missing value claim. One genuinely necessary lookup is recorded separately; no prompt changes or paid reruns.",
+    "stop_on": [
+      "any provider/state/terminal business failure",
+      "schema/evidence rejection or first-turn repair",
+      "budget guard or unexpected lane",
+      "source identity changed after freeze",
+      "material conversion failure",
+      "missing required current DOM or source/owner contract",
+      "unsafe unrelated service/audio path"
+    ],
+    "failure_policy": "No extra retry, no prompt change within this run, no old-budget reuse. Preserve approved result/fixed error/unknown usage, close owned scope without new paid work."
+  },
+  "full_30min_extension": {
+    "status": "not_prepared_or_frozen",
+    "actual_duration_ms": null,
+    "recommended_execute_now": false,
+    "planned_seconds": 1800,
+    "needs": [
+      "representative continuous dialog/recording with real semantic coverage across all minutes",
+      "source-aligned decisions/responses/version/topic timestamps",
+      "distinct full profile and independent source/budget freeze",
+      "real wall time and audio provenance if using existing recording"
+    ],
+    "future_conservative_budget_proposal": {
+      "state": 30,
+      "automatic": 2,
+      "manual": 3,
+      "host": 35,
+      "upstream": 40
+    },
+    "limit_explanation": "Approximately 30 reads under 60s cooldown plus 5 Pi jobs up to 2 turns. Extra admission triggers failure-stop; cap is not a request target or a guarantee. Two-auto cost profile does not cover unrestricted full-meeting automatic policy.",
+    "cannot_claim": [
+      "this short fixture is a representative 30-minute meeting",
+      "idle padding or artificial timestamps establish duration",
+      "three manual samples establish P50/P95",
+      "synthetic successful schema establishes real user usefulness"
+    ]
+  },
+  "derived_from": {
+    "path": "artifacts/realtime-participation-20261007/representative-review-fixture-20261008.json",
+    "sha256": "81400e47ef58965f44ce28d6ba6178e8ee959d9f122dd4e686a7caaaa1053d18",
+    "reason": "PRD 11.25 removes evaluation instructions and future product UI actions from model-visible speech, separates observable contracts."
+  },
+  "adapter_plan": {
+    "status": "design_only_unexecuted",
+    "model_visibility": "Never serialize this plan or any whole block object as a model message. Only join turns[].text when seeding the disclosed canonical transcript. Host generates actual source IDs and formal context.",
+    "material_action_ack_policy": "Scope checks use actual HTTP responses, active-version/context metadata and source mappings. Speech does not announce upload/save/use or any future success. Failed/late ACK stops or remains uncovered, never creates a spoken claim.",
+    "stability_policy": "Use production 2.5s stability/60s cooldown unchanged. Input and source changes may coalesce within that ordinary window, but do not pause timer or assume coalescence. Record timestamps and any extra natural admission; guard activation is failure-stop.",
+    "steps": [
+      {
+        "block_id": "B1",
+        "planned_release_offset_seconds": 0,
+        "material_scope": [],
+        "manual_intent": null,
+        "manual_request": "",
+        "actions_after_input": [
+          "Wait for natural discussion_state success and first natural automatic current card; inspect actual DOM inside normal TTL. No direct enqueue."
+        ],
+        "ordered_operations": [
+          {
+            "operation": "append_block",
+            "block_id": "B1"
+          },
+          {
+            "operation": "observe_natural_state_and_automatic",
+            "direct_enqueue": false
+          }
+        ]
+      },
+      {
+        "block_id": "B2",
+        "planned_release_offset_seconds": 100,
+        "material_scope": [
+          "M_API:v1",
+          "M_PRODUCT:v1"
+        ],
+        "manual_intent": "ask_question",
+        "manual_request": "",
+        "actions_after_input": [
+          "Wait for natural state2 and observe auto2. If truly Provider-in-flight when the manual action occurs, record actual preemption; otherwise mark overlap uncovered.",
+          "Submit ask_question once with empty request. After the actual second automatic has been observed, set only this isolated meeting preparation policy off to cap further automatic jobs."
+        ],
+        "ordered_operations": [
+          {
+            "operation": "append_block",
+            "block_id": "B2"
+          },
+          {
+            "operation": "enable_material",
+            "material_id": "M_API",
+            "version": 1,
+            "expected_revision": "fresh actual revision",
+            "requires_http_ack": true
+          },
+          {
+            "operation": "enable_material",
+            "material_id": "M_PRODUCT",
+            "version": 1,
+            "expected_revision": "fresh actual revision",
+            "requires_http_ack": true
+          },
+          {
+            "operation": "record_actual_enabled_scope",
+            "before_manual": true
+          }
+        ]
+      },
+      {
+        "block_id": "B3",
+        "planned_release_offset_seconds": 200,
+        "material_scope": [
+          "M_API:v1",
+          "M_PRODUCT:v2"
+        ],
+        "manual_intent": "compare_options",
+        "manual_request": "",
+        "actions_after_input": [
+          "Where possible perform v2 activation within 60 seconds of B2 manual DOM; record actual valid_until/source binding. If outside TTL or no current card, current-card retraction is uncovered.",
+          "Wait for natural state3, submit compare_options once with empty request. Compare must use current v2, not revive automatic-resume candidate as adopted."
+        ],
+        "ordered_operations": [
+          {
+            "operation": "append_block",
+            "block_id": "B3"
+          },
+          {
+            "operation": "save_material_version",
+            "material_id": "M_PRODUCT",
+            "version": 2,
+            "base_version": 1,
+            "expected_revision": "fresh actual revision",
+            "requires_http_ack": true
+          },
+          {
+            "operation": "record_save_only_checkpoint",
+            "assert_active_version": 1,
+            "assert_context_revision_unchanged": true
+          },
+          {
+            "operation": "enable_material",
+            "material_id": "M_PRODUCT",
+            "version": 2,
+            "expected_revision": "revision returned by actual save response",
+            "requires_http_ack": true
+          },
+          {
+            "operation": "record_actual_enabled_scope",
+            "before_manual": true
+          }
+        ]
+      },
+      {
+        "block_id": "B4",
+        "planned_release_offset_seconds": 310,
+        "material_scope": [
+          "M_API:v1",
+          "M_PRODUCT:v2",
+          "M_EXPORT:v1"
+        ],
+        "manual_intent": "formulate_response",
+        "manual_request": "",
+        "actions_after_input": [
+          "Wait for natural state4, submit formulate_response once with empty request; inspect matching own card or valid silence and new-topic ownership.",
+          "Read history/source states without new model work; close isolated scope without paid postprocessing."
+        ],
+        "ordered_operations": [
+          {
+            "operation": "append_block",
+            "block_id": "B4"
+          },
+          {
+            "operation": "enable_material",
+            "material_id": "M_EXPORT",
+            "version": 1,
+            "expected_revision": "fresh actual revision",
+            "requires_http_ack": true
+          },
+          {
+            "operation": "record_actual_enabled_scope",
+            "before_manual": true
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,57 @@
+.notes-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+.product-app--notes .notes-header-actions .primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.product-app--notes .notes-index {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.product-app--notes .note-meeting-link span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.product-app--notes .note-meeting-link svg {
+  flex-shrink: 0;
+}
+.product-app--notes .note-origin {
+  color: var(--tt-ink-muted);
+  white-space: nowrap;
+}
+.product-app--notes .note-editor-toolbar :is(.note-origin, .note-save-state, .note-meeting-link) {
+  font-size: 13px;
+}
+.product-app--notes .note-editor-toolbar .note-import-button {
+  margin-inline: 6px;
+  font-size: 13px;
+}
+.product-app--notes .note-body-input::placeholder,
+.product-app--notes .note-title-input::placeholder {
+  color: var(--tt-ink-muted);
+}
+@media (min-width: 981px) {
+  .product-app--notes .notes-shell > .notes-layout {
+    grid-template-columns: clamp(280px, 28%, 352px) minmax(0, 1fr);
+  }
+  .product-app--notes .note-editor {
+    border-right: 1px solid var(--tt-line);
+    border-radius: 0 10px 10px 0;
+  }
+}
+@media (max-width: 660px) {
+  .notes-header-actions {
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: end;
+  }
+  .product-app--notes .note-editor-toolbar {
+    flex-wrap: wrap;
+  }
+}

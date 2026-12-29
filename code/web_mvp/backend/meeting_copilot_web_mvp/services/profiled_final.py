@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import Any
 
 from meeting_copilot_web_mvp.realtime_answer_copilot import (
+    AnswerTrigger,
     automatic_answer_policy_gate,
     detect_answer_trigger,
     detect_discussion_trigger,
@@ -27,14 +28,17 @@ class ProfiledFinalMixin:
             raise ValueError("V2 final commit requires segment_id and text")
         source_track, segment_id = self._profiled_final_identity(event, raw_segment_id)
         normalized_text = str(event.get("normalized_text") or text).strip()
-        participation_profile, timeline_offset_ms, answer_trigger = self._profiled_answer_trigger(
-            session_id,
-            source_track,
-            event,
-            normalized_text,
-        )
+        copilot = source_track != "uploaded_file" and self.copilot_v2.running
+        if copilot:
+            participation_profile = True  # Keep correction, suppress legacy answer and intelligence jobs.
+            timeline_offset_ms = max(0, int(event.get("timeline_offset_ms") or 0))
+            answer_trigger = AnswerTrigger(False, None, "copilot_v2", 1.0)
+        else:
+            participation_profile, timeline_offset_ms, answer_trigger = self._profiled_answer_trigger(
+                session_id, source_track, event, normalized_text,
+            )
         evidence_hash = transcript_evidence_hash(segment_id, normalized_text)
-        if participation_profile:
+        if participation_profile and not copilot:
             answer_trigger = replace(answer_trigger, should_answer=False, reason="participation_profile")
         realtime_reservation_id = self._reserve_final_intelligence_lane(participation_profile)
         # Publish real post-commit observations before a polling worker
@@ -67,6 +71,8 @@ class ProfiledFinalMixin:
                 speech_endpoint_at_ns,
                 source_track,
             )
+        if copilot and committed["created"] and not committed["source_duplicate"]:
+            self.copilot_v2.on_final(session_id)
         self._wake_profiled_final_jobs(committed, answer_trigger, session_id)
         return committed
 

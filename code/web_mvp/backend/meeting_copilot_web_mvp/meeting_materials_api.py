@@ -155,24 +155,25 @@ def mount_meeting_materials_api(app: FastAPI, library: KnowledgeRepository | Non
             row = repo._conn.execute("SELECT id FROM material_sets WHERE meeting_id=? AND state='bound'", (meeting_id,)).fetchone()
             return {"material_set": repo.get_set(row[0]) if row else None}
 
-    def stage(set_id, filename, data, title, purpose, content_type):
+    def stage(set_id, filename, data, title, purpose, content_type, auto_enable):
         require()
         if importer is None:
             raise HTTPException(503, detail={"code": "materials_storage_unavailable", "message": "本地附件存储未就绪。"})
-        attachment = importer.stage(set_id, filename, data, title=title, purpose=purpose, content_type=content_type)
+        attachment = importer.stage(set_id, filename, data, title=title, purpose=purpose, content_type=content_type, auto_enable=auto_enable)
         with repository._lock:
             row = repository._conn.execute("SELECT * FROM meeting_attachment_jobs WHERE attachment_id=? ORDER BY created_at_ms DESC LIMIT 1", (attachment["id"],)).fetchone()
         return {"attachment": _attachment(attachment), "job": _job(dict(row)), "material_set": repository.get_set(set_id)}
     stage = _guard(stage)
 
     @router.post("/material-sets/{set_id}/attachments", status_code=202)
-    async def upload(set_id: str, file: UploadFile = File(...), title: str | None = Form(None), purpose: str = Form("")):
+    async def upload(set_id: str, file: UploadFile = File(...), title: str | None = Form(None), purpose: str = Form(""),
+                     auto_enable: bool = Form(False)):
         require()
         try:
             data = await file.read(MAX_UPLOAD_BYTES + 1)
             if len(data) > MAX_UPLOAD_BYTES:
                 raise HTTPException(413, detail={"code": "upload_too_large", "message": "文件超过 20 MiB 上传限制。"})
-            return await asyncio.to_thread(stage, set_id, file.filename or "", data, title, purpose, file.content_type)
+            return await asyncio.to_thread(stage, set_id, file.filename or "", data, title, purpose, file.content_type, auto_enable)
         finally:
             await file.close()
 

@@ -398,3 +398,9 @@ it("shows a quiet live state when only superseded answers remain, with explicit 
   expect(screen.queryByTestId("answer-copilot-card")).not.toBeInTheDocument();
   expect(screen.getByRole("status", { name: "当前会议的 Pi 状态" })).toHaveTextContent("本轮保持静默");
 });
+
+it("blocks Markdown images and scripts in live answers", () => {
+  const text = "**已答复** ![x](https://example.com/a.png) <script>unsafe()</script>";
+  render(<NowRail {...props()} suggestions={[{ ...answer(1), text }]} />);
+  expect(screen.getByText("已答复").closest(".coach-answer-text")?.querySelector("img, script")).toBeNull();
+});

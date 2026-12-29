@@ -261,7 +261,9 @@ def test_invalid_locked_and_in_use_directories(web, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("flag", [None, *FLAGS])
-def test_pi_explicit_opt_in_only(web, monkeypatch, flag):
+def test_copilot_switch_visible_without_experimental_flags(web, monkeypatch, flag):
     if flag:
         monkeypatch.setenv(flag, "1")
-    assert web.get("/providers/config").json()["experimental_pi_visible"] is bool(flag)
+    config = web.get("/providers/config").json()
+    assert config["experimental_pi_visible"] is True
+    assert config["realtime_coach_enabled"] is False  # no remote model configured

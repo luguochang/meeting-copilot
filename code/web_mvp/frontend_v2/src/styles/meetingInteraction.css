@@ -1,0 +1,79 @@
+/* The first line wraps beside the actions before hover, so the transcript never shifts. */
+.transcript-segment .paragraph-actions {
+  float: right;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  margin: -2px 0 2px 10px;
+  border-radius: 9px;
+  background: var(--tt-surface);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 8%), inset 0 0 0 1px var(--tt-line);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 130ms ease;
+  user-select: none;
+}
+
+.transcript-segment:is(:hover, :focus-within) .paragraph-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.paragraph-actions button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  padding: 0;
+  color: var(--tt-ink-secondary);
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.paragraph-actions button:is(:hover, :focus-visible) {
+  color: var(--tt-accent);
+  background: var(--tt-accent-soft);
+}
+
+.ai-workspace > .ai-workspace-panel[hidden] { display: none; }
+.ai-workspace .ask-ai-panel:not(:has(.recent-context-strip)) {
+  grid-template-rows: auto minmax(96px, 1fr) auto;
+}
+
+.ai-workspace .ask-ai-composer > blockquote {
+  padding: 5px 10px;
+  max-height: 66px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ai-workspace .ask-meeting-facts {
+  padding: 7px 10px;
+  margin: 4px 0;
+  border-radius: 10px;
+  background: white;
+  color: var(--tt-ink-secondary);
+  font-size: 13px;
+}
+.ask-meeting-facts summary { cursor: pointer; }
+
+.copilot-disabled-hint {
+  padding: 16px;
+  font-size: 14px;
+  color: var(--tt-ink-secondary);
+  line-height: 1.7;
+}
+
+@media (hover: none) {
+  .transcript-segment .paragraph-actions { opacity: 1; pointer-events: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transcript-segment .paragraph-actions { transition: none; }
+}

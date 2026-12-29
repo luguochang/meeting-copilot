@@ -6,6 +6,8 @@ import sys
 
 import pytest
 
+from pi_coach_fixture import select_legacy_coach
+
 ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location("coach_material_policy_fixture", ROOT / "tools/coach_material_lifecycle_fixture.py")
 fixture_tool = importlib.util.module_from_spec(SPEC)
@@ -15,9 +17,10 @@ SPEC.loader.exec_module(fixture_tool)
 
 @pytest.mark.parametrize("global_enabled", [True, False])
 def test_snapshot_policy_off_is_distinct_from_global_disabled_and_keeps_manual_lifecycle(tmp_path, monkeypatch, global_enabled):
+    select_legacy_coach(monkeypatch, "participation")
     # A normal typed host publication, real material evidence and HTTP snapshot;
     # the isolated Sidecar transport is fixed/no-network, not a paid model.
-    with fixture_tool.build_fixture(tmp_path / "public-policy") as (app, controller):
+    with fixture_tool.build_fixture(tmp_path / "policy") as (app, controller):
         before = controller.snapshot()
         original = before["coach_intervention"]
         history_entry, = before["coach_history"]

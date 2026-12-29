@@ -7,6 +7,7 @@ from typing import Any, Mapping
 from ..discussion_state_diagnostics import sanitize_state_failure_output
 from ..knowledge_context import source_evidence_state
 from .intelligence_context import _intelligence_timing_envelope
+from .note_creation import is_standalone_note
 from .validation import _public_job_error_class
 
 
@@ -362,6 +363,7 @@ class RowConversionMixin:
                     state = source_evidence_state(self._conn, row["meeting_id"], original_sources)
         return {
             "note_id": row["note_id"],
+            **({"standalone": True} if is_standalone_note(row["note_id"]) else {}),
             "meeting_id": row["meeting_id"],
             "title": row["title"],
             "body": row["body"],

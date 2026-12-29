@@ -35,7 +35,7 @@ export function ReviewProjectActions({ knowledgeApi, projectApi, reconcileApi, m
   };
   return <section className="review-project-actions" aria-label="终稿与项目资料">
     <h3>让人工终稿继续用于后续会议</h3>
-    <p>顶部「归档到项目」可直接确认并入库。需要先修订资料或单独提取候选时，可使用下方操作。</p>
+    <p>需要先修订资料或单独提取候选时，可使用下方操作。</p>
     <MeetingReuseGuide saved={ready} />
     <div className="knowledge-actions">
       <label>原文类型<select aria-label="使用哪份人工终稿" disabled={busy || importing} value={kind} onChange={(event) => setKind(event.target.value as ReviewDocumentKind)}>{Object.entries(names).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -44,7 +44,7 @@ export function ReviewProjectActions({ knowledgeApi, projectApi, reconcileApi, m
       {projectApi && reconcileApi ? <button type="button" disabled={!ready || !projectId || loading || busy} onClick={() => void reconcile()}>AI 提取项目决策与待办</button> : null}
     </div>
     {loading ? <p role="status">正在读取本场项目范围…</p> : !projectId ? <>
-      <p>本场尚未关联项目。会前无需选择项目，可在顶部直接归档，也可在此单独设置项目范围。</p>
+      <p>本场尚未关联项目。会前无需选择项目，可在此单独设置项目范围。</p>
       <details className="review-project-binding"><summary>选择会后归档项目</summary>
         <p>保存后将更新本场的项目资料范围。这里只关联项目，不会自动入库或提取候选。</p>
         <MeetingKnowledgeScope api={knowledgeApi} meetingId={meetingId} onSaved={() => { setError(null); setReload((value) => value + 1); }} />

@@ -132,6 +132,7 @@ def test_bad_download_preserves_target_and_stops_before_launch(monkeypatch, tmp_
 
 
 def test_live_start_can_prepare_then_check_before_launch(monkeypatch, tmp_path):
+    monkeypatch.delenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", raising=False)
     calls = []
     monkeypatch.setattr(tool.sys, "argv", ["web_quality.py", "start", "--profile", "live",
                         "--prepare-models", "--local-only", "--model-root", str(tmp_path)])
@@ -146,7 +147,7 @@ def test_live_start_can_prepare_then_check_before_launch(monkeypatch, tmp_path):
     def start(command, **kwargs):
         assert command[command.index("--realtime-refiner-policy") + 1] == "online_only"
         assert kwargs["env"]["MEETING_COPILOT_REALTIME_COACH_RUNTIME"] == "direct"
-        assert kwargs["env"]["MEETING_COPILOT_REALTIME_COACH_ENABLED"] == "0"
+        assert "MEETING_COPILOT_REALTIME_COACH_ENABLED" not in kwargs["env"]
         assert kwargs["env"]["MEETING_COPILOT_PI_BRIDGE_PREWARM"] == "0"
         calls.append("start")
         return tool.subprocess.CompletedProcess(command, 0)
@@ -155,7 +156,12 @@ def test_live_start_can_prepare_then_check_before_launch(monkeypatch, tmp_path):
     assert calls == ["install", "check", "start"]
 
 
-def test_doctor_handles_utf8_dependency_output_on_legacy_windows_locale(monkeypatch, tmp_path):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_doctor_handles_utf8_dependency_output_on_legacy_windows_locale(monkeypatch, tmp_path, legacy):
+    monkeypatch.setenv("MEETING_COPILOT_COACH_RUNTIME", "pi_legacy" if legacy else "")
+    monkeypatch.delenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", raising=False)
+    if not legacy:
+        monkeypatch.setattr(tool.shutil, "which", lambda name: pytest.fail(f"unexpected discovery: {name}"))
     frontend = tmp_path / "code/web_mvp/frontend_v2/dist/index.html"
     frontend.parent.mkdir(parents=True)
     frontend.touch()
@@ -180,6 +186,8 @@ def test_doctor_handles_utf8_dependency_output_on_legacy_windows_locale(monkeypa
     monkeypatch.setattr(tool.subprocess, "run", run_dependency_probe)
     report = tool.doctor(tmp_path / "models", tmp_path / "data")
     assert report["ready"] is True
-    assert len(outputs) == 4
+    assert len(outputs) == (4 if legacy else 2)
+    assert report["copilot_engine"] == ("pi_legacy" if legacy else "python")
+    assert report["realtime_coach_enabled"] is None  # doctor cannot know the user's saved preference
     assert all(result.stdout == "本地语音预热中…\n" for result in outputs)
     assert all(result.stderr == "\ufffd" for result in outputs)

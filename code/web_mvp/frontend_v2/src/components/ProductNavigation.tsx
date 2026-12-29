@@ -1,3 +1,4 @@
+import "./navigationBadge.css";
 import {
   LayoutDashboard,
   Library,
@@ -226,12 +227,10 @@ function ProductNavigationBody({
         </button>
       </div>
 
-      <section className="product-nav-security" aria-label="本地数据说明">
-        <ShieldCheck size={18} aria-hidden="true" />
-        <div>
-          <strong>本地数据 · 由你控制</strong>
-          <p>录音默认留在本机；启用远程 AI 后会发送分析所需文字。</p>
-        </div>
+      <section className="local-privacy-badge" aria-label="本地数据说明"
+        title="录音默认留在本机。启用远程 AI 后会发送分析所需文字。">
+        <ShieldCheck size={15} aria-hidden="true" />
+        {!collapsed && <span>录音保存在本机</span>}
       </section>
 
       <div className="product-nav-user" aria-label="本地工作区，单用户模式">

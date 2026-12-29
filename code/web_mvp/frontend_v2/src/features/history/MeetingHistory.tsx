@@ -30,11 +30,14 @@ import type { KnowledgeApi } from "../../api/knowledge";
 import { HistoryProjectFilter, ProjectBadge } from "./HistoryProjectFilter";
 
 interface MeetingHistoryProps {
+  onStart?: () => void;
+  onImport?: () => void;
   onSavedMeeting?: (saved: boolean | null) => void;
   knowledgeApi?: Pick<KnowledgeApi, "listProjects">;
   api: MeetingApi;
   onOpenMeeting(meetingId: string): void;
   activeMeetingId?: string | null;
+  externalCaptureMeetingId?: string | null;
 }
 
 type HistoryFilter = "all" | "live" | "processing" | "ready" | "failed";
@@ -151,6 +154,7 @@ function failedReviewNames(meeting: MeetingHistoryItem): string[] {
 function meetingStatus(
   meeting: MeetingHistoryItem,
   activeMeetingId: string | null,
+  externalCaptureMeetingId?: string | null,
 ): { text: string; filter: Exclude<HistoryFilter, "all"> } {
   const importJob = meeting.importJob;
   if (importJob?.status === "deferred") return { text: "原件已保存 · 等待转写", filter: "processing" };
@@ -163,7 +167,7 @@ function meetingStatus(
   }
   if (meeting.phase === "live") {
     if (meeting.meetingId === activeMeetingId) return { text: "会议进行中", filter: "live" };
-    if (meeting.capture?.state === "active") return { text: "另一窗口录音中", filter: "live" };
+    if (meeting.meetingId === externalCaptureMeetingId || meeting.capture?.state === "active") return { text: "另一窗口录音中", filter: "live" };
     if (meeting.capture?.state === "inactive") return { text: "会议未结束 · 可开始", filter: "live" };
     return { text: "会议未结束 · 可恢复", filter: "live" };
   }
@@ -197,7 +201,7 @@ function hasActiveWork(items: MeetingHistoryItem[]) {
   return items.some((item) => meetingStatus(item, null).filter === "processing" || item.capture?.state === "active");
 }
 
-export function MeetingHistory({ api, knowledgeApi, onSavedMeeting, onOpenMeeting, activeMeetingId = null }: MeetingHistoryProps) {
+export function MeetingHistory({ onStart, onImport, api, knowledgeApi, onSavedMeeting, onOpenMeeting, activeMeetingId = null, externalCaptureMeetingId }: MeetingHistoryProps) {
   const [initialViewState] = useState(readHistoryViewState);
   const [meetings, setMeetings] = useState<MeetingHistoryItem[]>([]);
   const [overview, setOverview] = useState<HistoryStats | "failed" | null>(null);
@@ -399,14 +403,14 @@ export function MeetingHistory({ api, knowledgeApi, onSavedMeeting, onOpenMeetin
   }, [load]);
 
   useEffect(() => {
-    if (loading || loadingMore || !hasActiveWork(meetings)) return;
+    if (loading || loadingMore || (!externalCaptureMeetingId && !hasActiveWork(meetings))) return;
     const controller = new AbortController();
     const timer = window.setInterval(() => void load(controller.signal, "poll"), 3_000);
     return () => {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [load, loading, loadingMore, meetings]);
+  }, [externalCaptureMeetingId, load, loading, loadingMore, meetings]);
 
   const openDeleteDialog = (meeting: MeetingHistoryItem) => {
     if (deletingId) return;
@@ -537,11 +541,11 @@ export function MeetingHistory({ api, knowledgeApi, onSavedMeeting, onOpenMeetin
         </div>
       </div>
 
-      <div className="history-overview" aria-label="会议记录统计" aria-busy={overview === null && !error}>
+      {(overview === "failed" || Boolean(historyStats && (historyStats.saved || historyStats.live || historyStats.processing || historyStats.failed || historyStats.ready))) && <div className="history-overview" aria-label="会议记录统计" aria-busy={overview === null && !error}>
         {overview === "failed" ? <span role="status">统计暂不可用，请刷新会议记录。</span> : <>
         <article>
           <span className="history-overview-icon history-overview-icon--live"><Radio size={20} /></span>
-          <div><span>进行中</span><strong>{historyStats?.live ?? "—"}</strong><small>实时转写</small></div>
+          <div><span>未结束</span><strong>{historyStats?.live ?? "—"}</strong><small>场</small></div>
         </article>
         <article>
           <span className="history-overview-icon history-overview-icon--processing"><RefreshCw size={20} /></span>
@@ -556,7 +560,7 @@ export function MeetingHistory({ api, knowledgeApi, onSavedMeeting, onOpenMeetin
           <div><span>本地文字</span><strong>{historyStats?.segments ?? "—"}</strong><small>已保存片段</small></div>
         </article>
         </>}
-      </div>
+      </div>}
 
       <div className="history-controls">
         <label className="history-search">
@@ -569,7 +573,7 @@ export function MeetingHistory({ api, knowledgeApi, onSavedMeeting, onOpenMeetin
           <span className="sr-only">按状态筛选</span>
           <select value={filter} onChange={(event) => setFilter(event.target.value as HistoryFilter)}>
             <option value="all">全部状态</option>
-            <option value="live">进行中</option>
+            <option value="live">未结束</option>
             <option value="processing">处理中</option>
             <option value="ready">已完成</option>
             <option value="failed">需要处理</option>
@@ -590,19 +594,27 @@ export function MeetingHistory({ api, knowledgeApi, onSavedMeeting, onOpenMeetin
         <div className="history-empty-state">
           <CalendarClock size={32} strokeWidth={1.5} />
           <p>{query.trim() || projectId || filter !== "all" ? "没有符合条件的会议" : "完成的会议会出现在这里"}</p>
+          {!query.trim() && !projectId && filter === "all" && (onStart || onImport) && (
+            <div className="history-empty-actions">
+              <button type="button" className="primary-button" aria-label="开始会议，创建首条记录"
+                disabled={!onStart} onClick={onStart}>开始会议</button>
+              <button type="button" className="secondary-button" aria-label="导入录音，创建首条记录"
+                disabled={!onImport} onClick={onImport}>导入录音</button>
+            </div>
+          )}
         </div>
       ) : null}
-      <div className="history-table-header" aria-hidden="true">
+      {displayedMeetings.length > 0 && <div className="history-table-header" aria-hidden="true">
         <span />
         <span>会议信息</span>
         <span>文字</span>
         <span>状态</span>
         <span>操作</span>
-      </div>
+      </div>}
       <div className="history-list">
         {displayedMeetings.map((meeting) => {
           const title = meetingDisplayTitle(meeting.title, meeting.startedAtMs ?? meeting.createdAtMs, meeting.meetingId);
-          const status = meetingStatus(meeting, activeMeetingId);
+          const status = meetingStatus(meeting, activeMeetingId, externalCaptureMeetingId);
           return (
             <div className="history-row" key={meeting.meetingId}>
               <span className={`history-state history-state--${status.filter}`} aria-hidden="true" />

@@ -1,0 +1,29 @@
+.attachment-use-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.attachment-use-row > button { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.attachment-use-row input[role="switch"] {
+  appearance: none;
+  flex: none;
+  width: 32px;
+  height: 19px;
+  padding: 2px;
+  border: none;
+  border-radius: 12px;
+  background: #88888e;
+  cursor: pointer;
+}
+.attachment-use-row input:checked { background: var(--tt-accent, #0071e3); }
+.attachment-use-row input::before {
+  content: "";
+  display: block;
+  width: 15px;
+  height: 15px;
+  background: white;
+  border-radius: 50%;
+}
+.attachment-use-row input:checked::before { transform: translateX(13px); }
+.attachment-use-row input:disabled { opacity: .5; cursor: default; }

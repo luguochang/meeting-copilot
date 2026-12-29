@@ -69,10 +69,11 @@ def _document_cards(connection, project_id, latest, limit=8):
     return {"key_documents": cards, "document_count": count, "needs_review_count": review}
 
 
-def briefing(library, project_id):
+def briefing(library, project_id, *, exclude_meeting_id=None):
     with _project_read(library, project_id) as (connection, project):
-        page = meeting_page(connection, project_id, limit=1)
-        latest = {**page["items"][0], "summary_text": None} if page["items"] else None
+        page = meeting_page(connection, project_id, limit=2 if exclude_meeting_id else 1)
+        latest = next(({**row, "summary_text": None} for row in page["items"]
+                       if row["meeting_id"] != exclude_meeting_id), None)
         documents = _document_cards(connection, project_id, latest)
         outcomes = current_outcomes(connection, project_scope(project_id), per_type=8)
         return {

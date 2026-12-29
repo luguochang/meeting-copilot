@@ -220,6 +220,7 @@ export function useMeetingProjection(
         meetingId: normalizedMeetingId,
         afterSeq: lastSeqRef.current,
         signal: controller.signal,
+        onCopilotDelta: (chunk) => dispatch({ type: "copilot.delta", meetingId: normalizedMeetingId, chunk }),
         onEvents: (events) => {
           events.forEach(queueRenderAck);
           dispatch({ type: "events.received", events, receivedAtMs: Date.now() });

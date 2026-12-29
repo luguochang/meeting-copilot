@@ -40,6 +40,8 @@ export function ModelInstallControls({ state, disabled }: { state: State; disabl
   const { catalog, downloading, failure, pending, run } = state;
   if (!catalog) return null;
   const model = catalog.model;
+  const size = Math.round(model.download_bytes / 1048576);
+  const downloadLabel = size > 0 ? `一键下载（约 ${size} MB）` : "一键下载";
   const local = pending === "import" || (downloading && model.current_source === "local_archive");
   const failed = model.status === "failed" || failure?.action === "download" || failure?.action === "poll";
   return <>
@@ -54,7 +56,7 @@ export function ModelInstallControls({ state, disabled }: { state: State; disabl
       <div className="model-install-actions">
         <button type="button" disabled={disabled} className="primary-button" onClick={() => void run("download", source)}>
           {pending === "download" ? <LoaderCircle size={16} aria-hidden className="spin" /> : <Download size={16} aria-hidden />}
-          {model.status === "not_installed" ? "在线下载" : "重新下载"}
+          {model.status === "not_installed" ? downloadLabel : "重新下载"}
         </button>
         <button type="button" disabled={disabled} className="secondary-button" onClick={() => fileInput.current?.click()}>
           {local ? <LoaderCircle size={16} aria-hidden className="spin" /> : <Upload size={16} aria-hidden />}
@@ -72,6 +74,6 @@ export function ModelInstallControls({ state, disabled }: { state: State; disabl
     {downloading && model.current_source && !local && <p role="status">当前下载源 · {sourceNames[model.current_source]}</p>}
     {model.fallback_reason && <p className="model-source-feedback">已回退至官方源 · {model.fallback_reason}</p>}
     {failed && !pending && <p>可切换官方源重试，或下载压缩包后点击「导入本地模型包」。</p>}
-    <ManualLinks sources={model.sources} />
+    {model.status !== "ready" && <ManualLinks sources={model.sources} />}
   </>;
 }

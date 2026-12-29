@@ -173,7 +173,8 @@ def test_pi_coach_switch_persists_and_blocks_manual_requests(tmp_path, monkeypat
         app.state.settings_usage_repository.replace_settings(settings)
     client = TestClient(app)
     app.state.commit_v2_final("coach-switch", _final_event(text="发布前需要确认回滚时间。"))
-    assert client.get("/settings/pi-coach").json() == {"enabled": False, "available": True}
+    assert client.get("/settings/pi-coach").json() == {"enabled": True, "available": True}
+    assert not client.patch("/settings/pi-coach", json={"enabled": False}).json()["enabled"]
     assert client.get("/v2/meetings/coach-switch/snapshot").json()["segments"][0]["text"] == "发布前需要确认回滚时间。"
     assert client.get("/settings").json()["asr"]["l2_correction_enabled"] is True
     assert client.patch("/settings", json={"suggestions": {"window_seconds": 40}}).status_code == 200
@@ -207,6 +208,8 @@ def test_pi_coach_switch_persists_and_blocks_manual_requests(tmp_path, monkeypat
 
 
 def test_llm_correction_can_turn_off_without_changing_other_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://fixture.invalid/v1")
+    monkeypatch.setenv("LLM_GATEWAY_API_KEY", "fixture-only")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_RUNTIME", "pi")
     monkeypatch.setenv("MEETING_COPILOT_REALTIME_COACH_ENABLED", "1")
     app = create_app(data_dir=tmp_path)

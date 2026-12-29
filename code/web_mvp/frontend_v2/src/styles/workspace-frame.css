@@ -1,0 +1,565 @@
+/* Desktop page frame. The sidebar owns its track; cards never size the page. */
+
+@media (min-width: 961px) {
+  .product-app > :is(.start-home, .notes-shell, .knowledge-shell, .capabilities-shell) {
+    scrollbar-gutter: stable;
+  }
+
+  .product-app.product-app--knowledge > .knowledge-shell,
+  .product-app > :is(.notes-shell, .capabilities-shell) {
+    padding: 24px var(--page-inset);
+  }
+
+  .product-app > .capabilities-shell > *,
+  .product-app > :is(.notes-shell, .knowledge-shell) > :is(header, main) {
+    width: min(var(--page-width), 100%);
+    margin-inline: auto;
+  }
+
+  .product-app > :is(.notes-shell, .knowledge-shell, .capabilities-shell) > header {
+    flex: none;
+    align-items: flex-start;
+    min-height: 0;
+    margin-block: 0 16px;
+    padding: 0 0 16px;
+  }
+
+  .product-app > :is(.notes-shell, .knowledge-shell, .capabilities-shell) > header h1 {
+    margin: 0 0 4px;
+    font-size: 26px;
+    line-height: 34px;
+    letter-spacing: -0.025em;
+    color: var(--tt-ink);
+  }
+
+  .product-app > :is(.notes-shell, .knowledge-shell, .capabilities-shell) > header p {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 22px;
+    color: var(--tt-ink-muted);
+  }
+
+  .knowledge-header h1 > svg {
+    display: none;
+  }
+
+  .product-app .notes-shell {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .notes-shell > .notes-layout {
+    padding: 0;
+  }
+
+  .product-app--knowledge div.knowledge-shell > :is(.knowledge-view-tabs, .knowledge-alert, .knowledge-notice) {
+    flex: none;
+    margin-left: max(0px, calc((100% - var(--page-width)) / 2));
+  }
+
+  .product-app .knowledge-shell > .knowledge-layout {
+    flex: 1 1 0;
+    min-height: min(260px, 40dvh);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .knowledge-layout > * {
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+
+  .knowledge-layout :is(.knowledge-tree, .knowledge-editor) > * {
+    flex: none;
+  }
+
+  .product-app .knowledge-layout .knowledge-editor > textarea {
+    min-height: clamp(144px, calc(100dvh - 740px), 280px);
+  }
+
+  .knowledge-layout .knowledge-index .knowledge-document-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    padding: 3px;
+    margin-inline: -3px;
+  }
+
+  .knowledge-document-list > .knowledge-document {
+    flex: none;
+  }
+
+  .knowledge-document > span {
+    flex: 1;
+  }
+
+  .knowledge-document span strong {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .knowledge-document span small {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .knowledge-layout .knowledge-index .knowledge-pagination {
+    margin-top: 12px;
+  }
+
+  .knowledge-layout > :not(.knowledge-index),
+  .notes-list {
+    scrollbar-gutter: stable;
+  }
+}
+
+/* Let long file names wrap without squeezing the rename control. */
+
+.knowledge-layout .knowledge-editor-heading {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.knowledge-editor-heading > div {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.knowledge-editor-heading > button {
+  flex: none;
+}
+
+.knowledge-editor-heading p {
+  margin: 0;
+}
+
+.knowledge-editor .knowledge-version-select {
+  margin-block: 12px 0;
+}
+
+.notes-index .knowledge-pagination {
+  margin-top: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--tt-line);
+}
+
+.notes-index .knowledge-pagination button,
+.knowledge-modal .knowledge-actions button:not(.knowledge-primary),
+.knowledge-modal input::file-selector-button {
+  min-height: 32px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: var(--tt-radius-pill);
+  background: var(--tt-surface-subtle);
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--tt-ink);
+  cursor: pointer;
+}
+
+.notes-index .knowledge-pagination button:hover:not(:disabled),
+.knowledge-modal .knowledge-actions button:not(.knowledge-primary):hover:not(:disabled),
+.knowledge-modal input::file-selector-button:hover {
+  background: var(--tt-surface-hover);
+}
+
+.notes-index .knowledge-pagination button:disabled,
+.knowledge-modal .knowledge-actions button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.knowledge-modal-backdrop .knowledge-modal > h2 {
+  margin: 0 0 16px;
+}
+
+.knowledge-modal-backdrop .knowledge-modal .knowledge-actions {
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.knowledge-modal input::file-selector-button {
+  margin-right: 10px;
+}
+
+.knowledge-modal textarea[readonly] {
+  background: var(--tt-surface-subtle);
+}
+
+.knowledge-modal-backdrop .knowledge-modal {
+  overflow-wrap: anywhere;
+  color: var(--tt-ink);
+  box-shadow: var(--tt-shadow-lg);
+  scrollbar-gutter: stable;
+}
+
+.history-controls .history-project-filter select {
+  width: clamp(110px, 14vw, 180px);
+  text-overflow: ellipsis;
+}
+
+.history-row-main .history-project-badge {
+  display: inline-block;
+  min-width: 0;
+  max-width: min(16em, 42%);
+  padding: 1px 8px;
+  border-radius: var(--tt-radius-pill);
+  background: #edf4fc;
+  color: #24598b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Project library — keep the shared Notes/Library header and scrolling grid intact. */
+
+.knowledge-layout .knowledge-editor-heading h2 {
+  text-wrap: balance;
+}
+
+.knowledge-shell .library-review-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: min(100%, var(--page-width, 1440px));
+  margin: 0 auto 14px;
+  padding: 10px 14px;
+  background: var(--tt-warning-soft);
+  border-radius: var(--tt-radius-md);
+  color: var(--tt-warning);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.library-review-banner svg {
+  flex: none;
+}
+
+.library-summary {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 14px;
+  color: var(--tt-ink-secondary);
+  background: var(--tt-surface-subtle);
+  border-radius: var(--tt-radius-md);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.library-summary.is-compact {
+  background: none;
+  margin: 5px 0;
+  padding: 0;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.library-summary.is-compact .library-summary-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.library-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.library-terms > span,
+.library-meeting-details b {
+  padding: 2px 8px;
+  border-radius: var(--tt-radius-pill);
+  color: #005fbe;
+  background: var(--tt-accent-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.library-summary.is-compact .library-terms > span {
+  max-width: calc(50% - 3px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-layout .project-workspace > header {
+  flex-wrap: wrap;
+}
+
+.knowledge-layout .project-workspace > header .knowledge-actions {
+  margin-top: 0;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.knowledge-shell .project-workspace > header .knowledge-actions select {
+  width: auto;
+}
+
+.library-meetings header p {
+  margin: 4px 0 0;
+  color: var(--tt-ink-muted);
+}
+
+.library-meetings ul {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+}
+
+.library-meetings li + li {
+  border-top: 1px solid var(--tt-line-soft);
+}
+
+.product-app--knowledge .knowledge-shell .library-meetings .library-meeting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 16px;
+  gap: 14px;
+  width: 100%;
+  padding: 15px 10px;
+  text-align: left;
+  white-space: normal;
+  color: var(--tt-ink-muted);
+  background: transparent;
+  border-radius: var(--tt-radius-md);
+}
+
+.product-app--knowledge .knowledge-shell .library-meetings .library-meeting:hover {
+  background: var(--tt-surface-subtle);
+}
+
+.library-meeting-info {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.library-meeting-info strong {
+  color: var(--tt-ink);
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.library-meeting-details {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+}
+
+.knowledge-shell .knowledge-tree .library-tools-toggle {
+  display: none;
+}
+
+@media (max-width: 680px) {
+  .product-app.product-app--notes > .notes-shell {
+    grid-template-rows: auto auto;
+    padding: 16px 14px calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .product-app--notes .notes-shell > .notes-layout {
+    min-width: 0;
+    padding: 12px 0 0;
+  }
+
+  .product-app--notes .notes-shell > .notes-header {
+    min-height: 0;
+    padding: 0 0 14px;
+  }
+
+  .product-app--knowledge .knowledge-shell > .knowledge-layout {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    min-height: 0;
+    gap: 12px;
+  }
+
+  .product-app.product-app--knowledge > .knowledge-shell {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .product-app--notes .notes-shell > .notes-header,
+  .product-app--knowledge .knowledge-shell > .knowledge-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .product-app--notes .notes-shell .notes-header h1,
+  .product-app--knowledge .knowledge-shell .knowledge-header h1 {
+    margin: 0;
+    align-self: start;
+    line-height: 35px;
+  }
+
+  .notes-shell > .notes-header > div:first-child,
+  .knowledge-shell > .knowledge-header > div {
+    display: contents;
+  }
+
+  .notes-shell > .notes-header p,
+  .knowledge-shell > .knowledge-header p {
+    margin: 0;
+    text-wrap: balance;
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .knowledge-shell .library-review-banner {
+    padding-inline: 10px;
+    gap: 6px;
+    text-wrap: balance;
+  }
+
+  .product-app--knowledge .knowledge-shell > .knowledge-view-tabs {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    width: 100%;
+    border-radius: 14px;
+    margin-bottom: 12px;
+  }
+
+  .product-app--knowledge .knowledge-shell .knowledge-view-tabs button {
+    flex: 1 0 auto;
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+
+  .knowledge-shell .knowledge-layout :is(.knowledge-tree, .knowledge-index, .knowledge-editor, .project-workspace, .memory-panel) {
+    width: 100%;
+    padding: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  .product-app--knowledge .knowledge-layout .knowledge-tree {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 10px;
+  }
+
+  .knowledge-layout .knowledge-tree > label:first-child {
+    min-width: 0;
+    margin-bottom: 0;
+  }
+
+  .knowledge-shell .knowledge-tree .library-tools-toggle {
+    display: inline-flex;
+    min-height: 36px;
+  }
+
+  .knowledge-tree .library-tools-toggle ~ * {
+    grid-column: 1 / -1;
+  }
+
+  .knowledge-tree .library-tools-toggle[aria-expanded="false"] ~ * {
+    display: none;
+  }
+
+  .product-app--knowledge .knowledge-shell .library-meetings .library-meeting {
+    grid-template-columns: minmax(0, 1fr) 16px;
+    gap: 8px;
+    padding-inline: 2px;
+  }
+
+  .library-meeting svg {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+}
+
+@media (max-width: 520px) {
+  .notes-layout .notes-index {
+    height: min(36dvh, 330px);
+    min-height: 276px;
+  }
+
+  .notes-layout .note-editor-toolbar {
+    padding: 8px 14px;
+    gap: 4px 8px;
+    flex-wrap: wrap;
+  }
+
+  .note-editor-toolbar .note-meeting-link {
+    flex: 1 0 calc(100% - 70px);
+    min-height: 30px;
+    max-width: calc(100% - 70px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+
+  .note-editor-toolbar .note-import-button {
+    margin-right: auto;
+  }
+
+  .history-overview {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .history-overview article {
+    padding-inline: 9px;
+    gap: 5px;
+  }
+
+  .history-row-main > span:has(.history-project-badge) {
+    font-size: 11.5px;
+    white-space: nowrap;
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+
+  .history-row-main .history-project-badge {
+    padding-inline: 5px;
+  }
+
+  .history-overview article > div {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+
+  .history-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 94px 108px;
+    gap: 6px;
+  }
+
+  .history-controls .history-search {
+    grid-column: 1 / -1;
+  }
+
+  .history-controls :is(.history-filter, .history-sort) {
+    padding: 0;
+    min-width: 0;
+  }
+
+  .history-controls .history-sort svg {
+    display: none;
+  }
+
+  .history-controls :is(.history-filter, .history-sort) select {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 8px 24px;
+    background-position: right 7px center;
+    text-overflow: ellipsis;
+  }
+}

@@ -8,6 +8,8 @@ import sys
 from fastapi.testclient import TestClient
 import pytest
 
+from pi_coach_fixture import select_legacy_coach
+
 ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location("coach_ui_render_fixture", ROOT / "tools/coach_ui_render_fixture.py")
 fixture_tool = importlib.util.module_from_spec(SPEC)
@@ -24,7 +26,8 @@ def test_plan_discloses_fake_provider_and_prevents_background_or_capture():
         "automatic_enabled": 0, "discussion_state_enabled": 0}
 
 
-def test_isolated_normal_handler_has_current_receipt_but_no_ack_or_outbound_model(tmp_path):
+def test_isolated_normal_handler_has_current_receipt_but_no_ack_or_outbound_model(tmp_path, monkeypatch):
+    select_legacy_coach(monkeypatch, "participation")
     with fixture_tool.build_fixture(tmp_path / "runtime") as (app, report):
         assert report["real_model_calls"] == 0 and report["fake_sidecar_evaluations"] == 1
         assert report["ui_rendered_before_browser"] is False and report["trace_created_by"] == "normal typed handler"

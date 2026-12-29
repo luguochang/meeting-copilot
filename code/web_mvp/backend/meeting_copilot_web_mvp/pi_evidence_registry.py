@@ -25,6 +25,11 @@ class PiEvidenceRegistry:
         self._project_outcomes = project_outcomes
         self._memory_scene = memory_scene
 
+    def copilot_tools(self, on_lookup=None):
+        from .services.pi_copilot_tools import CopilotTools
+
+        return CopilotTools(self._knowledge, self._meeting_id, self._memory_scene, on_lookup)
+
     def read_project_state(self) -> list[dict[str, Any]]:
         if self._searches >= 4:
             raise ValueError("Pi project state tool budget exhausted")

@@ -139,7 +139,10 @@ def is_port_open(port: int) -> bool:
 
 
 def runtime_source_fingerprint() -> str:
-    return identity.runtime_source_fingerprint(RUNTIME_SOURCE_ROOTS)
+    # Only an absent Pi package is optional. A broken installation must still
+    # fail validation, and adding or removing the package changes the identity.
+    roots = tuple(entry for entry in RUNTIME_SOURCE_ROOTS if entry[0] != "pi" or entry[1].parent.exists())
+    return identity.runtime_source_fingerprint(roots)
 
 
 def write_runtime_identity(*, pid_file: Path, pid: int, port: int) -> None:

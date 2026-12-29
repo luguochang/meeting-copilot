@@ -17,6 +17,7 @@ import uuid
 
 from .document_import import DocumentExtraction, DocumentImportService, MAX_UPLOAD_BYTES, extract_document
 from .knowledge_repository import KnowledgeConflict, KnowledgeRepository, KnowledgeScopeError
+from .services.knowledge_summary import schedule_summary
 from .storage_governance import ensure_private_directory, harden_private_file
 
 
@@ -27,6 +28,22 @@ MAX_RESULT_BYTES = 20 * 1024 * 1024
 # Project imports and meeting attachments share one bounded parser subprocess.
 # Acquire before claiming a durable lease, so waiting never consumes that lease.
 CONVERSION_WORKER_LOCK = threading.Lock()
+
+
+# IDs are opaque to clients. The server-issued namespace persists the user's
+# import intention across retries and restarts, including lease recovery.
+_AUTO_IMPORT = "knowledge_job_activate_"
+
+
+def _job_id(auto_confirm: bool) -> str:
+    return (_AUTO_IMPORT if auto_confirm else "knowledge_job_") + uuid.uuid4().hex
+
+
+def _activate_import(job: Mapping[str, Any], result: DocumentExtraction) -> bool:
+    return (job["type"] == "import" and job["id"].startswith(_AUTO_IMPORT)
+            and result.status == "extracted" and not result.error_code
+            and "docx_complex_tables_review_required" not in result.warnings
+            and "pdf_partial_ocr_required" not in result.warnings)
 
 
 class KnowledgeJobQueue:
@@ -57,7 +74,8 @@ class KnowledgeJobQueue:
                 parameters.append(status)
             return self.repository._page("knowledge_jobs", clauses=clauses, parameters=parameters, limit=limit, cursor=cursor)
 
-    def enqueue(self, document_id: str, *, job_type: str = "import", now_ms: int | None = None) -> dict[str, Any]:
+    def enqueue(self, document_id: str, *, job_type: str = "import", auto_confirm: bool = False,
+                now_ms: int | None = None) -> dict[str, Any]:
         if job_type not in {"import", "cleanup"}:
             raise ValueError("invalid knowledge job type")
         timestamp = now_ms if now_ms is not None else time.time_ns() // 1_000_000
@@ -73,7 +91,7 @@ class KnowledgeJobQueue:
                                                 "AND status IN ('queued','running')", (document_id, job_type)).fetchone()
             if row is not None:
                 return dict(row)
-            job_id = f"knowledge_job_{uuid.uuid4().hex}"
+            job_id = _job_id(job_type == "import" and auto_confirm)
             self.repository._conn.execute("INSERT INTO knowledge_jobs(id,document_id,project_id,type,input_revision,status,progress,"
                                           "created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,'queued','waiting',?,?)",
                                           (job_id, document_id, document["project_id"], job_type, document["revision"], timestamp, timestamp))
@@ -164,12 +182,21 @@ class KnowledgeJobQueue:
                                                       expected_revision=job["input_revision"])
             succeeded = result.status in {"extracted", "needs_ocr"}
             if job["type"] == "import" and document["status"] != "deleted" and result.error_code != "input_superseded":
-                self.repository.set_import_status(document["id"], result.status, error_code=result.error_code)
+                warning = next((w for w in result.warnings if w in {
+                    "docx_complex_tables_review_required", "pdf_partial_ocr_required",
+                }), None)
+                document = self.repository.set_import_status(document["id"], result.status,
+                                                             error_code=result.error_code or warning)
+            activate = version is not None and _activate_import(current, result)
+            if activate:
+                self.repository.confirm_version(document["id"], version["id"], expected_revision=document["revision"])
             self.repository._conn.execute("UPDATE knowledge_jobs SET status=?,progress=?,error_code=?,result_version_id=?,"
                                           "lease_token=NULL,lease_until_ms=NULL,updated_at_ms=? WHERE id=?",
                                           ("succeeded" if succeeded else "failed", ("cleaned" if job["type"] == "cleanup" else "preview_ready") if succeeded else "failed",
                                            result.error_code, version["id"] if version else None, time.time_ns() // 1_000_000, job["id"]))
-            return True
+        if activate:
+            schedule_summary(self.repository, version["id"])
+        return True
 
     def delete_document(self, document_id: str, *, expected_revision: int) -> tuple[dict[str, Any], dict[str, Any]]:
         with self.repository._write():

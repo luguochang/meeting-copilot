@@ -14,6 +14,7 @@ interface Props {
   saveStates: Partial<Record<ReviewDocumentKind, DocumentSaveState>>;
   onArchived(kind: ReviewDocumentKind, result: ArchiveResult): void | Promise<void>;
   onOpenProject?(id: string): void;
+  onMore?(): void;
   onClose(): void;
 }
 
@@ -79,7 +80,7 @@ function ArchiveReceipt({ result, name }: { result: ArchiveResult; name: string 
 }
 
 export function ArchiveToProjectDialog({
-  knowledgeApi, meetingId, documents, saveStates, onArchived, onOpenProject, onClose,
+  knowledgeApi, meetingId, documents, saveStates, onArchived, onOpenProject, onClose, onMore,
 }: Props) {
   const choices = useProjectChoices(knowledgeApi, meetingId);
   const { projects, projectId, loading, failed, bound } = choices;
@@ -177,6 +178,9 @@ export function ArchiveToProjectDialog({
           {error && <p className="archive-warning" role="alert">{error}</p>}
         </div>
         <footer>
+          {onMore && <button type="button" className="archive-more" disabled={busy} onClick={onMore}>
+            更多资料操作
+          </button>}
           <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>{result ? "完成" : "取消"}</button>
           {openProject ? <button type="button" className="primary-button" onClick={openProject}>查看该项目</button>
             : !result && <button type="button" className="primary-button" onClick={() => void confirm()}

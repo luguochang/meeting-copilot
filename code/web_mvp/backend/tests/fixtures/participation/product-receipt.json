@@ -1,0 +1,47 @@
+{
+  "material_id": "M_PRODUCT",
+  "version": 1,
+  "public_synthetic": true,
+  "pdf": {
+    "relative_path": "code/web_mvp/backend/tests/fixtures/participation/product.pdf",
+    "page_count": 2,
+    "sha256": "d4df9859c46c5da830278b082cf058c2d4abc458efcc9dcb467b70cb00d9525f"
+  },
+  "source": {
+    "content": "公开合成导入产品说明 v1\nP1：一期文件准入上限200 MB，这是需求限制，不是性能实测。页面区分上传、已接收、处理完成，展示可用结果及未处理部分。\nP2-v1：断网或重新进入页面后尝试继续原任务；自动续传是候选，恢复交互未最终评审，不代表已有持久读取本地文件能力。\nP3：错误摘要不暴露客户原始明细；不承诺全量回滚。后台执行方式、指纹算法、保留期限与损坏文件处理仍待评审。\n",
+    "content_sha256": "0486f766fc209f528cec2847d856cdb5dc681d95b0066fa8f4122c32550c1fc0"
+  },
+  "extraction": {
+    "all_source_content_preserved": true,
+    "pages": [
+      {
+        "page": 1,
+        "locator": {
+          "type": "pdf_page",
+          "page": 1
+        },
+        "text": "公开合成导入产品说明 v1\nP1：一期文件准入上限200 MB，这是需求限制，不是性能实测。页面区分上传\n、已接收、处理完成，展示可用结果及未处理部分。\n",
+        "sha256": "af61b9d60a55bdccdd951507ad5c6d64325876e3051ca4d7a814df9d069ec708",
+        "source_line_indices": [
+          0,
+          1
+        ],
+        "complete_source_match_ignoring_layout_newlines": true
+      },
+      {
+        "page": 2,
+        "locator": {
+          "type": "pdf_page",
+          "page": 2
+        },
+        "text": "P2-v1：断网或重新进入页面后尝试继续原任务；自动续传是候选，恢复交互\n未最终评审，不代表已有持久读取本地文件能力。\nP3：错误摘要不暴露客户原始明细；不承诺全量回滚。后台执行方式、指纹算\n法、保留期限与损坏文件处理仍待评审。\n",
+        "sha256": "90fc33b0b414ffeca2cd8199e6c89dce3473cb7fa6607366de09ba3550a09a7f",
+        "source_line_indices": [
+          2,
+          3
+        ],
+        "complete_source_match_ignoring_layout_newlines": true
+      }
+    ]
+  }
+}

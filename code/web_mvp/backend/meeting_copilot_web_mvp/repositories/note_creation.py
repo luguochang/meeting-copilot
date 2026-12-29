@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from typing import Any, Mapping
 
 from ..knowledge_context import source_evidence_state
@@ -15,7 +16,23 @@ from .projection_utils import _stable_id
 from .validation import _positive_int_or_error, _required
 
 
+# Meeting deletion sets meeting_id to NULL. Reserve a distinct ID namespace so
+# independent notes keep their origin without a schema change or synthetic meeting.
+_STANDALONE_PREFIX = "note_standalone_"
+
+
+def is_standalone_note(note_id: str) -> bool:
+    return note_id.startswith(_STANDALONE_PREFIX)
+
+
 class NoteCreationMixin:
+
+    def create_standalone_note(self, *, title: str, body: str, now_ms: int) -> dict[str, Any]:
+        return self.create_note(
+            note_id=f"{_STANDALONE_PREFIX}{uuid.uuid4().hex}", meeting_id=None,
+            title=title.strip() or "未命名笔记", body=body, source_kind="manual",
+            source_message_id=None, evidence=[], now_ms=now_ms,
+        )
 
     def _migrate_pinned_ask_notes(self) -> None:
         with self._write_transaction():
@@ -126,7 +143,7 @@ class NoteCreationMixin:
     ) -> dict[str, Any]:
         note_id = _required(note_id, "note_id")
         normalized_meeting_id = str(meeting_id or "").strip() or None
-        normalized_body = _required(body, "body")
+        normalized_body = body.strip() if is_standalone_note(note_id) else _required(body, "body")
         if len(normalized_body.encode("utf-8")) > MAX_NOTE_BODY_BYTES:
             raise ValueError("note body is too large")
         normalized_title = " ".join(str(title or "").split()).strip()

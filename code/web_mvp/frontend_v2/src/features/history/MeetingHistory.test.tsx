@@ -139,7 +139,7 @@ describe("MeetingHistory", () => {
       meetings: [], hasMore: false, nextCursor: null,
     });
     render(<MeetingHistory api={api} onOpenMeeting={vi.fn()} />);
-    const stats = within(screen.getByLabelText("会议记录统计"));
+    const stats = within(await screen.findByLabelText("会议记录统计"));
     const checkTotals = () => {
       expect(stats.getByText("已完成").parentElement).toHaveTextContent("已完成2可回看");
       expect(stats.getByText("本地文字").parentElement).toHaveTextContent("本地文字11已保存片段");
@@ -198,6 +198,8 @@ describe("MeetingHistory", () => {
     const user = userEvent.setup();
     render(<MeetingHistory api={api} onOpenMeeting={vi.fn()} />);
     await screen.findByText("完成的会议会出现在这里");
+    expect(screen.queryByLabelText("会议记录统计")).not.toBeInTheDocument();
+    expect(screen.queryByText("会议信息")).not.toBeInTheDocument();
 
     await user.type(screen.getByPlaceholderText("搜索会议名称"), "发布");
     await user.selectOptions(screen.getByLabelText("按状态筛选"), "processing");
@@ -233,6 +235,21 @@ describe("MeetingHistory", () => {
     expect(screen.getByLabelText("按状态筛选")).toHaveValue("ready");
     expect(screen.getByLabelText("会议排序")).toHaveValue("oldest");
     await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 420, behavior: "auto" }));
+  });
+
+  it("updates an idle history row when another window starts recording it", async () => {
+    const old = { ...meeting("old", "未结束会议", 1_000), phase: "live" as const };
+    const api = apiWithPages();
+    api.listMeetingsPage = vi.fn().mockResolvedValue({ meetings: [old], hasMore: false, nextCursor: null });
+    const props = { api, onOpenMeeting: vi.fn() };
+    const view = render(<MeetingHistory {...props} />);
+    expect(await screen.findByText("会议未结束 · 可恢复")).toBeVisible();
+    const overview = screen.getByLabelText("会议记录统计");
+    expect(overview).toHaveTextContent("未结束1场");
+    expect(overview).not.toHaveTextContent("实时转写");
+    view.rerender(<MeetingHistory {...props} externalCaptureMeetingId="old" />);
+    expect(await screen.findByText("另一窗口录音中")).toBeVisible();
+    expect(screen.queryByText("会议未结束 · 可恢复")).not.toBeInTheDocument();
   });
 
   it("distinguishes local, cross-window, recoverable, and never-started live meetings", async () => {
@@ -354,7 +371,8 @@ describe("MeetingHistory", () => {
 
     await waitFor(() => expect(deleteMeeting).toHaveBeenCalledWith("meeting-2", "all"));
     await waitFor(() => expect(screen.queryByText("支付评审")).not.toBeInTheDocument());
-    expect(within(screen.getByLabelText("会议记录统计")).getByText("本地文字").parentElement).toHaveTextContent("本地文字0已保存片段");
+    expect(screen.queryByLabelText("会议记录统计")).not.toBeInTheDocument();
+    expect(screen.queryByText("会议信息")).not.toBeInTheDocument();
     expect(listMeetingsPage).toHaveBeenCalledTimes(1);
   });
 

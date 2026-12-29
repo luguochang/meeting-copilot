@@ -166,7 +166,12 @@ describe("ReviewWorkspace document editing", () => {
     render(<Host />);
     expect(screen.queryByRole("region", { name: "终稿与项目资料" })).not.toBeInTheDocument();
     expect(knowledgeApi.getMeetingContext).not.toHaveBeenCalled();
-    await user.click(screen.getByText("项目归档与资料复用"));
+    expect(screen.queryByText("项目归档与资料复用")).toBeNull();
+    const openMore = async () => {
+      await user.click(screen.getByRole("button", { name: "归档到项目" }));
+      await user.click(screen.getByRole("button", { name: "更多资料操作" }));
+    };
+    await openMore();
     expect(await screen.findByText(/会前无需选择项目/)).toBeVisible();
     expect(knowledgeApi.saveMeetingContext).not.toHaveBeenCalled(); expect(knowledgeApi.importFinal).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "把已保存人工终稿加入资料库" })).toBeDisabled();
@@ -179,20 +184,22 @@ describe("ReviewWorkspace document editing", () => {
     await waitFor(() => expect(knowledgeApi.saveMeetingContext).toHaveBeenCalledWith("meeting-next-017", expect.objectContaining({ projectId: "project", folderId: null, documentIds: [] }), 0));
     await waitFor(() => expect(screen.queryByText("选择会后归档项目")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "把已保存人工终稿加入资料库" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "关闭资料操作" }));
     await user.click(screen.getByRole("button", { name: "编辑" }));
     fireEvent.change(screen.getByRole("textbox", { name: "编辑会议复盘" }), { target: { value: "已确认下单与通知失败隔离，待办由后端负责。" } });
     await user.click(screen.getByRole("button", { name: "退出编辑" }));
+    await openMore();
     await waitFor(() => expect(screen.getByRole("button", { name: "把已保存人工终稿加入资料库" })).toBeEnabled());
     expect(onSave).toHaveBeenCalledWith("minutes", 1, { markdown: "已确认下单与通知失败隔离，待办由后端负责。" });
     await user.click(screen.getByRole("button", { name: "把已保存人工终稿加入资料库" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "导入当前原文为草稿" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "加入项目资料" })).toBeEnabled());
     expect(screen.getByRole("combobox", { name: "入库项目" })).toBeDisabled();
     expect(screen.getByRole("combobox", { name: "入库项目" })).toHaveValue("project");
-    await user.click(screen.getByRole("button", { name: "导入当前原文为草稿" }));
-    expect(await screen.findByText("已保存为资料草稿，尚未用于会议。")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "加入项目资料" }));
+    expect(await screen.findByText("已加入，请在资料库核对并保存后使用。")).toBeVisible();
     expect(knowledgeApi.importFinal).toHaveBeenCalledWith("meeting-next-017", { documentKind: "minutes", expectedSourceVersion: 1, folderId: null });
     expect(knowledgeApi.saveMeetingContext).toHaveBeenCalledOnce(); expect(reconcileApi.create).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "到资料库检查并确认" }));
+    await user.click(screen.getByRole("button", { name: "查看项目资料" }));
     expect(openDocument).toHaveBeenCalledWith({ documentId: "imported-final", projectId: "project" });
   });
   it("keeps failed edits open, blocks exporting an old version, then exports after explicit save retry", async () => {
@@ -628,4 +635,21 @@ describe("ReviewWorkspace approach artifact semantics", () => {
     expect(screen.getByText("考虑事项")).toBeVisible();
     expect(screen.queryByRole("heading", { name: "方案与风险" })).not.toBeInTheDocument();
   });
+});
+
+it("collapses completed tasks and keeps normal recovery with the recording", async () => {
+  const state = endedState();
+  state.audio = { ...state.audio, status: "saved" };
+  state.fullTranscript = [transcriptSegment()];
+  state.fullTranscriptState = "ready";
+  state.reviewJobs = {
+    minutes: reviewJob("minutes", "succeeded"), approach: reviewJob("approach", "succeeded"),
+    index: reviewJob("index", "succeeded"),
+  };
+  render(<ReviewWorkspace {...workspaceProps(state, { recoveryApi: recoveryApi() })} />);
+  expect(screen.getByText("整理完成")).toBeVisible();
+  expect(screen.queryByText("100%")).toBeNull();
+  expect(screen.queryByRole("button", { name: "查看文字恢复范围" })).toBeNull();
+  await userEvent.click(screen.getByRole("tab", { name: "录音" }));
+  expect(screen.getByRole("button", { name: "查看文字恢复范围" })).toBeVisible();
 });

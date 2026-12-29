@@ -25,6 +25,8 @@ class WebProviderConfigurationMixin:
         supplied_key = payload.api_key.get_secret_value().strip() if payload.api_key is not None else ""
         api_key, stored = self._resolve_web_provider_key(store, supplied_key, current, payload)
         metadata = self._apply_web_provider_configuration(payload, stored, api_key, store)
+        if payload.realtime_coach_enabled is not None:
+            self._set_realtime_coach_enabled(payload.realtime_coach_enabled)
         executor = getattr(self.app.state, "v2_executor", None)
         if executor is not None:
             executor.resume()

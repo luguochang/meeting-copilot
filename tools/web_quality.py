@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "code" / "web_mvp" / "backend"))
 try:
     from meeting_copilot_web_mvp import runtime_paths
+    from meeting_copilot_web_mvp.services.copilot_settings import legacy_runtime
     from meeting_copilot_web_mvp.asr import launch_checks, model_verification
 finally:
     sys.path.pop(0)
@@ -146,13 +147,13 @@ def quality_environment(model_root: Path, data_dir: Path, profile: str = "full")
         "MEETING_COPILOT_DIARIZATION_CAMPLUS_DIR": str(models.camplus),
         "MEETING_COPILOT_REALTIME_COACH_RUNTIME": "direct" if profile == "live" else "pi",
         "MEETING_COPILOT_PI_LOCAL_REFLEX_FIRST": "0",
-        "MEETING_COPILOT_PI_BRIDGE_PREWARM": "0" if profile == "live" else "1",
-        "MEETING_COPILOT_PI_BRIDGE_ENTRY": str(BRIDGE / "src/bridge.mjs"),
-        "MEETING_COPILOT_NODE_EXECUTABLE": shutil.which("node") or "",
+        "MEETING_COPILOT_PI_BRIDGE_PREWARM": "0",
         "MEETING_COPILOT_REALTIME_READY_CUTOFF_MS": "8000",
     })
-    if profile == "live":
-        env.setdefault("MEETING_COPILOT_REALTIME_COACH_ENABLED", "0")
+    if legacy_runtime():
+        env["MEETING_COPILOT_PI_BRIDGE_PREWARM"] = "0" if profile == "live" else "1"
+        env["MEETING_COPILOT_PI_BRIDGE_ENTRY"] = str(BRIDGE / "src/bridge.mjs")
+        env["MEETING_COPILOT_NODE_EXECUTABLE"] = shutil.which("node") or ""
     runtime_paths.apply_sherpa_launch_default(env, model_root)
     # Source deployment must not inherit an installed app's manifest/Python home
     # or an experimental ONNX worker path from the developer's machine.
@@ -190,7 +191,7 @@ def doctor(model_root: Path, data_dir: Path, profile: str = "full", startup_only
             str(python_in(ASR_ROOT / ".venv-sherpa")), "-I", "-c",
             "import sys, numpy, sherpa_onnx; sys.exit(int(bool({'torch','funasr'} & sys.modules.keys())))",
         ]))
-    if profile == "full":
+    if profile == "full" and legacy_runtime():
         commands.extend([
             ("pi.node_version", [env["MEETING_COPILOT_NODE_EXECUTABLE"] or "node", "-e",
                              "const [a,b]=process.versions.node.split('.').map(Number);process.exit(a>22||(a===22&&b>=19)?0:1)"]),
@@ -211,7 +212,11 @@ def doctor(model_root: Path, data_dir: Path, profile: str = "full", startup_only
             "model_root": str(model_root), "data_dir": str(data_dir),
             "refiner_policy": env["MEETING_COPILOT_REALTIME_REFINER_POLICY"],
             "runtime": env["MEETING_COPILOT_REALTIME_COACH_RUNTIME"],
-            "realtime_coach_enabled": env.get("MEETING_COPILOT_REALTIME_COACH_ENABLED") == "1",
+            "copilot_engine": "pi_legacy" if legacy_runtime() else "python",
+            # Without opening the user's settings doctor can only detect an explicit veto.
+            "realtime_coach_enabled": False if env.get(
+                "MEETING_COPILOT_REALTIME_COACH_ENABLED", ""
+            ).strip().lower() in {"0", "off", "false", "no"} else None,
             "provider": "configure and test in AI settings; doctor makes no remote AI call",
             "scope": "dependency/hash/bridge checks; not microphone or recognition-quality acceptance"}
 

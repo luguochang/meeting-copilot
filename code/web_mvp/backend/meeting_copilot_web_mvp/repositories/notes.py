@@ -4,6 +4,7 @@ import sqlite3
 from typing import Any, Mapping
 
 from .constants import MAX_NOTE_BODY_BYTES, MAX_NOTE_EVIDENCE_ITEMS, MAX_NOTE_TITLE_CHARACTERS
+from .note_creation import is_standalone_note
 from .validation import _positive_int_or_error, _required
 
 
@@ -144,7 +145,7 @@ class NotesMixin:
             next_status = str(row["status"]) if status is None else str(status).strip()
             if not next_title or len(next_title) > MAX_NOTE_TITLE_CHARACTERS:
                 raise ValueError("note title is invalid")
-            if not next_body or len(next_body.encode("utf-8")) > MAX_NOTE_BODY_BYTES:
+            if (not next_body and not is_standalone_note(note_id)) or len(next_body.encode("utf-8")) > MAX_NOTE_BODY_BYTES:
                 raise ValueError("note body is invalid")
             if next_status not in {"active", "archived", "deleted"}:
                 raise ValueError("unsupported note status")

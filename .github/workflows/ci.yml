@@ -78,5 +78,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # The standalone Web distribution does not include the optional desktop shell.
       - uses: dtolnay/rust-toolchain@stable
+        if: hashFiles('code/desktop_tauri/src-tauri/Cargo.toml') != ''
       - run: cargo check --locked --manifest-path code/desktop_tauri/src-tauri/Cargo.toml
+        if: hashFiles('code/desktop_tauri/src-tauri/Cargo.toml') != ''

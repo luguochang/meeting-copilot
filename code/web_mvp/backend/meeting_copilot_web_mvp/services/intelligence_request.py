@@ -110,7 +110,8 @@ class IntelligenceRequestMixin:
             if run.evidence.trigger_type in {"user_request", "task_due", "answer_ready", "discussion_update"}
             else "realtime"
         )
-        run.policy.coach_enabled = self._realtime_coach_enabled()
+        # Preflight can reject stale or answer-owned evidence without reading credentials.
+        run.policy.coach_enabled = self.copilot_v2.selected_profile() is not None
         run.policy.proactive_policy = (run.evidence.preparation.proactive_suggestion_policy if run.evidence.preparation is not None
             else run.evidence.user_memory.get("preferences", {}).get("suggestion_policy", "low_frequency"))
         run.policy.coach_enabled = run.policy.coach_enabled and (run.evidence.trigger_type == "user_request" or run.policy.proactive_policy != "off")

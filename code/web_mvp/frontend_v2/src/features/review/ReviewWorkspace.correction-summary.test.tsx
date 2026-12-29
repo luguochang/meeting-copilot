@@ -35,6 +35,8 @@ describe("review correction coverage and final segment reasons", () => {
     }));
     const view = show(previous);
     const inProgress = { ...view.state, lastSeq: 42, segments: previous };
+    expect(screen.queryByText(/已校对 5/)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "会议文字" }));
     expect(screen.getByText(/已校对 5\/6 段，剩余 1 段处理中/)).toBeVisible();
     const completed = previous.map((row) => ({ ...row, correctionStatus: "no_change",
       correctionAfterText: row.normalizedText, correctionUpdatedAtMs: completedAt }));
@@ -127,7 +129,7 @@ describe("review correction coverage and final segment reasons", () => {
 
   it("shows saved text without an error when cloud correction was disabled", () => {
     show([segment(1, "failed_preserved_original", "correction_disabled_by_setting")]);
-    expect(screen.getByText("本场未开启大模型校对")).toBeVisible();
+    expect(screen.queryByText("本场未开启大模型校对")).toBeNull();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "会议文字" }));
     expect(screen.getByText("保留的识别原文 1")).toBeVisible();
@@ -141,14 +143,22 @@ describe("review correction coverage and final segment reasons", () => {
     const affected = segment(2, "failed_preserved_original", error);
     const skipped = error === "correction_disabled_by_setting";
     const view = show(skipped ? [affected] : [segment(1, "no_change"), affected], availability);
-    if (skipped) expect(screen.getByText("本场未开启大模型校对")).toBeVisible();
-    const button = screen.getByRole("button", { name: "重试 AI 校对" });
-    expect(button).toBeDisabled();
-    expect(screen.getByText(/右上角.*AI 设置/)).toBeVisible();
-    fireEvent.click(button);
+    expect(screen.queryByText("本场未开启大模型校对")).toBeNull();
+    if (availability === "disabled") {
+      expect(screen.queryByRole("button", { name: "重试 AI 校对" })).toBeNull();
+      expect(screen.queryByText(/右上角.*AI 设置/)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } else {
+      const blocked = screen.getByRole("button", { name: "重试 AI 校对" });
+      expect(blocked).toBeDisabled();
+      expect(screen.getByText(/右上角.*AI 设置/)).toBeVisible();
+      fireEvent.click(blocked);
+    }
     expect(view.retry).not.toHaveBeenCalled();
     view.rerender(<ReviewWorkspace {...view.props} state={{ ...view.state,
       diagnostics: { correction_availability: { state: "closed" } } }} />);
+    if (skipped) fireEvent.click(screen.getByRole("tab", { name: "会议文字" }));
+    const button = screen.getByRole("button", { name: skipped ? "校对会议文字" : "重试 AI 校对" });
     expect(button).toBeEnabled();
     fireEvent.click(button);
     await waitFor(() => expect(view.retry).toHaveBeenCalledTimes(1));

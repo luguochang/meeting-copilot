@@ -14,6 +14,8 @@ import threading
 import time
 from typing import Any, Mapping, Sequence
 
+from .services.copilot_settings import legacy_runtime
+from .services.pi_host_tools import COPILOT_TOOLS, TRANSCRIPT_TOOLS, host_tool_policy, transcript_tool
 from meeting_copilot_web_mvp.coach_skills import coach_skill_payload
 from meeting_copilot_web_mvp.coach_contract import (
     COACH_ROLE_CONTRACT,
@@ -217,7 +219,10 @@ class PiCoachSidecar:
         process_factory: Any = subprocess.Popen,
         evidence_registry_factory: Any = None,
     ) -> None:
-        self.command = list(command) if command is not None else default_pi_bridge_command()
+        if command is not None:
+            self.command = list(command)
+        else:
+            self.command = default_pi_bridge_command() if legacy_runtime() else None
         self.timeout_seconds = max(1.0, min(float(timeout_seconds), 60.0))
         self._process_factory = process_factory
         self._evidence_registry_factory = evidence_registry_factory
@@ -326,7 +331,13 @@ class PiCoachSidecar:
             if self._evidence_registry_factory is not None else None
         )
         payload = {**payload, "host_evidence_enabled": registry is not None}
-        documents = (payload.get("context") or {}).get("document_evidence") or []
+        context = payload.get("context") or {}
+        allowed_tools, max_calls = host_tool_policy(context)
+        on_lookup = payload.pop("_on_knowledge_lookup", None)
+        copilot = registry.copilot_tools(on_lookup) if allowed_tools is COPILOT_TOOLS and registry else None
+        if copilot:
+            payload["host_evidence_enabled"] = copilot.has_scope
+        documents = context.get("document_evidence") or []
         if documents:
             if registry is None or not hasattr(registry, "register_documents"):
                 raise PiCoachRuntimeError("Pi document registry unavailable", code="pi_invalid_request")
@@ -380,7 +391,7 @@ class PiCoachSidecar:
                     int(provider.get("decision_timeout_ms") or provider.get("timeout_ms") or self.timeout_seconds * 1_000),
                 )
                 deadline = time.monotonic() + min(
-                    self.timeout_seconds,
+                    24.0 + BRIDGE_RESPONSE_GRACE_SECONDS if copilot else self.timeout_seconds,
                     decision_timeout_ms / 1_000 + BRIDGE_RESPONSE_GRACE_SECONDS,
                 )
 
@@ -435,9 +446,7 @@ class PiCoachSidecar:
                         call_id = response.get("call_id")
                         tool_name = response.get("tool")
                         if (registry is None or call_id != f"evidence-{len(host_calls) + 1}"
-                                or call_id in host_calls or len(host_calls) >= (5 if preparation_mode else 3 if memory_mode else 6 if reconcile_mode else 4)
-                                or tool_name not in ({"search_project_documents", "read_project_state", "submit_preparation_brief"} if preparation_mode else {"propose_memory_update"} if memory_mode else {"search_project_documents", "read_project_state", "propose_project_changes"} if reconcile_mode else
-                                                     {"search_prior_evidence", "read_transcript_span", "search_project_documents", "read_project_state"})):
+                                or call_id in host_calls or len(host_calls) >= max_calls or tool_name not in allowed_tools):
                             self._stop_unlocked()
                             raise PiCoachRuntimeError("Invalid host tool request", code="pi_protocol_error")
                         host_calls.add(call_id)
@@ -462,23 +471,10 @@ class PiCoachSidecar:
                                     raise ValueError("project terminal already captured or unavailable")
                                 project_changes = registry.validate_project_changes(arguments)
                                 rows = project_changes
-                            elif tool_name == "search_prior_evidence":
-                                if set(arguments) - {"query", "max_results", "include_neighbors"}:
-                                    raise ValueError("invalid search arguments")
-                                search_kwargs = {"limit": arguments.get("max_results", 4)}
-                                # Keep compatibility with injected registries while only opting into
-                                # the expanded, explicitly requested neighborhood contract.
-                                if arguments.get("include_neighbors") is True:
-                                    search_kwargs["include_neighbors"] = True
-                                rows = registry.search(arguments.get("query"), **search_kwargs)
-                            elif tool_name == "read_transcript_span":
-                                if set(arguments) - {"segment_id", "before", "after"}:
-                                    raise ValueError("invalid span arguments")
-                                rows = registry.read_span(
-                                    arguments.get("segment_id"),
-                                    before=arguments.get("before", 1),
-                                    after=arguments.get("after", 1),
-                                )
+                            elif copilot:
+                                rows = copilot.call(tool_name, arguments)
+                            elif tool_name in TRANSCRIPT_TOOLS:
+                                rows = transcript_tool(registry, tool_name, arguments)
                             elif tool_name == "search_project_documents":
                                 if set(arguments) - {"query", "max_results"}:
                                     raise ValueError("invalid document search arguments")
@@ -489,12 +485,12 @@ class PiCoachSidecar:
                                 rows = registry.read_project_state()
                                 if not reconcile_mode and not preparation_mode and isinstance(rows, list) and len(rows) == 1:
                                     project_state = dict(rows[0])
-                            paragraphs = rows if tool_name in {"search_project_documents", "read_project_state", "propose_project_changes", "propose_memory_update", "submit_preparation_brief"} else [self._host_evidence_paragraph(row) for row in rows]
+                            paragraphs = rows if tool_name not in TRANSCRIPT_TOOLS else [self._host_evidence_paragraph(row) for row in rows]
                             reply.update(ok=True, results=paragraphs)
                             reply_text = json.dumps(reply, ensure_ascii=False, separators=(",", ":"))
                             if len(reply_text.encode("utf-8")) > 48_000:
                                 raise ValueError("host evidence exceeds byte budget")
-                            if tool_name not in {"search_project_documents", "read_project_state", "propose_project_changes", "propose_memory_update", "submit_preparation_brief"}:
+                            if tool_name in TRANSCRIPT_TOOLS:
                                 retrieved.update({row["segment_id"]: row for row in rows})
                         except Exception:
                             # Database/error text must never enter model context.
@@ -534,6 +530,8 @@ class PiCoachSidecar:
                                 raise PiCoachRuntimeError("Preparation was not captured by the host", code="pi_protocol_error")
                             registry.validate_preparation_brief(preparation_brief)
                             validated["host_preparation_brief"] = preparation_brief
+                        if copilot:
+                            copilot.bind(validated, context)
                         intervention = validated.get("intervention")
                         if registry is not None and isinstance(intervention, Mapping):
                             refs = intervention.get("document_evidence_refs") or []

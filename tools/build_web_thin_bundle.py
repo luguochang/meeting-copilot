@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools/thin_bundle"
 FRONTEND = ROOT / "code/web_mvp/frontend_v2"
 BACKEND = ROOT / "code/web_mvp/backend"
-DEFAULT_VERSION = "1.1.0"
+DEFAULT_VERSION = "1.2.0"
 THIRD_PARTY_FILES = ("FFmpeg-GPL-3.0.txt", "ONNX-Runtime-MIT.txt", "ThirdPartyNotices.txt")
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 
@@ -25,7 +25,7 @@ _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]
 def release_name(version: str) -> str:
     """Validate before using a user-supplied version in any Windows path."""
     if not _VERSION.fullmatch(version) or len(version) > 64:
-        raise ValueError("版本号应为 1.1.0 或 1.1.0-rc.1 这样的格式")
+        raise ValueError("版本号应为 1.2.0 或 1.2.0-rc.1 这样的格式")
     return f"talktrace-web-v{version}-win-x64"
 
 
@@ -188,7 +188,7 @@ def build(output: Path | None = None, version: str = DEFAULT_VERSION) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="构建并审计言迹 Windows x64 轻量网页版")
-    parser.add_argument("--version", default=DEFAULT_VERSION, help="发行版本号，如 1.1.0")
+    parser.add_argument("--version", default=DEFAULT_VERSION, help="发行版本号，如 1.2.0")
     parser.add_argument("--output-dir", type=Path, help="默认 artifacts/tmp/release-v<version>/dist")
     args = parser.parse_args(argv)
     try:

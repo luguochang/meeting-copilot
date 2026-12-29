@@ -2,9 +2,21 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class StandaloneNoteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = ""
+    body: str = ""
+    meeting_id: None = None
+    source_kind: Literal["manual"] = "manual"
+    source_message_id: None = None
+    evidence: list[Any] = Field(default_factory=list, max_length=0)
 
 
 class NotesMixin:
@@ -26,6 +38,15 @@ class NotesMixin:
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    def post_standalone_note(self, payload: StandaloneNoteInput) -> dict[str, Any]:
+        try:
+            note = self._require_v2_persistence().create_standalone_note(
+                title=payload.title, body=payload.body, now_ms=time.time_ns() // 1_000_000,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"note": note}
 
     def post_v2_note(self, meeting_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -135,6 +156,7 @@ class NotesMixin:
 
     def register_notes(self, router: APIRouter) -> None:
         router.get("/v2/notes")(self.get_v2_notes)
+        router.post("/v2/notes", status_code=201)(self.post_standalone_note)
         router.post("/v2/meetings/{meeting_id}/notes", status_code=201)(self.post_v2_note)
         router.get("/v2/notes/{note_id}")(self.get_v2_note)
         router.patch("/v2/notes/{note_id}")(self.patch_v2_note)

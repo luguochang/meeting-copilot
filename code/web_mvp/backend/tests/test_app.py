@@ -4886,6 +4886,7 @@ def test_pi_bridge_prewarm_is_best_effort_and_provider_free(monkeypatch):
             lifecycle_calls.append("shutdown")
 
     monkeypatch.setattr(app_module, "PiCoachSidecar", FakePiSidecar)
+    monkeypatch.setenv("MEETING_COPILOT_COACH_RUNTIME", "pi_legacy")
     monkeypatch.setenv("MEETING_COPILOT_PI_BRIDGE_PREWARM", "1")
     monkeypatch.setenv("LLM_GATEWAY_BASE_URL", "https://gateway.example.test")
     monkeypatch.setenv("LLM_GATEWAY_API_KEY", "provider-test-key")

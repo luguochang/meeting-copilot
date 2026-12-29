@@ -34,7 +34,9 @@ export function RecordingImportRow({ api, installLabel }: Props) {
     : checks?.wav.state === "unavailable" ? "未就绪" : "状态未知");
   const hint = installLabel ? "实时转写和导入录音共用同一个轻量模型。"
     : pending ? "正在检查本机音频解码能力…"
-      : wav && mp3 ? "支持 WAV、MP3、M4A 等录音，音频始终保留在本机。"
+      : wav && mp3 ? "支持 WAV、MP3、M4A 等录音，音频保留在本机。"
+        : wav && checks?.mp3.state === "unavailable" && /ffmpeg/i.test(checks.mp3.message)
+          ? "导入 MP3 或 M4A 需要 FFmpeg，也可以先转成 WAV。"
         : (wav ? checks?.mp3 : checks?.wav)?.message || "无法确认导入状态，请刷新页面。";
   return <article aria-label="导入录音转写">
     {pending ? <LoaderCircle className="spin" size={20} aria-hidden />

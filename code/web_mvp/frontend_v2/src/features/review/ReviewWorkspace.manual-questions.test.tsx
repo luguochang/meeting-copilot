@@ -76,3 +76,9 @@ it("retries a failed manual history read without reporting an empty meeting", as
   fireEvent.click(screen.getByRole("button", { name: "重试读取手动问答" }));
   await waitFor(() => expect(screen.getByText("本场会议没有手动问答记录。")).toBeVisible());
 });
+
+it("blocks Markdown images and scripts in saved replies", async () => {
+  const content = "**已答复** ![x](https://example.com/a.png) <script>unsafe()</script>";
+  openReview({ getAskThreads: vi.fn().mockResolvedValue([{ ...thread, messages: [{ ...messages[1], content }] }]) });
+  expect((await screen.findByText("已答复")).closest("article")?.querySelector("img, script")).toBeNull();
+});

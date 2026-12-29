@@ -8,10 +8,9 @@ from pydantic import ValidationError
 
 from meeting_copilot_web_mvp import llm_service, provider_config_runtime
 from meeting_copilot_web_mvp.degradation_controller import get_degradation_controller
-from meeting_copilot_web_mvp.pi_coach_runtime import configured_coach_runtime
 
 from ..schemas.settings import DesktopProviderConfigRequest, FeatureSwitchPatch, SettingsPayload
-from ..services.runtime_policy import _coach_enabled_by_environment
+from ..services.copilot_settings import coach_available, coach_requested
 
 
 class SettingsMixin:
@@ -92,15 +91,18 @@ class SettingsMixin:
         return self._current_settings()
 
     def get_pi_coach_settings(self) -> dict[str, bool]:
-        available = configured_coach_runtime() == "pi" and _coach_enabled_by_environment()
-        return {"available": available, "enabled": available and self._realtime_coach_enabled()}
+        available = coach_available()
+        return {"available": available, "enabled": available and coach_requested(self)}
 
     def patch_pi_coach_settings(self, payload: FeatureSwitchPatch) -> dict[str, bool]:
+        self._set_realtime_coach_enabled(payload.enabled)
+        return self.get_pi_coach_settings()
+
+    def _set_realtime_coach_enabled(self, enabled: bool) -> None:
         with self.settings_write_lock:
             settings = self._current_settings()
-            settings["suggestions"]["pi_coach_enabled"] = payload.enabled
+            settings["suggestions"]["pi_coach_enabled"] = enabled
             self.settings_usage_repo.replace_settings(settings)
-        return self.get_pi_coach_settings()
 
     def get_llm_correction_settings(self) -> dict[str, bool]:
         return {"enabled": self._current_settings()["asr"]["l2_correction_enabled"]}

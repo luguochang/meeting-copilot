@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Expand, ZoomIn, ZoomOut } from 'lucide-react'
 import { Icon } from './Icon'
 import { PreviewTabs } from './PreviewTabs'
@@ -7,33 +7,33 @@ import '../styles/product-preview.css'
 const views = [
   {
     id: 'home', label: '工作台', icon: 'home',
-    image: '/product/talktrace-v1.1-home.webp',
-    alt: '会议记录首页，按新版本发布项目筛选出两场会议',
-    caption: '按项目筛选历史会议，查看每场会议的转写和复盘状态。',
+    image: '/product/talktrace-v1.2-home.webp',
+    alt: '会议记录首页，可开始新会议、导入录音和打开历史记录',
+    caption: '从首页发起会议或导入录音，按项目找回历史记录。',
   },
   {
-    id: 'live', label: '会中转写', icon: 'audio-lines',
-    image: '/product/talktrace-v1.1-live.webp',
-    alt: '会中左侧按时间显示会议文字，右侧询问 AI 并展开灰度发布验收清单的原文引用',
-    caption: '左侧实时转写，右侧「询问 AI」。点开资料原文或摘要，核对答案的来源。',
+    id: 'live', label: '实时副驾', icon: 'audio-lines',
+    image: '/product/talktrace-v1.2-live.webp',
+    alt: '麦克风与会议声音双路收音，左侧实时转写，右侧副驾分点回答技术问题',
+    caption: '同时记录双方发言。遇到难题，实时副驾边生成边展示解答。',
+  },
+  {
+    id: 'explain', label: '划词解释', icon: 'question',
+    image: '/product/talktrace-v1.2-explain.webp',
+    alt: '从左侧会议文字选择片段，在右侧询问 AI 中查看解释并追问',
+    caption: '选中没听懂的术语，在「询问 AI」里结合上下文看解释、继续追问。',
   },
   {
     id: 'review', label: '会后复盘', icon: 'list-checks',
-    image: '/product/talktrace-v1.1-review.webp',
-    alt: '复盘页显示发布决定、负责人和复核时间，顶部可以归档到项目和导出',
-    caption: '核对纪要与分工，保存人工终稿，再从复盘页顶部归档到项目。',
+    image: '/product/talktrace-v1.2-review.webp',
+    alt: '复盘页显示会议纪要，提供待办、会中建议与问答、会议文字和录音入口',
+    caption: '会后核对纪要和分工，打开「会中建议与问答」重看副驾卡片。',
   },
   {
     id: 'library', label: '资料库', icon: 'file-search',
-    image: '/product/talktrace-v1.1-library.webp',
-    alt: '资料库同时显示项目、验收清单、摘要、关键词和当前确认版本',
-    caption: '从资料摘要定位原文，打开关联会议，回顾当时的决策与待办。',
-  },
-  {
-    id: 'capabilities', label: '离线能力', icon: 'download',
-    image: '/product/talktrace-v1.1-capabilities.webp',
-    alt: 'X-ASR 960ms INT8 已就绪，实时转写和导入录音共用轻量语音模型',
-    caption: '下载约 128 MB 或导入本地模型包，免重启启用实时转写和录音导入。',
+    image: '/product/talktrace-v1.2-library.webp',
+    alt: '项目资料库展示笔记内容，以及关联会议和决策与待办页签',
+    caption: '把笔记加入项目资料，查看关联会议和待办，直接为这个项目开下一场会。',
   },
 ] as const
 
@@ -45,7 +45,7 @@ export function ProductArtwork({ mode, compact }: ArtworkProps) {
   const view = views.find((item) => item.id === mode)!
   return (
     <img className="product-artwork" src={view.image} alt={view.alt} width={1600} height={900}
-      fetchPriority={compact ? 'high' : 'auto'} />
+      loading={compact ? 'eager' : 'lazy'} decoding="async" fetchPriority={compact ? 'high' : 'auto'} />
   )
 }
 
@@ -54,15 +54,25 @@ export function ProductPreview() {
   const [zoom, setZoom] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const current = views[index]
+  const section = useRef<HTMLElement>(null)
+  const [near, setNear] = useState(() => !('IntersectionObserver' in window))
+  useEffect(() => {
+    if (near || !section.current) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setNear(true)
+    }, { rootMargin: '300px' })
+    observer.observe(section.current)
+    return () => observer.disconnect()
+  }, [near])
 
   return (
-    <section className="product-preview section" id="product-preview" aria-labelledby="preview-title">
+    <section ref={section} data-reveal className="product-preview section" id="product-preview" aria-labelledby="preview-title">
       <div className="container" id="product">
         <div className="section-heading section-heading--center">
-          <h2 id="preview-title">看看言迹怎么用</h2>
-          <p>公开演示数据，AI 回答与纪要为示例。</p>
+          <h2 id="preview-title">从会议现场，到项目资料库</h2>
+          <p>点击图片放大查看。会议内容和 AI 回答均为示例。</p>
         </div>
-        <PreviewTabs name="preview" label="产品视图" className="preview-switcher"
+        <PreviewTabs name="preview" label="产品视图" className="segmented preview-switcher"
           items={tabs} active={index} onSelect={setIndex} />
         <div className="preview-frame" id="preview-panel" role="tabpanel" aria-labelledby={`preview-tab-${current.id}`}>
           <button type="button" className="preview-open" aria-label={`放大查看${current.label}`} aria-haspopup="dialog"
@@ -75,7 +85,7 @@ export function ProductPreview() {
               <strong>言迹 · {current.label}</strong>
               <Expand size={16} />
             </span>
-            <ProductArtwork mode={current.id} />
+            {near && <ProductArtwork key={current.id} mode={current.id} />}
           </button>
         </div>
         <p className="preview-caption" aria-live="polite">{current.caption}</p>
@@ -92,7 +102,7 @@ export function ProductPreview() {
             </button>
           </div>
           <div key={current.id} className={zoom ? 'preview-image is-zoomed' : 'preview-image'} tabIndex={0}>
-            <ProductArtwork mode={current.id} />
+            {near && <ProductArtwork mode={current.id} />}
           </div>
         </dialog>
       </div>

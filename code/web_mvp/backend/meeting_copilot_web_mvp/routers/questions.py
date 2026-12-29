@@ -31,4 +31,6 @@ class QuestionsMixin:
         router.get("/v2/meetings/{meeting_id}/ask/threads")(self.get_v2_ask_threads)
         router.patch("/v2/meetings/{meeting_id}/ask/messages/{message_id}")(self.patch_v2_ask_message)
         router.post("/v2/meetings/{meeting_id}/coach/request", status_code=202)(self.request_v2_realtime_coach)
+        router.post("/v2/meetings/{meeting_id}/coach/requests", status_code=202)(self.request_copilot_help)
+        router.patch("/v2/meetings/{meeting_id}/coach/automatic")(self.patch_copilot_automatic)
         router.post("/v2/meetings/{meeting_id}/ask/stream")(self.stream_v2_ask_ai)

@@ -30,7 +30,7 @@ class DueCoachRefreshMixin:
             return 0
         if self.v2_persistence.semantic_projection_mode != "llm_first":
             return 0
-        if not self._realtime_coach_enabled():
+        if self.copilot_v2.running or not self._realtime_coach_enabled():
             return 0
         try:
             provider_configured = llm_service.LlmConfig.from_env() is not None

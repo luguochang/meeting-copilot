@@ -50,20 +50,28 @@ it("accepts only ready as installed, updates on focus and automatically collapse
   await waitFor(() => expect(document.querySelectorAll(".step-index.is-complete")).toHaveLength(2));
 });
 
-it("opens the sidebar guide, reads all five topics and closes with Escape", async () => {
+it("opens all four v1.2 guide topics and closes with Escape", async () => {
   const user = userEvent.setup();
   render(<ProductNavigation active="meetings" />);
   await user.click(screen.getByRole("button", { name: "使用指引" }));
   const dialog = within(screen.getByRole("dialog", { name: "使用指引" }));
+  const contents = within(dialog.getByRole("navigation", { name: "指引目录" }));
+  expect(contents.getAllByRole("button")).toHaveLength(4);
+  expect(contents.getByText("快速开始")).toHaveAttribute("aria-pressed", "true");
   expect(dialog.getByText(/导入本地模型包/)).toBeVisible();
-  await user.click(dialog.getByText("录音与线上会议收音"));
-  expect(dialog.getByText(/戴耳机/)).toBeVisible();
-  await user.click(dialog.getByText("AI 配置与费用"));
   expect(dialog.getByText("deepseek-flash")).toBeVisible();
   expect(dialog.getByText(/Responses/)).toBeVisible();
-  await user.click(dialog.getByText("资料库 3 步闭环"));
+  expect(dialog.getByText(/保存配置.*测试连接/)).toBeVisible();
+  await user.click(contents.getByText("麦克风与双路收音"));
+  expect(dialog.getByText(/戴耳机/)).toBeVisible();
+  expect(dialog.getByText(/麦克风 \+ 会议声音/)).toBeVisible();
+  expect(dialog.getByText(/腾讯会议.*Zoom/)).toBeVisible();
+  await user.click(contents.getByText("实时副驾与划词解释"));
+  expect(dialog.getByText(/会中建议与问答/)).toBeVisible();
+  expect(dialog.getByText(/划选/)).toBeVisible();
+  await user.click(contents.getByText("笔记与项目资料闭环"));
   expect(dialog.getByText(/归档到项目/)).toBeVisible();
-  await user.click(dialog.getByText("隐私、备份与反馈"));
+  expect(dialog.getByText(/为此项目开始会议/)).toBeVisible();
   expect(dialog.getByRole("link")).toHaveAttribute("href", "https://github.com/luguochang/meeting-copilot/issues");
   expect(dialog.getByText(/导出脱敏诊断包/)).toBeVisible();
   await user.keyboard("{Escape}");

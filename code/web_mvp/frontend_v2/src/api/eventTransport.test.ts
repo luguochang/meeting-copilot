@@ -163,7 +163,41 @@ describe("SseEventTransport", () => {
     expect(events).toHaveBeenCalledWith([
       expect.objectContaining({ seq: 12, type: "meeting.intelligence.applied" }),
     ]);
+    FakeEventSource.instances[0].emit("copilot_v2.status", {
+      ...suggestionEvent(13), type: "copilot_v2.status", payload: { status: "quiet", quiet_reason: "寒暄" },
+    });
+    expect(events).toHaveBeenLastCalledWith([
+      expect.objectContaining({ seq: 13, type: "copilot_v2.status", payload: { status: "quiet", quiet_reason: "寒暄" } }),
+    ]);
     stop();
+  });
+
+  it("routes unsequenced deltas without a durable cursor change or a snapshot request", async () => {
+    vi.useFakeTimers();
+    const onEvents = vi.fn();
+    const onCopilotDelta = vi.fn();
+    const stop = new SseEventTransport().subscribe({
+      meetingId: "meeting-1", afterSeq: 8, signal: new AbortController().signal,
+      onCopilotDelta, onEvents, onConnection: vi.fn(),
+    });
+    try {
+      const source = FakeEventSource.instances[0];
+      const type = "copilot_v2.delta";
+      const frame = { meeting_id: "meeting-1", type, payload: { kind: "deep_answer", job_id: "work", delta: " 答案\n" } };
+      source.emit(type, frame);
+      source.emit(type, { ...frame, meeting_id: "other" });
+      source.emit(type, { ...frame, payload: {} });
+      source.fail();
+      source.emit(type, frame);
+      expect(onCopilotDelta).toHaveBeenCalledTimes(1);
+      expect(onCopilotDelta).toHaveBeenCalledWith(expect.objectContaining({ jobId: "work", body: " 答案\n" }));
+      expect(onEvents).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(new URL(FakeEventSource.instances[1].url).searchParams.get("after_seq")).toBe("8");
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 
   it("reconnects with the latest consumed sequence and deduplicates replay", async () => {

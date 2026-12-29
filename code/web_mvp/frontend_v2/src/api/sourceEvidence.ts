@@ -1,5 +1,5 @@
 import type { AskAiEvidence, DocumentSourceEvidence, TranscriptSourceEvidence } from "../domain/events";
-import { ContractError } from "./schema";
+import { ContractError } from "./schemas/common";
 
 export function isTranscriptEvidence(value: AskAiEvidence): value is TranscriptSourceEvidence {
   return value.sourceType === undefined || value.sourceType === "transcript";

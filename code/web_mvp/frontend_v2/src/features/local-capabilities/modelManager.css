@@ -1,0 +1,29 @@
+.model-card .model-path {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+.model-card .model-edition {
+  font-size: 12px;
+  color: var(--tt-ink-muted);
+}
+
+.model-card .model-enabled {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--tt-success);
+  font-weight: 550;
+}
+
+.model-card-content:has(.model-enabled) > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}

@@ -27,14 +27,14 @@ VITE_DEMO_URL=/#product-preview
 
 `VITE_*` 会进入浏览器可见的 JavaScript，只能填写公开 URL，不能填写 API Key、数据库口令或其他密钥。
 
-发布清单在 `public/releases/latest.json`。下载区会核对公开状态、平台、版本和校验链接。站头、首屏及文档直链来自 `src/content/site.ts`，发版时须与清单一致。Windows v1.1.0 便携 ZIP 约 74 MB，语音模型约 128 MB，单独安装。官网构建不包含便携包或模型。上线前应先在 GitHub Release 上传 ZIP 和同名 `.sha256`，再验证正式链接。
+发布清单 `public/latest.json` 与兼容路径 `public/releases/latest.json` 内容一致。下载区会核对公开状态、平台、版本、大小、摘要格式和校验链接。站头、首屏及文档直链由 `src/content/site.ts` 依据 `package.json` 版本生成。Windows v1.2.0 便携 ZIP 约 74 MiB，语音模型约 128 MB，单独安装。官网构建不包含便携包或模型。上线前应先在 GitHub Release 上传 ZIP 和同名 `.sha256`，再验证正式链接。
 
 ## 内容位置
 
 - 产品文案：`src/content/site.ts`
 - 更新日志：`src/content/changelog.ts`
 - 产品截图：`public/product/`
-- 发布清单：`public/releases/latest.json`
+- 发布清单：`public/latest.json` 和 `public/releases/latest.json`
 - 品牌资源：`public/brand/`
 
 部署说明见 [DEPLOYMENT.md](DEPLOYMENT.md)。

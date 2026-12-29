@@ -2,32 +2,56 @@ import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import type { MeetingApi } from "../../api/client";
 import type { KnowledgeApi } from "../../api/knowledge";
-import type { AskAiThread, DocumentSourceEvidence } from "../../domain/events";
+import type { CopilotCard } from "../../domain/copilotV2";
+import { CopilotV2Card } from "../live-meeting/CopilotV2Card";
+import type { AskAiThread, DocumentSourceEvidence, MeetingNote } from "../../domain/events";
 import { SourceEvidenceList } from "../knowledge-library/SourceEvidenceList";
 import { SaveAskNoteButton } from "../notes/SaveAskNoteButton";
 
 interface ReviewAskHistoryProps {
   api: Pick<MeetingApi, "getAskThreads" | "listNotes" | "createNote">;
   meetingId: string;
+  cards?: CopilotCard[];
   knowledgeApi?: KnowledgeApi;
   onEvidence(segmentId: string): void;
   onKnowledgeSource?(source: DocumentSourceEvidence, meetingId?: string): void;
 }
 
-export function ReviewAskHistory({ api, meetingId, knowledgeApi, onEvidence, onKnowledgeSource }: ReviewAskHistoryProps) {
-  const [threads, setThreads] = useState<AskAiThread[] | null>(null);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const [savedNotes, setSavedNotes] = useState<Set<string>>(new Set());
+export function ReviewAskHistory(props: ReviewAskHistoryProps) {
+  const { api, meetingId, cards = [], onEvidence } = props;
+  const [notes, setNotes] = useState<MeetingNote[]>([]);
 
   useEffect(() => {
     if (!api.listNotes) return;
     const controller = new AbortController();
     void api.listNotes({ meetingId, status: "all" }, controller.signal).then((notes) => {
-      if (!controller.signal.aborted) setSavedNotes(new Set(notes.flatMap((note) => note.sourceMessageId ? [note.sourceMessageId] : [])));
+      if (!controller.signal.aborted) setNotes((current) => {
+        const byId = new Map(current.map((note) => [note.noteId, note]));
+        for (const note of notes) byId.set(note.noteId, note);
+        return [...byId.values()];
+      });
     }).catch(() => undefined);
     return () => controller.abort();
   }, [api, meetingId]);
+
+  return <>
+    {cards.length > 0 && <section className="review-copilot-history" aria-label="实时副驾">
+      <h2>实时副驾 <small>{cards.length} 条</small></h2>
+      {cards.map((card) => (
+        <CopilotV2Card key={card.id} card={card} api={api} meetingId={meetingId} notes={notes}
+          onEvidence={onEvidence} onSaved={(note) => setNotes((current) => [...current, note])} />
+      ))}
+    </section>}
+    {api.getAskThreads && <ManualQuestions {...props} notes={notes} />}
+  </>;
+}
+
+function ManualQuestions({ api, meetingId, knowledgeApi, onEvidence, onKnowledgeSource, notes }:
+  ReviewAskHistoryProps & { notes: MeetingNote[] }) {
+  const [threads, setThreads] = useState<AskAiThread[] | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const savedNotes = new Set(notes.flatMap((note) => note.sourceMessageId ? [note.sourceMessageId] : []));
 
   useEffect(() => {
     if (!api.getAskThreads) return;
@@ -60,7 +84,7 @@ export function ReviewAskHistory({ api, meetingId, knowledgeApi, onEvidence, onK
             return (
               <article key={message.messageId} className={`ask-ai-message ask-ai-message--${message.role}`}>
                 <span>{message.role === "user" ? "你" : "AI"}</span>
-                <div><ReactMarkdown>{message.content}</ReactMarkdown></div>
+                <div><ReactMarkdown skipHtml disallowedElements={["img"]} unwrapDisallowed>{message.content}</ReactMarkdown></div>
                 {message.role === "assistant" && (
                   <>
                     {message.status !== "completed" && <p>本次回答未完成。</p>}

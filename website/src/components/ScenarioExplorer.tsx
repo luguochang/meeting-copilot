@@ -1,45 +1,35 @@
 import { useState } from 'react'
+import { MessageCircle, Quote } from 'lucide-react'
 import { scenarios } from '../content/site'
-import { Icon } from './Icon'
 import { PreviewTabs } from './PreviewTabs'
 
 export function ScenarioExplorer() {
   const [index, setIndex] = useState(0)
-  const scenario = scenarios[index]
-
+  const example = scenarios[index]
   return (
-    <div className="scenario-explorer">
-      <PreviewTabs name="scenario" className="scenario-tabs" label="会议场景"
-        items={scenarios} active={index} onSelect={setIndex} />
-      <div className="scenario-panel" id="scenario-panel" role="tabpanel" tabIndex={0}
-        aria-labelledby={`scenario-tab-${scenario.id}`}>
-        <div className="scenario-panel__copy">
-          <h3>{scenario.title}</h3>
-          <p>{scenario.description}</p>
-          <ul>
-            {scenario.steps.map((step) => (
-              <li key={step}><Icon name="circle-check" size={17} />{step}</li>
-            ))}
-          </ul>
+    <section className="section stories" id="scenarios" aria-labelledby="scenario-title" data-reveal>
+      <div className="container">
+        <div className="story-intro">
+          <h2 id="scenario-title">想核对细节，就回到原话</h2>
+          <PreviewTabs name="scenario" className="segmented scenario-tabs" label="使用场景"
+            items={scenarios} active={index} onSelect={setIndex} />
         </div>
-        <div className="scenario-evidence" key={scenario.id}>
-          <div className="scenario-evidence__top">
-            <span><Icon name="message-square-more" size={17} /> 询问 AI</span>
-            <div className="mini-wave" aria-hidden="true">
-              {Array.from({ length: 18 }, (_, i) => <i key={i} />)}
-            </div>
-            <span>对话示例</span>
+        <div key={example.id} className="story-panel fade-in" id="scenario-panel" role="tabpanel" tabIndex={0}
+          aria-labelledby={'scenario-tab-' + example.id}>
+          <div>
+            <h3>{example.title}</h3>
+            <p>{example.description}</p>
           </div>
-          <div className="scenario-evidence__question">
-            <span>回答</span>
-            <strong>{scenario.answer}</strong>
+          <div className="example">
+            <strong><MessageCircle size={16} />AI 回答示例</strong>
+            <p>{example.answer}</p>
+            <details open>
+              <summary>{example.source}</summary>
+              <blockquote><Quote size={16} />{example.evidence}</blockquote>
+            </details>
           </div>
-          <details className="scenario-evidence__source" open>
-            <summary><Icon name="scan-search" size={17} />{scenario.source}</summary>
-            <p>{scenario.evidence}</p>
-          </details>
         </div>
       </div>
-    </div>
+    </section>
   )
 }

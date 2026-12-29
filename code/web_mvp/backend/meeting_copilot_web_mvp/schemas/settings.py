@@ -16,7 +16,7 @@ class SuggestionSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
-    pi_coach_enabled: bool = False
+    pi_coach_enabled: bool = True
     window_seconds: int = Field(default=20, ge=1, le=3_600)
     cooldown_minutes: int = Field(default=5, ge=0, le=1_440)
     confidence_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
@@ -76,6 +76,8 @@ class DesktopProviderConfigRequest(BaseModel):
 
 class WebProviderConfigRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    realtime_coach_enabled: bool | None = Field(default=None, strict=True)
 
     base_url: str = Field(min_length=8, max_length=2_048)
     api_key: SecretStr | None = None

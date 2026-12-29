@@ -5,6 +5,7 @@ import asyncio
 from typing import Any, Mapping
 import uuid
 
+from .repositories.attachment_jobs import ENABLE_ON_IMPORT
 from .document_import import DocumentExtraction
 from .knowledge_jobs import JOB_LEASE_MS, KnowledgeJobRunner
 from .knowledge_repository import KnowledgeConflict, KnowledgeScopeError
@@ -84,6 +85,28 @@ class MeetingMaterialJobQueue:
                                           "lease_token=NULL,lease_until_ms=NULL,updated_at_ms=? WHERE id=? AND status='running' AND lease_token=?",
                                           (_now(), job["id"], job["lease_token"]))
 
+    def _activate_initial_import(self, job, attachment, result, version):
+        # Only server-issued opt-in jobs survive a restart with this prefix.
+        # Never replace a user's revision, disabled source, or selected range.
+        if (not job["id"].startswith(ENABLE_ON_IMPORT) or attachment["latest_version_id"]
+                or result.status != "extracted" or result.error_code or not version
+                or {"pdf_partial_ocr_required", "docx_complex_tables_review_required"}.intersection(result.warnings or ())):
+            return
+        repo = self.repository
+        current = repo.get_attachment(job["set_id"], attachment["id"])
+        if current["latest_version_id"] != version["id"]:
+            return
+        if _set(repo._conn, job["set_id"])["state"] == "draft":
+            # Extraction completes the accepted upload. The draft's binding
+            # revision must stay valid even if the preflight drawer is closed.
+            repo._conn.execute(
+                "UPDATE meeting_attachments SET enabled=1,active_version_id=? WHERE id=?",
+                (version["id"], attachment["id"]),
+            )
+        else:
+            repo.usage(job["set_id"], attachment["id"], enabled=True,
+                       version_id=version["id"], expected_revision=current["revision"])
+
     def finish(self, job: Mapping[str, Any], result: DocumentExtraction) -> bool:
         with self.repository._write():
             current = self._get(job["id"])
@@ -98,6 +121,7 @@ class MeetingMaterialJobQueue:
                 elif result.content:
                     version = self.repository.add_version(job["set_id"], attachment["id"], result.content, spans=result.spans,
                                                           origin="extracted", structure=result.structure, warnings=result.warnings)
+                    self._activate_initial_import(current, attachment, result, version)
                 if result.error_code != "input_superseded" and attachment["status"] != "deleted":
                     self.repository._conn.execute("UPDATE meeting_attachments SET import_status=?,error_code=?,updated_at_ms=? WHERE id=?",
                                                   (result.status, result.error_code, _now(), attachment["id"]))

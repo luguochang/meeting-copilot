@@ -1,0 +1,116 @@
+.product-app--knowledge .knowledge-shell .library-project-tree .library-tools-toggle {
+  display: inline-flex;
+  justify-content: center;
+  min-height: 32px;
+  margin-bottom: 8px;
+  color: var(--tt-ink-secondary);
+}
+
+.library-management {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-block: 1px solid var(--tt-line);
+}
+
+.knowledge-layout .library-project-tree .library-start {
+  width: 100%;
+  margin: 0 0 10px;
+  justify-content: center;
+}
+
+.product-app--knowledge .knowledge-layout .library-project-tree > .library-tools-toggle[aria-expanded="false"] ~ * {
+  display: flex;
+}
+
+.product-app--knowledge .knowledge-layout .library-project-tree > .library-tools-toggle ~ .knowledge-tree-heading {
+  justify-content: space-between;
+}
+
+.product-app--knowledge .knowledge-layout .library-project-tree > .knowledge-folder {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.product-app--knowledge .knowledge-layout .library-project-tree .knowledge-check {
+  margin: 0;
+}
+
+.product-app--knowledge .knowledge-layout .library-meetings > header {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.project-workspace .library-pending {
+  margin-block: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f1f7ff;
+}
+
+.library-pending > article {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-top: 6px;
+}
+
+.library-pending > article + article {
+  border-top: 1px solid var(--tt-line);
+  margin-top: 8px;
+}
+
+.library-pending > article > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.library-pending summary {
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.project-workspace .library-pending p,
+.project-workspace .library-pending .knowledge-actions {
+  margin: 0;
+}
+
+.project-workspace :is(.library-pending, .library-decisions) h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.library-decisions {
+  padding-top: 18px;
+  margin-top: 14px;
+  border-top: 1px solid var(--tt-line);
+}
+
+/* Keep the version selector and Save in reach on compact laptop screens. */
+.knowledge-layout .knowledge-editor-heading > div {
+  flex-basis: 146px;
+}
+
+.knowledge-layout .knowledge-editor > .library-summary {
+  margin-block: 0 8px;
+  padding: 10px 12px;
+  gap: 6px;
+}
+
+.knowledge-layout .knowledge-editor .knowledge-version-select {
+  margin-block: 8px;
+}
+
+.project-workspace .knowledge-actions.project-item-filter {
+  align-items: end;
+}
+
+.library-decisions .project-item > p {
+  margin-block: 7px;
+}

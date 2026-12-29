@@ -7,6 +7,7 @@ from typing import Any
 
 from .knowledge_repository import KnowledgeConflict, KnowledgeRepository, KnowledgeScopeError, _now, content_spans
 from .review_export import review_library_content
+from .services.knowledge_summary import schedule_summary
 from .source_library_provenance import source_snapshot
 
 
@@ -37,10 +38,25 @@ class SourceLibraryImporter:
 
     def import_note(self, note_id: str, project_id: str, *, expected_source_version: int,
                     folder_id: str | None = None, expected_document_revision: int | None = None,
-                    now_ms: int | None = None) -> dict[str, Any]:
-        with self.repository._write():
-            return self._import("note", note_id, project_id, expected_source_version,
-                                folder_id, expected_document_revision, _now(now_ms))
+                    now_ms: int | None = None, auto_confirm: bool = False) -> dict[str, Any]:
+        library = self.repository
+        with library._write():
+            result = self._import("note", note_id, project_id, expected_source_version,
+                                  folder_id, expected_document_revision, _now(now_ms))
+            if not auto_confirm:
+                return result
+            document, version = result["document"], result["version"]
+            doc_id = document["id"]
+            if result["already_imported"]:
+                # Never reactivate an older source over a user's saved revision.
+                latest = library.list_versions(doc_id, limit=1)["items"][0]
+                if document["active_version_id"] or latest["id"] != version["id"]:
+                    return result
+                library._expected(document, expected_document_revision)
+            library.confirm_version(doc_id, version["id"], expected_revision=document["revision"], now_ms=now_ms)
+            result.update(document=library.get_document(doc_id), version=library.get_version(doc_id, version["id"]))
+        schedule_summary(library, version["id"])
+        return result
 
     def _import(self, kind: str, source_id: str, project_id: str, expected_source_version: int,
                 folder_id: str | None, expected_document_revision: int | None, now_ms: int) -> dict[str, Any]:

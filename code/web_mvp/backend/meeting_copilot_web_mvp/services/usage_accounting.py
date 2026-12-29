@@ -8,9 +8,9 @@ from typing import Any
 
 from meeting_copilot_web_mvp import auto_suggestion_orchestrator, llm_service
 from meeting_copilot_web_mvp.degradation_controller import get_degradation_controller
-from meeting_copilot_web_mvp.pi_coach_runtime import configured_coach_runtime
 
 from ..schemas.settings import SettingsPayload
+from .copilot_settings import coach_available, coach_requested, legacy_runtime
 from .runtime_policy import _coach_enabled_by_environment
 
 
@@ -19,9 +19,11 @@ class UsageAccountingMixin:
         return SettingsPayload.model_validate(self.settings_usage_repo.get_settings()).model_dump(mode="json")
 
     def _realtime_coach_enabled(self) -> bool:
-        return _coach_enabled_by_environment() and (
-            configured_coach_runtime() != "pi" or self._current_settings()["suggestions"]["pi_coach_enabled"]
-        )
+        # The original Pi lanes also project saved decisions and support
+        # injected local providers. Their policy is independent of connectivity.
+        if legacy_runtime():
+            return _coach_enabled_by_environment() and coach_requested(self)
+        return coach_available() and coach_requested(self)
 
     def _current_auto_suggestion_runtime_policy(self) -> dict[str, Any]:
         return auto_suggestion_orchestrator.build_runtime_policy(

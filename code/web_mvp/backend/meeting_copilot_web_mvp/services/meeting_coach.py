@@ -9,9 +9,9 @@ from fastapi import HTTPException, Request
 
 from meeting_copilot_web_mvp import llm_service
 from meeting_copilot_web_mvp.knowledge_context import retrieve_meeting_knowledge
-from meeting_copilot_web_mvp.pi_coach_runtime import configured_coach_runtime
 
 from .export_download import _v2_complete_transcript
+from .pi_copilot_v2 import SHORTCUTS
 
 
 class MeetingCoachMixin:
@@ -110,6 +110,52 @@ class MeetingCoachMixin:
             selected = segments
         return selected
 
+    @staticmethod
+    def _coach_idempotency_key(meeting_id, request):
+        key = request.headers.get("idempotency-key", "").strip() or f"generated:{uuid.uuid4().hex}"
+        return f"api.coach.request:{meeting_id}:{key}"
+
+    def _require_copilot(self):
+        if not self.copilot_v2.enabled:
+            raise HTTPException(409, detail={
+                "error": "pi_coach_disabled", "message": "请先在 AI 设置中配置远程模型并开启实时副驾。",
+            })
+
+    async def request_copilot_help(self, meeting_id: str, payload: dict[str, Any], request: Request):
+        text = payload.get("request", payload.get("user_request"))
+        if not isinstance(text, str) or not text.strip() or len(text) > 500:
+            raise HTTPException(422, detail="请输入 1 至 500 字的副驾请求。")
+        self._require_copilot()
+        key = self._coach_idempotency_key(meeting_id, request)
+        return await self.copilot_v2.manual(meeting_id, text.strip(), key)
+
+    def patch_copilot_automatic(self, meeting_id: str, payload: dict[str, Any]):
+        automatic = payload.get("automatic")
+        if not isinstance(automatic, bool):
+            raise HTTPException(422, detail="automatic must be boolean")
+        self._require_copilot()
+        store = self._require_meeting_preparation_store()
+        with self.live_profile_guard:
+            try:
+                meeting = self._require_v2_persistence().get_meeting(meeting_id)
+            except KeyError:
+                raise HTTPException(404, detail="meeting not found") from None
+            if meeting["state"] != "live":
+                raise HTTPException(409, detail="meeting is not live")
+            current = store.get(meeting_id)
+            if automatic != self.copilot_v2.automatic_enabled(meeting_id):
+                # A PATCH must not erase recording consent, the input device or locked ASR settings.
+                fields = current.to_dict() if current else {
+                    "meeting_id": meeting_id,
+                    "correction_mode": self._meeting_correction_mode(meeting_id),
+                    "live_analysis_profile": self._live_analysis_profile(meeting_id),
+                }
+                fields.pop("version", None)
+                fields["proactive_suggestion_policy"] = "low_frequency" if automatic else "off"
+                fields["updated_at_ms"] = time.time_ns() // 1_000_000
+                store.save(**fields)
+        return {"meeting_id": meeting_id, "automatic": automatic}
+
     async def request_v2_realtime_coach(
         self,
         meeting_id: str,
@@ -118,19 +164,18 @@ class MeetingCoachMixin:
     ) -> dict[str, Any]:
         """Queue an explicit Pi coach request against the current live evidence."""
 
-        if configured_coach_runtime() == "pi" and not self._realtime_coach_enabled():
+        if not self._realtime_coach_enabled():
             raise HTTPException(
                 status_code=409,
                 detail={"error": "pi_coach_disabled", "message": "Pi 教练已关闭，可在 AI 设置中开启。"},
             )
         user_request, intent, answer_id = self._parse_coach_request(payload)
-        request_key = str(request.headers.get("idempotency-key") or "").strip()
-        if not request_key:
-            request_key = f"generated:{uuid.uuid4().hex}"
-        idempotency_key = f"api.coach.request:{meeting_id}:{request_key}"
+        idempotency_key = self._coach_idempotency_key(meeting_id, request)
         topic_id, expected_basis_revision, selected_segment_ids = self._parse_coach_evidence_selection(
             payload,
         )
+        if self.copilot_v2.enabled and user_request in SHORTCUTS:
+            return await self.copilot_v2.manual(meeting_id, user_request, idempotency_key)
         try:
             config = llm_service.LlmConfig.from_env()
         except (TypeError, ValueError):

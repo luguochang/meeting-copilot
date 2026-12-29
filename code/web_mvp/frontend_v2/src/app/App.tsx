@@ -29,6 +29,7 @@ function resolveView(search: string): ProductView {
 
 export function App() {
   const [meetingId, setMeetingId] = useState(() => resolveMeetingId(window.location.search));
+  const [launchProject, setLaunchProject] = useState<string>();
   const [view, setView] = useState<ProductView>(() => resolveView(window.location.search));
   const [attachmentSource, setAttachmentSource] = useState<MeetingAttachmentSourceEvidence | null>(null);
   const [activeMeetingId, setActiveMeetingId] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export function App() {
   const reconcileApi = useMemo(() => new HttpProjectReconcileApi(apiBase), [apiBase]);
   const recoveryApi = useMemo(() => new HttpTranscriptRecoveryApi(apiBase), [apiBase]);
   const microphone = useMeetingMicrophone({ asrBaseUrl: apiBase });
+  const localCaptureId = ["idle", "error", "ended"].includes(microphone.state.phase) ? null : activeMeetingId;
   const transport = useMemo(
     () =>
       import.meta.env.VITE_EVENT_TRANSPORT === "poll"
@@ -67,9 +69,9 @@ export function App() {
           ? await api.listMeetingsPage({ status: "live", limit: 100 }, requestController.signal)
           : await api.listMeetings(requestController.signal);
         if (disposed || requestController.signal.aborted) return;
-        const discovered = discoverMeetingNavigation(history.meetings, activeMeetingId);
+        const discovered = discoverMeetingNavigation(history.meetings, localCaptureId);
         setExternalCaptureMeetingId(discovered.externalMeetingId);
-        setRecoverableMeetingId(activeMeetingId ? null : discovered.recoverableMeetingId);
+        setRecoverableMeetingId(localCaptureId ? null : discovered.recoverableMeetingId);
       } catch {
         // Keep the last known target during a transient refresh failure.
       }
@@ -81,7 +83,7 @@ export function App() {
       controller?.abort();
       window.clearInterval(timer);
     };
-  }, [activeMeetingId, api]);
+  }, [api, localCaptureId]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -107,6 +109,8 @@ export function App() {
     url.searchParams.set("meeting_id", nextMeetingId);
     url.searchParams.delete("view");
     url.searchParams.delete("evidence");
+    url.searchParams.delete("project_tab");
+    url.searchParams.delete("document_id");
     for (const field of ["source_meeting_id", "source_context_revision", "source_version_id", "source_content_hash"]) url.searchParams.delete(field);
     url.searchParams.delete("source");
     url.searchParams.delete("project_id");
@@ -210,6 +214,8 @@ export function App() {
     for (const alias of ["meeting_id", "meeting", "session_id", "session"]) url.searchParams.delete(alias);
     url.searchParams.delete("view");
     url.searchParams.delete("evidence");
+    url.searchParams.delete("project_tab");
+    url.searchParams.delete("document_id");
     for (const field of ["source_meeting_id", "source_context_revision", "source_version_id", "source_content_hash"]) url.searchParams.delete(field);
     url.searchParams.delete("source");
     url.searchParams.delete("project_id");
@@ -218,10 +224,20 @@ export function App() {
     setView("meetings");
   }, []);
 
+  const startProjectMeeting = useCallback((projectId: string) => {
+    setLaunchProject(projectId);
+    returnToMeetingList();
+  }, [returnToMeetingList]);
+
+  // Consume the project once. Going back to history later must not open another dialog.
+  useEffect(() => {
+    if (launchProject) setLaunchProject(undefined);
+  }, [launchProject]);
+
   const activeMeeting = useMemo<ActiveMeetingNavigation | null>(() => {
-    const navigableMeetingId = activeMeetingId ?? externalCaptureMeetingId ?? recoverableMeetingId;
+    const navigableMeetingId = localCaptureId ?? externalCaptureMeetingId ?? activeMeetingId ?? recoverableMeetingId;
     if (!navigableMeetingId) return null;
-    const state: ActiveMeetingNavigation["state"] = !activeMeetingId && externalCaptureMeetingId
+    const state: ActiveMeetingNavigation["state"] = !localCaptureId && externalCaptureMeetingId
       ? "external"
       : microphone.state.phase === "paused"
       ? "paused"
@@ -233,9 +249,9 @@ export function App() {
     return {
       meetingId: navigableMeetingId,
       state,
-      elapsedMs: activeMeetingId ? microphone.state.elapsedMs : null,
+      elapsedMs: localCaptureId ? microphone.state.elapsedMs : null,
     };
-  }, [activeMeetingId, externalCaptureMeetingId, microphone.state.elapsedMs, microphone.state.phase, recoverableMeetingId]);
+  }, [activeMeetingId, externalCaptureMeetingId, localCaptureId, microphone.state.elapsedMs, microphone.state.phase, recoverableMeetingId]);
 
   const openActiveMeeting = useCallback(() => {
     if (activeMeeting) openMeeting(activeMeeting.meetingId);
@@ -278,7 +294,7 @@ export function App() {
 
   if (view === "knowledge") {
     const search = new URLSearchParams(window.location.search);
-    return <KnowledgeLibrary api={knowledgeApi} projectApi={projectApi} memoryApi={memoryApi} memoryReconcileApi={memoryReconcileApi} reconcileApi={reconcileApi} initialProjectTab={search.get("project_tab") === "proposals" ? "proposals" : undefined} onOpenMeetings={returnToMeetingList} onOpenNotes={openNotes}
+    return <KnowledgeLibrary onStartMeeting={startProjectMeeting} api={knowledgeApi} projectApi={projectApi} memoryApi={memoryApi} memoryReconcileApi={memoryReconcileApi} reconcileApi={reconcileApi} initialProjectTab={search.get("project_tab") === "proposals" ? "proposals" : undefined} onOpenMeetings={returnToMeetingList} onOpenNotes={openNotes}
       onOpenCapabilities={openCapabilities} onOpenMeeting={openMeeting} activeMeeting={activeMeeting} initialDocumentId={search.get("document_id")}
       onOpenActiveMeeting={openActiveMeeting} initialSourceId={search.get("source")} initialProjectId={search.get("project_id")} initialMeetingId={search.get("source_meeting_id")} initialContextRevision={search.has("source_context_revision") ? Number(search.get("source_context_revision")) : null} initialVersionId={search.get("source_version_id")} initialContentHash={search.get("source_content_hash")} />;
   }
@@ -316,6 +332,7 @@ export function App() {
 
   return (
     <LiveMeetingWorkbench
+      launchProject={launchProject}
       materialsApi={materialsApi}
       initialAttachmentSource={attachmentSource}
       onAttachmentSourceClosed={() => setAttachmentSource(null)}
@@ -341,7 +358,7 @@ export function App() {
       initialEvidenceSegmentId={new URLSearchParams(window.location.search).get("evidence")}
       onEvidenceFocused={clearEvidenceTarget}
       microphoneController={microphone}
-      activeCaptureMeetingId={activeMeetingId}
+      activeCaptureMeetingId={localCaptureId}
       activeMeeting={activeMeeting}
       onOpenActiveMeeting={openActiveMeeting}
       onMeetingStarted={markMeetingStarted}

@@ -1,12 +1,14 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useBrowserMicrophone } from "./useBrowserMicrophone";
 
-class FakeTrack {
+class FakeTrack extends EventTarget {
+  readonly kind = "audio";
   stop = vi.fn();
 }
 
 class FakeMediaStream {
   readonly track = new FakeTrack();
+  getAudioTracks() { return this.getTracks(); }
   getTracks() {
     return [this.track] as unknown as MediaStreamTrack[];
   }
@@ -420,6 +422,58 @@ describe("useBrowserMicrophone", () => {
     });
     expect(result.current.state.phase).toBe("recording");
     expect(result.current.state.error).toBeNull();
+  });
+
+  it("continues after a cancelled reload and releases only on actual pagehide", async () => {
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const socket = await startAndOpen(() => result.current.start("rec_stay"));
+    act(() => socket.message({ event_type: "asr_ready", ready: true }));
+    window.addEventListener("beforeunload", (event) => event.preventDefault(), { once: true });
+    act(() => { window.dispatchEvent(new Event("beforeunload", { cancelable: true })); });
+    expect(stream.track.stop).not.toHaveBeenCalled();
+    act(() => FakeAudioContext.latest!.processor.emit(new Float32Array(9_600).fill(0.2)));
+    expect(socket.send).toHaveBeenCalledWith(expect.any(ArrayBuffer));
+    act(() => { window.dispatchEvent(new Event("pagehide")); });
+    expect(stream.track.stop).toHaveBeenCalledTimes(1);
+    expect(socket.close).toHaveBeenCalled();
+    expect(result.current.state.phase).toBe("error");
+  });
+
+  it.each(["microphone", "display"])("retains the other input when %s ends, flushes on last loss", async (first) => {
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const display = new FakeMediaStream();
+    const webCapture = { take: () => ({
+      microphone: stream as unknown as MediaStream, display: display as unknown as MediaStream,
+    }) };
+    const socket = await startAndOpen(() => result.current.start("rec_lost", { webCapture }));
+    act(() => socket.message({ event_type: "asr_ready", ready: true }));
+    const micFirst = first === "microphone";
+    const [lost, live] = micFirst ? [stream, display] : [display, stream];
+    act(() => { lost.track.dispatchEvent(new Event("ended")); });
+    expect(result.current.state.micEnded).toBe(micFirst);
+    expect(result.current.state.shareEnded).toBe(!micFirst);
+    expect(result.current.state.phase).toBe("recording");
+    expect(live.track.stop).not.toHaveBeenCalled();
+    act(() => FakeAudioContext.latest!.processor.emit(new Float32Array(9_600).fill(0.3)));
+    expect(socket.send).toHaveBeenCalledWith(expect.any(ArrayBuffer));
+    act(() => { live.track.dispatchEvent(new Event("ended")); });
+    expect(socket.send).toHaveBeenLastCalledWith("END");
+    await act(async () => { socket.message({ event_type: "end_of_stream" }); });
+    expect(result.current.state.phase).toBe("error");
+    expect(result.current.state.error).toContain("收音已中断");
+    expect(display.track.stop).toHaveBeenCalledTimes(1);
+    expect(stream.track.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a disconnected microphone-only capture and offers recovery", async () => {
+    const { result } = renderHook(() => useBrowserMicrophone());
+    const socket = await startAndOpen(() => result.current.start("rec_mic_lost"));
+    act(() => socket.message({ event_type: "asr_ready", ready: true }));
+    act(() => { stream.track.dispatchEvent(new Event("ended")); });
+    expect(socket.send).toHaveBeenLastCalledWith("END");
+    await act(async () => { socket.message({ event_type: "end_of_stream" }); });
+    expect(result.current.state.phase).toBe("error");
+    expect(result.current.state.error).toContain("收音已中断");
   });
 
   it("stops tracks and the AudioContext when the page unmounts", async () => {

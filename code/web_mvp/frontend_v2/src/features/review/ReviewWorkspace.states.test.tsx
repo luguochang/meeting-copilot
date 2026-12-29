@@ -68,10 +68,11 @@ describe("ReviewWorkspace truthful task states", () => {
     state.reviewJobs.minutes = { ...job("minutes", "retry_wait"), attempts: 0, errorClass: "ProviderRuntimeNotConfiguredDeferred" };
     const view = render(<ReviewWorkspace {...props(state)} onRetryTranscriptCorrection={vi.fn()} />);
     expect(screen.getByText("会议纪要：等待配置 AI")).toBeVisible();
-    expect(screen.getByText("AI 校对待配置")).toBeVisible();
-    expect(screen.getByRole("button", { name: "重试 AI 校对" })).toBeDisabled();
+    expect(screen.queryByText("AI 校对待配置")).toBeNull();
+    expect(screen.queryByRole("button", { name: "重试 AI 校对" })).toBeNull();
     expect(document.body).not.toHaveTextContent(/本轮正在处理|AI 正在校对会议文字|段处理中/);
     await user.click(screen.getByRole("tab", { name: "会议文字" }));
+    expect(screen.getByText("AI 校对待配置")).toBeVisible();
     expect(screen.getByText("识别原文（待配置 AI）")).toBeVisible();
     expect(screen.getByText(state.fullTranscript[0].text)).toBeVisible();
     expect(screen.queryByText("AI 校对中")).toBeNull();
@@ -232,6 +233,8 @@ describe("ReviewWorkspace consistent correction hydration contract", () => {
     state = meetingReducer(state, { type: "transcript.received", segments: await api.getTranscript(state.meetingId) });
     expect(state.fullTranscript[0]).toMatchObject({ revision: 1, correctionStatus: "processing", correctionUpdatedAtMs: 1_500 });
     view.rerender(<ReviewWorkspace {...props(state)} />);
+    expect(screen.queryByText("AI 正在校对会议文字")).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "会议文字" }));
     expect(screen.getByText("AI 正在校对会议文字")).toBeVisible();
     expect(fetcher.mock.calls.every(([, init]) => init.method === undefined)).toBe(true);
   });

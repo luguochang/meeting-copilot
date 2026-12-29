@@ -177,13 +177,8 @@ describe("ProviderSettingsControl", () => {
     await user.click(dialog.getByRole("button", { name: "测试连接" }));
     expect(await dialog.findByText("通用模型文字响应正常")).toBeVisible();
     expect(calls).toEqual(["/providers/llm/probe?scope=text"]);
-    if (enabled) {
-      await user.click(dialog.getByRole("button", { name: "测试 Pi 工具调用" }));
-      expect(await dialog.findByText(/模型不支持工具调用/)).toBeVisible();
-      expect(dialog.getByText("通用模型文字响应正常")).toBeVisible();
-    } else {
-      expect(dialog.queryByRole("button", { name: "测试 Pi 工具调用" })).toBeNull();
-    }
+    expect(dialog.queryByRole("button", { name: "测试 Pi 工具调用" })).toBeNull();
+    expect(dialog.getByRole("switch", { name: "实时副驾" })).toHaveProperty("checked", enabled);
   });
   it("shows saved connection and feature switches before editing or diagnostics", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -208,10 +203,12 @@ describe("ProviderSettingsControl", () => {
     expect(modelInput).toBeVisible();
     expect(edit).toHaveAttribute("aria-expanded", "true");
     expect(await within(dialog).findByRole("switch", { name: "大模型校对" })).toBeEnabled();
+    expect(within(dialog).getByLabelText("今日用量")).toHaveTextContent("估算费用 ¥0.45");
     expect(within(dialog).queryByLabelText("AI 用量")).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "移除配置" })).not.toBeInTheDocument();
     await user.click(within(dialog).getByText("诊断与用量"));
     expect(await within(dialog).findByLabelText("AI 用量")).toBeVisible();
+    expect(within(dialog).getByLabelText("AI 用量")).toHaveTextContent("本月 1,234 token");
   });
 
   it("saves the Pi coach switch independently of provider credentials", async () => {
@@ -230,7 +227,7 @@ describe("ProviderSettingsControl", () => {
     render(<ProviderSettingsControl onFeatureChanged={refreshMeeting} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "打开 AI 设置" }));
-    const toggle = await screen.findByRole("switch", { name: "Pi 教练" });
+    const toggle = await screen.findByRole("switch", { name: "实时副驾" });
     expect(toggle).toBeChecked();
     await user.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
@@ -249,6 +246,7 @@ describe("ProviderSettingsControl", () => {
         provider_lanes: {
           pi_realtime: { ...lane, circuit_status: "closed", probe_scope: "realtime_model_tool_call", probe_status: "succeeded" },
           pi_deep: { ...lane, circuit_status: "open", circuit },
+          answer: { ...lane, circuit_status: "open", circuit },
           correction: { ...lane, model: "correct", transport: "json" },
         },
       }));
@@ -261,9 +259,9 @@ describe("ProviderSettingsControl", () => {
     await userEvent.setup().click(screen.getByText("诊断与用量"));
     const section = await screen.findByRole("region", { name: "AI 功能通道状态" });
     expect(within(section).getByText("暂不可用")).toBeVisible();
-    expect(within(section).getByText("已配置，待专项验证")).toBeVisible();
-    expect(within(section).getAllByText("状态未知")).toHaveLength(2);
-    expect(within(section).getByText("工具调用通过")).toBeVisible();
+    expect(within(section).getByText("待测试")).toBeVisible();
+    expect(within(section).getAllByText("状态未知")).toHaveLength(1);
+    expect(within(section).queryByText("工具调用通过")).toBeNull();
   });
 
   it("keeps the connected model label after a component remount", async () => {
@@ -345,7 +343,8 @@ describe("ProviderSettingsControl", () => {
     await userEvent.click(trigger);
     const dialog = within(screen.getByRole("dialog"));
     await userEvent.click(dialog.getByText("诊断与用量"));
-    expect(await dialog.findByText(/连续实时请求失败/)).toBeVisible();
+    expect(await dialog.findByText("即时回答")).toBeVisible();
+    expect(dialog.queryByText(/连续实时请求失败/)).toBeNull();
   });
 
   it("keeps remote AI optional and limits the dialog to configuration work", async () => {
@@ -474,7 +473,7 @@ describe("ProviderSettingsControl", () => {
     await user.type(within(dialog).getByLabelText("服务地址（Base URL）"), "https://relay.example");
     await user.clear(within(dialog).getByLabelText("模型"));
     await user.type(within(dialog).getByLabelText("模型"), "gpt-test");
-    await user.type(within(dialog).getByLabelText("API Key"), "sk-web-test");
+    await user.type(within(dialog).getByLabelText("API Key"), "fixture-provider-secret");
     await user.click(within(dialog).getByRole("button", { name: "保存配置" }));
 
     await waitFor(() => expect(within(dialog).getByText("AI 配置已保存，可测试通用模型的文字响应。")).toBeVisible());
@@ -493,7 +492,7 @@ describe("ProviderSettingsControl", () => {
     );
     expect(saveCall?.[1]?.body).toBe(JSON.stringify({
       base_url: "https://relay.example",
-      api_key: "sk-web-test",
+      api_key: "fixture-provider-secret",
       model: "gpt-test",
       realtime_model: null,
       correction_model: null,
@@ -531,9 +530,9 @@ describe("ProviderSettingsControl", () => {
     await user.click(within(dialog).getByText("高级设置"));
 
     expect(within(dialog).getByLabelText("实时模型（可选）")).toHaveValue("");
-    expect(within(dialog).getByText("实时教练当前继承通用模型 gpt-test", { exact: false })).toBeVisible();
-    expect(within(dialog).getByText("实时教练当前继承通用模型 gpt-test", { exact: false })).toHaveTextContent(
-      "实时教练当前继承通用模型 gpt-test",
+    expect(within(dialog).getByText("实时副驾当前使用通用模型 gpt-test", { exact: false })).toBeVisible();
+    expect(within(dialog).getByText("实时副驾当前使用通用模型 gpt-test", { exact: false })).toHaveTextContent(
+      "实时副驾当前使用通用模型 gpt-test",
     );
 
     await user.clear(within(dialog).getByLabelText("模型"));
@@ -579,11 +578,11 @@ describe("ProviderSettingsControl", () => {
     await user.type(within(dialog).getByLabelText("服务地址（Base URL）"), "https://relay.example");
     await user.clear(within(dialog).getByLabelText("模型"));
     await user.type(within(dialog).getByLabelText("模型"), "gpt-test");
-    await user.type(within(dialog).getByLabelText("API Key"), "sk-test-only-secret");
+    await user.type(within(dialog).getByLabelText("API Key"), "fixture-desktop-secret");
     await user.click(within(dialog).getByRole("button", { name: "保存配置" }));
 
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("provider_config_save", expect.objectContaining({
-      apiKey: "sk-test-only-secret",
+      apiKey: "fixture-desktop-secret",
     })));
     expect(within(dialog).getByLabelText("API Key")).toHaveValue("");
     expect(within(dialog).getByLabelText("API Key")).toHaveAttribute("placeholder", "留空以继续使用已保存密钥");
@@ -622,7 +621,7 @@ describe("ProviderSettingsControl", () => {
     await waitFor(() => expect(within(connectionRegion).getByText("通用模型文字响应正常")).toBeVisible());
   });
 
-  it("uses a warning state when the provider is reachable but misses the realtime cutoff", async () => {
+  it("does not let legacy tool-call latency change support for text or copilot", async () => {
     const user = userEvent.setup();
     const invoke = vi.fn(async (command: string) => {
       if (command === "provider_config_status") return configured;
@@ -630,9 +629,10 @@ describe("ProviderSettingsControl", () => {
     });
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const path = String(input);
-      if (path === "/providers/status") return Promise.resolve(jsonResponse(connectedProviderStatus));
+      if (path === "/providers/status") return Promise.resolve(jsonResponse({
+        ...connectedProviderStatus, realtime_ready: slowProbe.realtime_ready, probe_latency_ms: slowProbe.probe_latency_ms,
+      }));
       if (path === "/settings/cost-stats") return Promise.resolve(jsonResponse({ breakdown: [] }));
-      if (path === "/providers/llm/probe") return Promise.resolve(jsonResponse(slowProbe));
       if (path === "/settings/pi-coach") return Promise.resolve(jsonResponse({ enabled: true, available: true }));
       return Promise.reject(new Error(`unexpected request: ${path}`));
     }));
@@ -642,11 +642,11 @@ describe("ProviderSettingsControl", () => {
     await user.click(await screen.findByRole("button", { name: "打开 AI 设置" }));
     const dialog = screen.getByRole("dialog", { name: "AI 设置" });
     const region = within(dialog).getByRole("region", { name: "AI 连接状态" });
-    await user.click(await within(dialog).findByRole("button", { name: "测试 Pi 工具调用" }));
-    await waitFor(() => expect(within(dialog).getByText("模型可调用工具，但超过实时窗口")).toBeVisible());
+    expect(await within(dialog).findByRole("switch", { name: "实时副驾" })).toBeChecked();
     expect(region).toHaveClass("provider-connection--connected");
     await user.click(within(dialog).getByText("诊断与用量"));
-    expect(await within(dialog).findByText(/工具调用 3000ms > 实时窗口 2500ms/)).toBeVisible();
+    expect(await within(dialog).findByText("即时回答")).toBeVisible();
+    expect(dialog).not.toHaveTextContent(/工具调用|实时窗口/);
   });
 
   it("keeps readiness unknown when a legacy probe omits evidence", async () => {

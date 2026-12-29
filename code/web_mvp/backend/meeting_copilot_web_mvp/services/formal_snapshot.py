@@ -19,6 +19,11 @@ from .draft_projection import _overlay_realtime_provider_reservation, _snapshot_
 class FormalSnapshotMixin:
     def _decorate_v2_snapshot(self, snapshot: dict[str, Any], meeting_id: str) -> dict[str, Any]:
         snapshot, transcript_capability = self._decorate_transcript_runtime(snapshot, meeting_id)
+        phase = (snapshot.get("runtime") or {}).get("phase")
+        if self.v2_persistence is not None:
+            history = self.copilot_v2.snapshot(meeting_id, snapshot["last_seq"], phase)
+            if history is not None:
+                snapshot["copilot_v2"] = history
         if self.v2_persistence is None or self.v2_persistence.semantic_projection_mode != "llm_first":
             return self._recording_review_state(snapshot)
         projected, coach_runtime_history = self._build_formal_meeting_snapshot(meeting_id, snapshot)

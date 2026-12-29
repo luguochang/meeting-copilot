@@ -1,0 +1,145 @@
+:root {
+  --mc-blue-50: #f3f5ff;
+  --mc-blue-100: #e8ecff;
+  --mc-blue-200: #d4dcff;
+  --mc-blue-500: #4f67ff;
+  --mc-blue-600: #274bff;
+  --mc-blue-700: #1e39d6;
+  --mc-navy-900: #0f172a;
+  --mc-navy-800: #101e4a;
+  --mc-gray-25: #fbfcfe;
+  --mc-gray-50: #f7f8fa;
+  --mc-gray-100: #eef1f7;
+  --mc-gray-200: #e6e9f2;
+  --mc-gray-300: #d3d8e6;
+  --mc-gray-500: #667085;
+  --mc-gray-650: #4b5565;
+  --mc-gray-900: #0d1426;
+  --mc-white: #ffffff;
+
+  color: var(--mc-gray-900);
+  background: var(--mc-gray-50);
+  font-family: Inter, "Noto Sans SC", "Source Han Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --background: var(--mc-gray-50);
+  --surface: var(--mc-white);
+  --surface-subtle: var(--mc-gray-25);
+  --surface-strong: var(--mc-gray-100);
+  --text: var(--mc-gray-900);
+  --text-secondary: var(--mc-gray-650);
+  --text-muted: var(--mc-gray-500);
+  --border: var(--mc-gray-200);
+  --border-strong: var(--mc-gray-300);
+  --accent: var(--mc-blue-600);
+  --accent-strong: var(--mc-blue-700);
+  --accent-soft: var(--mc-blue-100);
+  --info: #315de8;
+  --info-soft: #edf2ff;
+  --warning: #9a5b08;
+  --warning-soft: #fff4dd;
+  --danger: #dc3838;
+  --danger-strong: #b82424;
+  --danger-soft: #fff0f0;
+  --success: #16815f;
+  --success-soft: #e8f7f1;
+  --nav-background: var(--mc-navy-800);
+  --nav-hover: #1c2d63;
+  --nav-muted: #9eabd4;
+  --focus-ring: var(--mc-blue-700);
+  --focus-ring-on-dark: #b9c4ff;
+  --control-radius: 6px;
+  --panel-radius: 8px;
+  --shadow-drawer: -12px 0 38px rgb(15 23 42 / 16%);
+  --shadow-popover: 0 12px 28px rgb(15 23 42 / 14%);
+  letter-spacing: 0;
+}
+
+* {
+  box-sizing: border-box;
+  letter-spacing: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+body {
+  min-height: 100vh;
+  overflow: hidden;
+  background: var(--background);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  color: inherit;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.product-navigation button:focus-visible,
+.product-navigation [tabindex]:focus-visible {
+  outline-color: var(--focus-ring-on-dark);
+}
+
+.meeting-skip-links {
+  position: fixed;
+  z-index: 1000;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  gap: 8px;
+  transform: translateY(calc(-100% - 16px));
+  transition: transform 160ms ease;
+}
+
+.meeting-skip-links:focus-within {
+  transform: translateY(0);
+}
+
+.meeting-skip-links a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 14px;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  background: var(--accent-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-popover);
+}
+
+.meeting-skip-links a:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}

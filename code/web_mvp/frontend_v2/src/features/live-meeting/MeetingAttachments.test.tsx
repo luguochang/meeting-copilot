@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpMaterialsApi, type MaterialsApi, type MaterialSet, type MeetingAttachment } from "../../api/materials";
+import type { KnowledgeApi } from "../../api/knowledge";
 import { MeetingAttachments } from "./MeetingAttachments";
 import { materialDraftPointerKey, rememberMaterialDraft } from "./materialDraftPointer";
 
@@ -13,6 +14,42 @@ function fixture(): MaterialsApi {
 }
 afterEach(() => { sessionStorage.clear(); window.localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 describe("meeting-only materials", () => {
+  it("previews the previous meeting, protects unsaved edits and saves the active scope using the loaded revision", async () => {
+    const api = fixture();
+    const changed = vi.fn();
+    const empty = { meetingId: "meeting", projectId: null, folderId: null, documentIds: null, revision: 3 };
+    const page = { items: [], hasMore: false, nextCursor: null };
+    const knowledgeApi = {
+      getMeetingContext: vi.fn().mockResolvedValue(empty),
+      saveMeetingContext: vi.fn().mockResolvedValue({ ...empty, projectId: "release", revision: 4 }),
+      listProjects: vi.fn().mockResolvedValue({ ...page, items: [{ id: "release", name: "支付系统", archivedAtMs: null }] }),
+      listFolders: vi.fn().mockResolvedValue(page),
+      listDocuments: vi.fn().mockResolvedValue(page),
+    } as unknown as KnowledgeApi;
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      project: { id: "release", name: "支付系统" }, confirmed_decisions: [],
+      latest_meeting: { meeting_id: "previous", title: "上线前评审", summary_text: "已确认回归范围。" },
+      open_action_items: [], key_documents: [], document_count: 0, needs_review_count: 0,
+    })));
+    render(<MeetingAttachments api={api} meetingId="meeting" knowledgeApi={knowledgeApi} onChanged={changed} />);
+    fireEvent.click(screen.getByRole("button", { name: /本场资料/ }));
+    expect(await screen.findByText("本场临时附件")).toBeVisible();
+    await screen.findByRole("option", { name: "支付系统" });
+    fireEvent.change(screen.getByLabelText("会议资料项目"), { target: { value: "release" } });
+    expect(await screen.findByText("上次会议 · 上线前评审")).toBeVisible();
+    expect(screen.getByText("已确认回归范围。")).toBeVisible();
+    expect(knowledgeApi.saveMeetingContext).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "关闭资料抽屉" }));
+    expect(screen.getByText(/项目范围尚未保存/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "保存资料范围" }));
+    expect(await screen.findByText(/资料范围已保存/)).toBeVisible();
+    expect(knowledgeApi.saveMeetingContext).toHaveBeenCalledWith(
+      "meeting", { projectId: "release", folderId: null, documentIds: null }, 3,
+    );
+    expect(changed).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "关闭资料抽屉" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
   it("opens above a transformed preflight dialog, owns Escape, and returns focus without closing preflight", async () => {
     const api = fixture();
     const { container } = render(<section role="dialog" aria-modal="true" aria-label="会前检查" style={{ transform: "translate(-50%, -50%)" }}><MeetingAttachments api={api} meetingId={null} materialSet={draft} /></section>);
@@ -55,7 +92,7 @@ describe("meeting-only materials", () => {
     const api = fixture(); let finish!: (value: MaterialSet | null) => void;
     vi.mocked(api.getForMeeting).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     render(<MeetingAttachments api={api} meetingId="meeting" />);
-    const trigger = screen.getByRole("button", { name: "本场资料（可选）" });
+    const trigger = screen.getByRole("button", { name: "本场资料" });
     expect(trigger).toBeEnabled(); fireEvent.click(trigger);
     expect(await screen.findByText("正在读取资料…")).toBeVisible();
     expect(trigger).toBeEnabled(); expect(api.create).not.toHaveBeenCalled(); expect(api.forMeeting).not.toHaveBeenCalled();
@@ -141,7 +178,7 @@ describe("meeting-only materials", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "选用第 2 段" }));
     fireEvent.click(screen.getByRole("button", { name: "用于本场背景" }));
     await waitFor(() => expect(api.use).toHaveBeenCalledWith(draft.id, file.id, "v1", true, 1, ["span-1", "span-2"]));
-    expect(screen.getByText(/不代表 AI 已通读全文/)).toBeVisible();
+    expect(screen.getByRole("switch", { name: "用于本场 · 需求文档" })).toBeVisible();
   });
   it("shows the active version and avoids repeated scope invalidation when it is already in use", async () => {
     const api = fixture(); const active = { ...file, enabled: true, active_version_id: "v1" };
@@ -270,4 +307,17 @@ describe("meeting-only materials", () => {
     expect(restored).not.toHaveBeenCalled(); expect(api.create).not.toHaveBeenCalled(); expect(api.forMeeting).not.toHaveBeenCalled();
     expect(api.get).toHaveBeenCalledTimes(1);
   });
+});
+
+it("disables a ready attachment in one click without opening its preview", async () => {
+  const api = fixture();
+  const active = { ...file, enabled: true, active_version_id: "v1", selected_span_ids: ["span"] };
+  vi.mocked(api.get).mockResolvedValue({ material_set: draft, attachments: [active] });
+  render(<MeetingAttachments api={api} meetingId={null} materialSet={draft} />);
+  fireEvent.click(screen.getByRole("button", { name: /本场资料/ }));
+  const toggle = await screen.findByRole("switch", { name: "用于本场 · 需求文档" });
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(api.use).toHaveBeenCalledWith(draft.id, file.id, "v1", false, 1, ["span"]));
+  expect(api.detail).not.toHaveBeenCalled();
 });

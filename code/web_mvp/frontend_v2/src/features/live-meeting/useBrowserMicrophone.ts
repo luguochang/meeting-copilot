@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActivePartial, MeetingInputSource } from "../../domain/events";
 import type { NativeCaptureHealth } from "../../desktop/nativeCaptureHealth";
 import { resolveLocalWebSocketUrl } from "../../api/localApiBase";
+import { connectWebAudio, stopStream, type WebAudioMode } from "./webAudioMixer";
+import { requestMicrophone, type WebCapture } from "./webCapture";
 import { RecordingReceipt } from "./recordingReceipt";
 import { pcmLevel, StreamingPcmFramer } from "./audioPcm";
 
@@ -19,6 +21,10 @@ export type MicrophonePhase =
 
 export interface BrowserMicrophoneState {
   phase: MicrophonePhase;
+  webAudioMode?: WebAudioMode;
+  shareEnded?: boolean;
+  micEnded?: boolean;
+  captureInterrupted?: boolean;
   asrReady: boolean;
   recordingOnly?: boolean;
   captureMeetingId?: string;
@@ -56,6 +62,7 @@ export interface BrowserMicrophoneController {
 }
 
 export interface MeetingCaptureStartOptions {
+  webCapture?: WebCapture;
   inputDeviceId?: string | null;
   inputSource?: MeetingInputSource;
 }
@@ -64,7 +71,8 @@ interface MicrophoneRuntime {
   meetingId: string;
   stream: MediaStream | null;
   context: AudioContext | null;
-  source: MediaStreamAudioSourceNode | null;
+  display: MediaStream | null;
+  mixer: ReturnType<typeof connectWebAudio> | null;
   processor: AudioNode | null;
   monitor: GainNode | null;
   socket: WebSocket | null;
@@ -109,6 +117,10 @@ const STREAM_FLUSH_COMMAND = "FLUSH";
 
 const initialState: BrowserMicrophoneState = {
   phase: "idle",
+  webAudioMode: "microphone",
+  shareEnded: false,
+  micEnded: false,
+  captureInterrupted: false,
   asrReady: false,
   recordingOnly: false,
   recordingWarning: null,
@@ -153,47 +165,6 @@ function buildWebSocketUrl(meetingId: string, captureEpoch: number, baseUrl = ""
     transport_handshake: "1",
   }).toString();
   return url.toString();
-}
-
-function requestMicrophone(
-  timeoutMs: number,
-  inputDeviceId: string | null = null,
-): Promise<MediaStream> {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    return Promise.reject(new Error("当前浏览器不支持麦克风访问"));
-  }
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const timer = window.setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error("麦克风权限请求超时，请检查浏览器权限后重试"));
-    }, timeoutMs);
-    void navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        sampleRate: 16_000,
-        ...(inputDeviceId ? { deviceId: { exact: inputDeviceId } } : {}),
-        echoCancellation: false,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-      video: false,
-    }).then((stream) => {
-      if (settled) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      settled = true;
-      window.clearTimeout(timer);
-      resolve(stream);
-    }, (error) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      reject(error);
-    });
-  });
 }
 
 /**
@@ -287,11 +258,15 @@ export function useBrowserMicrophone(
   const closeAudio = useCallback((runtime: MicrophoneRuntime) => {
     try { runtime.processor?.disconnect(); } catch { /* already detached */ }
     try { runtime.monitor?.disconnect(); } catch { /* already detached */ }
-    try { runtime.source?.disconnect(); } catch { /* already detached */ }
+    if (runtime.mixer) runtime.mixer.dispose();
+    else {
+      stopStream(runtime.stream);
+      stopStream(runtime.display);
+    }
     runtime.processor = null;
     runtime.monitor = null;
-    runtime.source = null;
-    runtime.stream?.getTracks().forEach((track) => track.stop());
+    runtime.mixer = null;
+    runtime.display = null;
     runtime.stream = null;
     if (runtime.context) void runtime.context.close().catch(() => undefined);
     runtime.context = null;
@@ -382,7 +357,8 @@ export function useBrowserMicrophone(
       meetingId: normalizedMeetingId,
       stream: null,
       context: null,
-      source: null,
+      display: null,
+      mixer: null,
       processor: null,
       monitor: null,
       socket: null,
@@ -413,16 +389,19 @@ export function useBrowserMicrophone(
     runtimeRef.current = runtime;
 
     try {
-      runtime.stream = await requestMicrophone(
+      const pair = startOptions.webCapture?.take();
+      runtime.display = pair?.display ?? null;
+      runtime.stream = pair?.microphone ?? await requestMicrophone(
         optionsRef.current.permissionTimeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS,
         startOptions.inputDeviceId?.trim() || null,
       );
       if (runtimeRef.current !== runtime || runtime.disposed) {
-        runtime.stream.getTracks().forEach((track) => track.stop());
+        closeAudio(runtime);
         return;
       }
       updateState({
         phase: "starting",
+        webAudioMode: pair ? "mic_and_meeting_audio" : "microphone",
         statusMessage: "麦克风权限已通过，正在初始化音频采集",
       });
 
@@ -436,8 +415,16 @@ export function useBrowserMicrophone(
         runtime.context,
         optionsRef.current.audioContextTimeoutMs ?? DEFAULT_AUDIO_CONTEXT_TIMEOUT_MS,
       );
+      if (runtimeRef.current !== runtime || runtime.disposed || runtime.stopping) return;
       runtime.framer = new StreamingPcmFramer(runtime.context.sampleRate);
-      runtime.source = runtime.context.createMediaStreamSource(runtime.stream);
+      const reportLoss = (patch: Partial<BrowserMicrophoneState>) => {
+        if (runtimeRef.current === runtime && !runtime.disposed && !runtime.stopping) updateState(patch);
+      };
+      runtime.mixer = connectWebAudio(
+        runtime.context, runtime.stream, runtime.display,
+        () => reportLoss({ webAudioMode: "microphone", shareEnded: true }),
+        () => reportLoss({ micEnded: true }),
+      );
       runtime.monitor = runtime.context.createGain();
       runtime.monitor.gain.value = 0;
 
@@ -474,7 +461,7 @@ export function useBrowserMicrophone(
         processor = scriptProcessor;
       }
       runtime.processor = processor;
-      runtime.source.connect(processor);
+      runtime.mixer.output.connect(processor);
       processor.connect(runtime.monitor);
       runtime.monitor.connect(runtime.context.destination);
 
@@ -745,7 +732,7 @@ export function useBrowserMicrophone(
     updateState({ phase: "paused", inputLevel: 0, elapsedMs: elapsed(runtime, nowMs), statusMessage: "录音已暂停" });
   }, [flushQueue, queueOrSend, updateState]);
 
-  const end = useCallback(async () => {
+  const finishCapture = useCallback(async (interruption?: string) => {
     const runtime = runtimeRef.current;
     if (!runtime || runtime.disposed || runtime.stopping) return;
     runtime.stopping = true;
@@ -788,15 +775,27 @@ export function useBrowserMicrophone(
     if (runtimeRef.current !== runtime) return;
     runtimeRef.current = null;
     updateState({
-      phase: "ended",
+      phase: interruption ? "error" : "ended",
+      captureInterrupted: Boolean(interruption),
       asrReady: false,
       inputLevel: 0,
-      error: warning,
+      error: interruption ?? warning,
       recordingWarning: warning,
       confirmedDurationMs: runtime.receipt.confirmedDurationMs,
-      statusMessage: warning ?? "录音已安全封存，正在整理",
+      statusMessage: interruption ?? warning ?? "录音已安全封存，正在整理",
     });
   }, [closeAudio, dispose, flushQueue, queueOrSend, updateState]);
+
+  const end = useCallback(() => finishCapture(), [finishCapture]);
+
+  useEffect(() => {
+    if (!state.micEnded || state.webAudioMode !== "microphone") return;
+    // Drain queued PCM through the same receipt path as a manual stop. Keep the meeting open.
+    const waitingForAsr = state.phase === "starting" && runtimeRef.current?.socket?.readyState === WebSocket.OPEN;
+    if (waitingForAsr || ["recording", "paused", "reconnecting"].includes(state.phase)) {
+      void finishCapture("收音已中断，请重新连接设备后恢复录音。");
+    }
+  }, [state.micEnded, state.webAudioMode, state.phase, finishCapture]);
 
   const acknowledgeCommitted = useCallback((segmentIds: Iterable<string>) => {
     const committed = new Set(segmentIds);
@@ -821,12 +820,19 @@ export function useBrowserMicrophone(
       dispose(runtime);
       runtimeRef.current = null;
     };
-    window.addEventListener("beforeunload", cleanup);
+    // A dirty draft can cancel beforeunload. Only pagehide confirms departure.
+    const onPageHide = () => {
+      if (!runtimeRef.current) return;
+      cleanup();
+      const message = "离开页面后收音已中断，请恢复录音并核对已保存时长。";
+      updateState({ phase: "error", captureInterrupted: true, error: message, statusMessage: message, inputLevel: 0, asrReady: false });
+    };
+    window.addEventListener("pagehide", onPageHide);
     return () => {
-      window.removeEventListener("beforeunload", cleanup);
+      window.removeEventListener("pagehide", onPageHide);
       cleanup();
     };
-  }, [dispose]);
+  }, [dispose, updateState]);
 
   return { state, start, togglePause, end, acknowledgeCommitted };
 }

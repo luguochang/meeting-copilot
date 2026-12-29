@@ -4,9 +4,9 @@ import { reconcileProviderStatus, type ProviderStatus } from "../../api/schema";
 import { resolveTauriInvoke } from "../../desktop/tauri";
 import { useModalDialog } from "../../components/useModalDialog";
 import {
-  connectionDraft, emptyProviderStatus, emptyResponse, phaseFor, piProbeResult, probeSuccessMessage,
+  connectionDraft, emptyProviderStatus, emptyResponse, phaseFor,
   readProviderConfig, requestJson, requestProbe, requestWebProviderConfig, responseError,
-  sameServiceOrigin, saveProviderConfig, statusAfterProbe,
+  sameServiceOrigin, saveProviderConfig,
   type ConnectionDraft, type CostStatsResponse, type ProviderConfigResponse, type ProviderPhase,
 } from "./providerSettingsApi";
 
@@ -16,7 +16,7 @@ function usePanelState() {
   const [config, setConfig] = useState<ProviderConfigResponse>(emptyResponse);
   const [providerStatus, setProviderStatus] = useState<ProviderStatus>(emptyProviderStatus);
   const [draft, setDraft] = useState(() => connectionDraft(emptyResponse));
-  const [busy, setBusy] = useState<"save" | "probe" | "piProbe" | "clear" | null>(null);
+  const [busy, setBusy] = useState<"save" | "probe" | "clear" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [costStats, setCostStats] = useState<CostStatsResponse | null>(null);
@@ -53,8 +53,6 @@ function usePanelState() {
     setConfirmingClear, diagnosticsOpen, setDiagnosticsOpen, editingConnection, setEditingConnection,
     confirmingClose, setConfirmingClose, dirty, setDirty, showConnectionForm, canReuseKey, changedService,
     missingRequiredKey, requestClose, dialogRef, applyConfig,
-    // Older Web and desktop providers did not send this flag. Preserve their controls.
-    showExperimentalPi: config.experimental_pi_visible !== false,
   };
 }
 
@@ -120,13 +118,12 @@ function editDraft(state: PanelState, change: Partial<ConnectionDraft>) {
   }));
 }
 
-async function testConnection(state: PanelState, scope: "text" | "pi_tool_call", loadUsage: () => Promise<void>) {
+async function testConnection(state: PanelState, loadUsage: () => Promise<void>) {
   const { busy, config, setBusy, setError, setMessage, providerStatus, setProviderStatus, setConfig, setPhase } = state;
   if (busy || !config.configured) return;
-  setBusy(scope === "text" ? "probe" : "piProbe");
+  setBusy("probe");
   setError(null);
   setMessage(null);
-  let probeBaseStatus = providerStatus;
   try {
     if (!providerStatus.runtime_synced) {
       const synced = await readProviderConfig(true);
@@ -134,33 +131,19 @@ async function testConnection(state: PanelState, scope: "text" | "pi_tool_call",
         throw responseError(synced, "AI 配置连接失败");
       }
       setConfig(synced);
-      probeBaseStatus = reconcileProviderStatus(synced, null);
+      const probeBaseStatus = reconcileProviderStatus(synced, null);
       setProviderStatus(probeBaseStatus);
       setPhase(phaseFor(synced, probeBaseStatus));
     }
-    const body = await requestProbe(scope);
-    if (scope === "text") {
-      const verified = body?.ok === true && body.operational === true && body.probe_kind === "text";
-      setProviderStatus((current) => ({ ...current, text_probe_status: verified ? "succeeded" : "not_run" }));
-      if (!verified) setMessage("服务尚未返回文字连接测试结果。");
-    } else {
-      const result = piProbeResult(body);
-      setProviderStatus(statusAfterProbe(probeBaseStatus, result));
-      setMessage(probeSuccessMessage(result));
-    }
+    const body = await requestProbe();
+    const verified = body?.ok === true && body.operational === true && body.probe_kind === "text";
+    setProviderStatus((current) => ({ ...current, text_probe_status: verified ? "succeeded" : "not_run" }));
+    if (!verified) setMessage("服务尚未返回文字连接测试结果。");
     setPhase("configured");
     await loadUsage();
   } catch (probeError) {
-    if (scope === "text") {
-      setProviderStatus((current) => ({ ...current, text_probe_status: "failed" }));
-    } else {
-      setProviderStatus((current) => current.runtime_synced
-        ? { ...current, probe_status: "failed", operational: false,
-            realtime_ready: false, probe_latency_ms: null, probe_usage: null }
-        : current);
-    }
-    const failure = probeError instanceof Error ? probeError.message : "连接测试失败";
-    setError(scope === "pi_tool_call" ? `Pi 工具测试失败：${failure}` : failure);
+    setProviderStatus((current) => ({ ...current, text_probe_status: "failed" }));
+    setError(probeError instanceof Error ? probeError.message : "连接测试失败");
   } finally {
     setBusy(null);
   }
@@ -241,7 +224,7 @@ export function useProviderSettings(onFeatureChanged?: () => void) {
   return {
     ...state, save, discardChangesAndClose, refreshFeatureStatus,
     change: (update: Partial<ConnectionDraft>) => editDraft(state, update),
-    probe: (scope: "text" | "pi_tool_call" = "text") => testConnection(state, scope, loadUsage),
+    probe: () => testConnection(state, loadUsage),
     clear: () => removeConnection(state, onFeatureChanged),
   };
 }

@@ -21,6 +21,7 @@ class FinalImport(_Payload):
 
 
 class NoteImport(_Payload):
+    auto_confirm: bool = False
     project_id: str
     expected_source_version: int = Field(ge=1)
     expected_document_revision: int | None = Field(default=None, ge=1)

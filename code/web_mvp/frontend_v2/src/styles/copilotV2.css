@@ -1,0 +1,270 @@
+/* An independent scroll area keeps both the controls and the question field visible. */
+.copilot-v2 {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+  color: var(--tt-ink);
+  container-type: inline-size;
+}
+
+.copilot-v2__controls { padding: 10px 14px; }
+.copilot-v2__status,
+.copilot-v2__status [role="status"],
+.copilot-v2__toggle,
+.copilot-v2__heading,
+.copilot-v2__meta,
+.copilot-v2__actions,
+.copilot-v2__actions button,
+.copilot-v2__history,
+.copilot-v2__sources-row,
+.copilot-v2__composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.copilot-v2__status {
+  justify-content: space-between;
+  color: var(--tt-ink-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.copilot-v2__status svg { flex: none; color: var(--tt-success); }
+.copilot-v2__status[data-status="paused"] svg { color: var(--tt-ink-muted); }
+.copilot-v2__status:is([data-status="looking_up_knowledge"], [data-status="generating"]) svg { color: var(--tt-accent); }
+.copilot-v2__status[data-status="error"] :is([role="status"], svg) { color: #b12b23; }
+
+.copilot-v2__toggle {
+  flex-shrink: 0;
+  min-height: 26px;
+  border: none;
+  background: transparent;
+  color: var(--tt-ink-secondary);
+  font-size: 12px;
+  padding: 0;
+}
+
+.copilot-v2__toggle span {
+  background: #aaaab0;
+  padding: 2px;
+  border-radius: 100px;
+  width: 30px;
+  box-sizing: border-box;
+}
+
+.copilot-v2__toggle span::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: white;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  border-radius: 50%;
+  transition: transform 150ms;
+}
+
+.copilot-v2__toggle[aria-checked="true"] span { background: var(--tt-accent); }
+.copilot-v2__toggle[aria-checked="true"] span::before { transform: translateX(12px); }
+
+.copilot-v2__shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.copilot-v2__shortcuts button {
+  padding: 5px 6px;
+  border-radius: var(--tt-radius-pill);
+  border: 1px solid var(--tt-line);
+  background: var(--tt-surface);
+  color: #005fbe;
+  min-height: 32px;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.copilot-v2__shortcuts button:hover:not(:disabled),
+.copilot-v2__shortcuts button[aria-busy="true"] {
+  background: var(--tt-accent-soft);
+  border-color: var(--tt-accent-border);
+}
+
+.copilot-v2__feed {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  padding: 2px 14px 10px;
+}
+
+.copilot-v2__empty,
+.copilot-v2 > .copilot-v2__reference {
+  margin: 14px;
+  color: var(--tt-ink-muted);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.copilot-v2__card {
+  margin-bottom: 12px;
+  padding: 13px 16px 14px;
+  background: var(--tt-surface);
+  color: var(--tt-ink);
+  border-radius: var(--tt-radius-lg);
+  box-shadow: var(--tt-shadow-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.copilot-v2__heading {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--tt-ink-muted);
+}
+
+.copilot-v2__meta { flex-wrap: wrap; }
+.copilot-v2__time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.copilot-v2__badge {
+  padding: 4px 8px;
+  color: #005fbe;
+  background: var(--tt-accent-soft);
+  border-radius: var(--tt-radius-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.copilot-v2__card[data-kind="deep_answer"] .copilot-v2__badge { background: #edf0ff; color: #394eba; }
+.copilot-v2__card[data-kind="concept_explain"] .copilot-v2__badge { background: #f4edff; color: #7450ad; }
+.copilot-v2__card[data-kind="catch_up"] .copilot-v2__badge { background: #eff3f8; color: #455e7c; }
+.copilot-v2__card[data-kind="follow_up_questions"] .copilot-v2__badge { background: #e2f7f7; color: #006c70; }
+.copilot-v2__card[data-kind="suggested_reply"] .copilot-v2__badge { background: var(--tt-success-soft); color: #14723e; }
+.copilot-v2__card[data-kind="action_risk"] .copilot-v2__badge { background: var(--tt-warning-soft); color: var(--tt-warning); }
+
+.copilot-v2__actions { margin-left: auto; gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
+.copilot-v2__actions button,
+.copilot-v2__history {
+  min-height: 28px;
+  gap: 4px;
+  background: transparent;
+  color: var(--tt-ink-secondary);
+  border: 0;
+  border-radius: var(--tt-radius-sm);
+  padding: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.copilot-v2__history { margin: 0 auto 10px; font-size: 13px; }
+.copilot-v2__actions button:hover:not(:disabled),
+.copilot-v2__history:hover {
+  color: #005fbe;
+  background: var(--tt-accent-soft);
+}
+
+.copilot-v2__card h3 { margin: 8px 0; font-size: 16px; line-height: 1.4; }
+.copilot-v2__markdown,
+.copilot-v2__card blockquote {
+  font-size: 14px;
+  color: var(--tt-ink-secondary);
+  line-height: 1.7;
+}
+
+.copilot-v2__markdown :is(p, ul, ol, pre) { margin: 0.48em 0; line-height: inherit; font-size: inherit; }
+.copilot-v2__markdown :is(h1, h2, h3, h4, h5, h6) { margin: 0.8em 0 0.3em; color: var(--tt-ink); font-size: 15px; }
+.copilot-v2__markdown :is(ul, ol) { padding-left: 1.4em; }
+.copilot-v2__markdown li + li { margin-top: 0.48em; }
+.copilot-v2__markdown strong { color: var(--tt-ink); font-weight: 650; }
+.copilot-v2__markdown code { background: var(--tt-surface-subtle); border-radius: 5px; padding: 2px 4px; font-size: 0.94em; }
+.copilot-v2__markdown pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.copilot-v2__markdown pre code { display: block; padding: 8px 10px; }
+.copilot-v2__card blockquote { margin: 8px 0 0; padding-left: 10px; border-left: 3px solid var(--tt-accent-border); }
+
+.copilot-v2__sources,
+.copilot-v2__card .copilot-v2__reference {
+  display: block;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--tt-ink-muted);
+}
+
+.copilot-v2__sources-row { gap: 0; flex-wrap: wrap; }
+.copilot-v2__sources-row > span::after { content: "："; }
+.copilot-v2__sources-row button {
+  max-width: 100%;
+  padding: 3px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copilot-v2__sources-row button + button::before { content: "·"; margin: 0 5px; }
+.copilot-v2__sources-row button:is(:hover, [aria-expanded="true"]) { color: var(--tt-accent); }
+.copilot-v2__sources blockquote { font-size: 13px; }
+.copilot-v2__cursor { display: block; width: 6px; height: 14px; border-radius: 3px; background: var(--tt-accent); }
+
+.copilot-v2__composer {
+  padding: 6px 7px 6px 14px;
+  margin: 6px 14px 14px;
+  background: var(--tt-surface);
+  border: 1px solid var(--tt-line-strong);
+  border-radius: var(--tt-radius-xl);
+}
+
+.copilot-v2__composer:focus-within { border-color: var(--tt-accent); }
+.copilot-v2 .copilot-v2__composer input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  height: 30px;
+  font-size: 13px;
+  box-shadow: none;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+
+.copilot-v2__composer button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 50%;
+  padding: 0;
+  background: var(--tt-accent);
+  color: white;
+}
+
+.copilot-v2__composer button:disabled { background: var(--tt-surface-hover); color: var(--tt-ink-muted); opacity: 1; }
+@keyframes copilot-pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: no-preference) {
+  .copilot-v2__cursor { animation: copilot-pulse 1s ease-in-out infinite; }
+}
+
+@container (max-width: 390px) {
+  .copilot-v2__controls,
+  .copilot-v2__feed { padding-inline: 10px; }
+  .copilot-v2__card { padding-inline: 12px; }
+  .copilot-v2__composer { margin-inline: 10px; }
+}
+
+@container (max-width: 312px) {
+  .copilot-v2__actions button svg { display: none; }
+  .copilot-v2__badge { padding-inline: 6px; }
+  .copilot-v2__time { font-size: 11px; }
+}
+
+@container (min-width: 570px) {
+  .copilot-v2__shortcuts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

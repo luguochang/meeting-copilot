@@ -342,6 +342,6 @@ class _StreamFacade(_ModuleType):
 
 # All components have been imported by the public entry points at this stage.
 _components = tuple(
-    module for key, module in tuple(_modules.items()) if key.startswith(f"{__package__}.asr.") and module is not None
+    module for key, module in tuple(_modules.items()) if key.rpartition(".")[0] == f"{__package__}.asr" and module is not None
 )
 _modules[__name__].__class__ = _StreamFacade

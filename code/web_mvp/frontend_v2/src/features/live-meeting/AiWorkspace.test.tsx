@@ -91,9 +91,10 @@ it("keeps manual questions available while Pi is switched off and restores the c
   expect(screen.queryByRole("tab", { name: "实时教练" })).not.toBeInTheDocument();
   expect(ask).toHaveAttribute("aria-selected", "true");
   fireEvent.keyDown(ask, { key: "ArrowRight" });
-  expect(screen.getByRole("tab", { name: "会议目标" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "实时副驾" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByText(/实时副驾已关闭/)).toBeVisible();
   view.rerender(<AiWorkspace {...props} coachRuntime={{ state: "idle", label: "监听中", level: null, detail: null }} />);
-  fireEvent.click(screen.getByRole("tab", { name: "实时教练" }));
+  fireEvent.click(screen.getByRole("tab", { name: "实时副驾" }));
   expect(screen.getByRole("button", { name: "自己提问" })).toBeVisible();
 });
 
@@ -166,7 +167,7 @@ it("keeps deliberate participation and history available when no intervention is
   expect(screen.getByRole("button", { name: "帮我组织回应" })).toBeEnabled();
   fireEvent.click(screen.getByText("过去建议"));
   expect(screen.getByRole("list", { name: "过去的教练建议" })).toHaveTextContent("先确认负责人，再承诺时间。");
-  const coachTab = screen.getByRole("tab", { name: "实时教练" });
+  const coachTab = screen.getByRole("tab", { name: "实时副驾" });
   const askTab = screen.getByRole("tab", { name: "询问 AI" });
   expect(coachTab).toHaveAttribute("aria-controls", screen.getByRole("tabpanel").id);
   fireEvent.click(screen.getByRole("button", { name: "自己提问" }));
@@ -279,8 +280,9 @@ it("shows recent discussion as a bounded timeline that can reveal earlier items"
     />,
   );
 
-  await screen.findByRole("tab", { name: "实时教练" });
+  await screen.findByRole("tab", { name: "实时副驾" });
   fireEvent.click(screen.getByRole("tab", { name: "询问 AI" }));
+  fireEvent.click(screen.getByRole("button", { name: "刚刚讨论" }));
   const timeline = await screen.findByRole("list", { name: "最近讨论时间线" });
   expect(timeline).toHaveTextContent("讨论内容 6");
   expect(timeline).not.toHaveTextContent("讨论内容 1");
@@ -385,69 +387,66 @@ it("asks against a transcript selection, streams the answer, persists the thread
   });
 });
 
-it("edits meeting focus points as a new version without replacing prior context", async () => {
-  let version = 1;
-  let focusPoints = ["断句", "术语"];
-  const snapshot = () => ({
-    meetingId: "meeting-1",
-    hotwords: ["FunASR"],
-    inputSource: "microphone" as const,
-    inputDeviceId: null,
-    inputDeviceName: null,
-    noticeAcknowledged: true,
-    presetId: "project" as const,
-    meetingGoal: "验收中文实时会议",
-    participantRole: "产品负责人",
-    focusPoints,
-    outputFormat: "action_plan" as const,
-    proactiveSuggestionPolicy: "low_frequency" as const,
-    liveAnalysisProfile: "participation" as const,
-    version,
-    updatedAtMs: version,
-  });
+it("migrates a retired meeting goal tab without reading or overwriting historical preparation", async () => {
+  sessionStorage.setItem("meeting-copilot-ai-view:meeting-1", JSON.stringify({ tab: "context" }));
   const api = {
-    getAskThreads: vi.fn(async () => []),
-    getChapters: vi.fn(async () => []),
-    getMeetingPreparation: vi.fn(async () => snapshot()),
-    getMeetingPreparationVersions: vi.fn(async () => [snapshot()]),
-    saveMeetingPreparation: vi.fn(async (_meetingId, preparation) => {
-      version += 1;
-      focusPoints = preparation.focusPoints ?? [];
-    }),
+    getMeetingPreparationVersions: vi.fn(),
+    saveMeetingPreparation: vi.fn(),
   } as unknown as MeetingApi;
+  render(<AiWorkspace {...knowledgeProps(api)} />);
+  expect(screen.getAllByRole("tab").map((x) => x.textContent)).toEqual(["实时副驾", "询问 AI"]);
+  fireEvent.click(screen.getByRole("tab", { name: "询问 AI" }));
+  expect(screen.queryByText("刚刚讨论")).not.toBeInTheDocument();
+  expect(screen.queryByText("我刚错过了什么")).not.toBeInTheDocument();
+  expect(screen.queryByText("本次会议目标")).not.toBeInTheDocument();
+  expect(api.getMeetingPreparationVersions).not.toHaveBeenCalled();
+  expect(api.saveMeetingPreparation).not.toHaveBeenCalled();
+});
 
-  render(
-    <AiWorkspace
-      meetingId="meeting-1"
-      api={api}
-      selection={null}
-      askSelectionNonce={0}
-      currentTopic={null}
-      followUp={null}
-      openQuestions={[]}
-      suggestions={[]}
-      decisionCandidates={[]}
-      actionItems={[]}
-      risks={[]}
-      onEvidence={vi.fn()}
-      onFeedback={vi.fn()}
-      onFactStatus={vi.fn()}
-      onMessage={vi.fn()}
-    />,
-  );
-
-  fireEvent.click(await screen.findByRole("tab", { name: "会议目标" }));
-  expect(await screen.findByDisplayValue("验收中文实时会议")).toBeVisible();
-  fireEvent.change(screen.getByPlaceholderText("用逗号分隔关注点"), {
-    target: { value: "断句、断线恢复、纪要隔离" },
+it.each([
+  ["explain", "通用背景知识"],
+  ["extract_action_items", "提炼行动项"],
+  ["mark_pending", "待确认事项"],
+] as const)("automatically submits %s once for the explicit transcript selection", async (action, prompt) => {
+  const askMeeting = vi.fn().mockResolvedValue({ message: assistantMessage(), threadId: "thread-1" });
+  const api = { askMeeting } as unknown as MeetingApi;
+  const props = { ...knowledgeProps(api), selectionAction: action, askSelectionNonce: 1,
+    selection: { segmentIds: ["original"], text: "灰度熔断" } };
+  const view = render(<AiWorkspace {...props} />);
+  await waitFor(() => expect(askMeeting).toHaveBeenCalledTimes(1));
+  expect(askMeeting.mock.calls[0][1]).toMatchObject({
+    question: expect.stringContaining(prompt), scope: "selection", segmentIds: ["original"],
   });
-  fireEvent.click(screen.getByRole("button", { name: "保存新版本" }));
+  expect(askMeeting.mock.calls[0][1].question).toContain("灰度熔断");
+  expect(askMeeting.mock.calls[0][1].question).not.toContain("不要补充");
+  view.rerender(<AiWorkspace {...props} selection={{ ...props.selection }} />);
+  expect(askMeeting).toHaveBeenCalledTimes(1);
+});
 
-  await waitFor(() => expect(api.saveMeetingPreparation).toHaveBeenCalledWith(
-    "meeting-1",
-    expect.objectContaining({ focusPoints: ["断句", "断线恢复", "纪要隔离"], liveAnalysisProfile: "participation" }),
-  ));
-  await waitFor(() => expect(screen.getByText(/版本 2/)).toBeVisible());
+it("moves focus from the transcript to the mounted question field without sending", async () => {
+  const api = { askMeeting: vi.fn() } as unknown as MeetingApi;
+  const props = { ...knowledgeProps(api), meetingId: "focus-change" };
+  const ui = render(<AiWorkspace {...props} />);
+  ui.rerender(<AiWorkspace {...props} askSelectionNonce={1}
+    selection={{ text: "新的段落", segmentIds: ["new"] }} />);
+  const input = await screen.findByPlaceholderText("询问决策、风险、上下文或下一步");
+  await waitFor(() => expect(input).toHaveFocus());
+  expect(screen.getByLabelText("提问范围")).toHaveValue("selection");
+  expect(api.askMeeting).not.toHaveBeenCalled();
+});
+
+it("quotes a card in Ask AI and focuses the editable draft without submitting it", async () => {
+  const api = { askMeeting: vi.fn() } as unknown as MeetingApi;
+  render(<AiWorkspace {...knowledgeProps(api)} copilotV2={{ enabled: true, automatic: true, latest: null, cards: [{
+    id: "a", jobId: "x", kind: "concept_explain", headline: "幂等重试", body: "**支付流水号**只能用一次",
+    speakableLine: "", evidence: [], groundingMode: "reference",
+  }] }} />);
+  fireEvent.click(screen.getByRole("button", { name: "继续追问" }));
+  const input = screen.getByPlaceholderText("询问决策、风险、上下文或下一步");
+  await waitFor(() => expect(input).toHaveFocus());
+  expect((input as HTMLTextAreaElement).value).toContain("幂等重试");
+  expect((input as HTMLTextAreaElement).value).toContain("支付流水号");
+  expect(api.askMeeting).not.toHaveBeenCalled();
 });
 
 const knowledgeRef: DocumentSourceEvidence = { sourceType: "document", sourceId: "span", documentId: "doc", projectId: "project", title: "预算", versionId: "version", version: 2, contentHash: "hash", locator: { type: "pdf_page", page: 3 }, quote: "预算三万元", contextRevision: 3 };
@@ -477,8 +476,7 @@ it.each([
   expect(posts).toHaveLength(1); expect(posts[0][0]).toBe("/v2/meetings/meeting-1/coach/request");
   expect(JSON.parse(String(posts[0][1].body))).toEqual({ request: "", answer_id: null, intent });
   expect(requests.some(([, init]) => init?.method === "PUT")).toBe(false);
-  fireEvent.click(screen.getByRole("tab", { name: "会议目标" }));
-  expect(await screen.findByText(/本场主要帮助：优先回答听到的问题/)).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "会议目标" })).not.toBeInTheDocument();
 });
 it("routes a contribution through the structured own-job result without using the legacy status result", async () => {
   const request = vi.fn().mockResolvedValue("own-job");
@@ -516,7 +514,7 @@ it("asks confirmed project sources without transcript and preserves mixed refere
   const knowledgeApi = { getMeetingContext: vi.fn(), getMeetingSource: vi.fn() } as unknown as KnowledgeApi;
   render(<AiWorkspace {...knowledgeProps(api)} knowledgeApi={knowledgeApi} />);
   fireEvent.click(screen.getByRole("tab", { name: "询问 AI" })); await screen.findByText(answer.content);
-  expect(screen.getByRole("checkbox", { name: "同时参考本场已启用附件与所选项目的已确认资料" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "同时参考本场附件和已确认的项目资料" })).toBeChecked();
   expect(screen.getByRole("option", { name: "本场资料（无需会议文字）" })).toHaveValue("project");
   fireEvent.change(screen.getByLabelText("提问范围"), { target: { value: "project" } }); fireEvent.change(screen.getByPlaceholderText("询问决策、风险、上下文或下一步"), { target: { value: "预算多少？" } }); fireEvent.click(screen.getByRole("button", { name: "发送问题" }));
   await waitFor(() => expect(api.askMeeting).toHaveBeenCalledWith("meeting-1", expect.objectContaining({ scope: "project", includeKnowledge: true, question: "预算多少？", segmentIds: undefined }), expect.any(Function)));
@@ -532,14 +530,14 @@ it("retains stale Ask content and citations while blocking save as current facts
 it("shows a real Ask-sourced user candidate with typed evidence without fabricating formal AI provenance", async () => {
   const api = { getAskThreads: vi.fn().mockResolvedValue([]), getChapters: vi.fn().mockResolvedValue([]), listNotes: vi.fn().mockResolvedValue([]) } as unknown as MeetingApi;
   const candidate = { id: "candidate", text: "用户保存的预算候选", status: "candidate" as const, confidence: null, evidenceSegmentIds: [], evidenceSpans: [], updatedAtMs: 1, formalAi: null, sourceMessageId: "assistant-real", sourceEvidence: [knowledgeRef], evidenceStatus: "valid" as const };
-  render(<AiWorkspace {...knowledgeProps(api)} decisionCandidates={[candidate]} />); fireEvent.click(screen.getByRole("tab", { name: "会议目标" })); await screen.findByText(candidate.text); expect(screen.getByText("来自保存的 AI 回答，仍需你确认。")).toBeInTheDocument(); expect(screen.getByText("查看全部依据 · 1 条")).toBeInTheDocument();
+  render(<AiWorkspace {...knowledgeProps(api)} decisionCandidates={[candidate]} />); fireEvent.click(screen.getByRole("tab", { name: "询问 AI" })); fireEvent.click(screen.getByText("会议事实与待办")); await screen.findByText(candidate.text); expect(screen.getByText("来自保存的 AI 回答，仍需你确认。")).toBeInTheDocument(); expect(screen.getByText("查看全部依据 · 1 条")).toBeInTheDocument();
 });
 it.each([2, 3])("creates pending project candidates only from the exact current human meeting fact version %s", async (sourceVersion) => {
   const api = { getAskThreads: vi.fn().mockResolvedValue([]), getChapters: vi.fn().mockResolvedValue([]), listNotes: vi.fn().mockResolvedValue([]) } as unknown as MeetingApi;
   const candidate = { id: "human-fact", text: "人工确认预算", status: "confirmed" as const, confidence: null, evidenceSegmentIds: [], evidenceSpans: [], updatedAtMs: 1, formalAi: null, version: 2, sourceMessageId: "assistant-real", sourceEvidence: [knowledgeRef], evidenceStatus: "valid" as const };
   const source = { sourceType: "meeting_entity" as const, sourceId: candidate.id, projectId: "project", meetingId: "meeting-1", version: sourceVersion, contentHash: "human-hash", quote: candidate.text, locator: { type: "meeting_entity", kind: "decision" } };
   const projectApi = { getMeetingState: vi.fn().mockResolvedValue({ projectId: "project", revision: 7, decisions: [], unfinishedTasks: [], openQuestions: [], truncated: false }), getSource: vi.fn().mockResolvedValue(source), createProposal: vi.fn().mockResolvedValue({ id: "pending" }) } as unknown as ProjectOutcomesApi;
-  const props = knowledgeProps(api); render(<AiWorkspace {...props} projectApi={projectApi} decisionCandidates={[candidate]} />); fireEvent.click(screen.getByRole("tab", { name: "会议目标" })); fireEvent.click(await screen.findByRole("button", { name: "加入项目候选" }));
+  const props = knowledgeProps(api); render(<AiWorkspace {...props} projectApi={projectApi} decisionCandidates={[candidate]} />); fireEvent.click(screen.getByRole("tab", { name: "询问 AI" })); fireEvent.click(screen.getByText("会议事实与待办")); fireEvent.click(await screen.findByRole("button", { name: "加入项目候选" }));
   if (sourceVersion === 2) await waitFor(() => expect(projectApi.createProposal).toHaveBeenCalledWith("project", [{ action: "create", type: "decision", text: candidate.text, status: "active", sourceRefs: [source] }], 7, "meeting-1"));
   else { await waitFor(() => expect(props.onMessage).toHaveBeenCalledWith(expect.stringContaining("会议事项已更新"))); expect(projectApi.createProposal).not.toHaveBeenCalled(); }
 });

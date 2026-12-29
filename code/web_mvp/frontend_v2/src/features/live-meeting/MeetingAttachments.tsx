@@ -5,14 +5,36 @@ import type { AttachmentDetail, AttachmentSpan, MaterialsApi, MaterialSet, Meeti
 import type { MeetingAttachmentSourceEvidence } from "../../domain/events";
 import { useModalDialog } from "../../components/useModalDialog";
 import { forgetMaterialDraft, readMaterialDraftPointer, rememberMaterialDraft } from "./materialDraftPointer";
+import type { KnowledgeApi } from "../../api/knowledge";
+import { usePreflightKnowledge } from "./usePreflightKnowledge";
+import { MeetingMaterialsProject } from "./MeetingMaterialsProject";
 import "./meetingAttachments.css";
+import "./materialsDrawer.css";
+import "./attachmentUse.css";
+
+function AttachmentRow({ item, selected, disabled, onSelect, onToggle }: {
+  item: MeetingAttachment; selected: boolean; disabled: boolean;
+  onSelect(): void; onToggle?: () => void;
+}) {
+  const label = item.enabled ? "用于本场" : item.import_status === "needs_ocr" ? "扫描件，请上传文字版"
+    : item.error_message ?? (item.latest_version_id ? "未启用" : "提取中");
+  return <div className="attachment-use-row">
+    <button type="button" aria-pressed={selected} disabled={disabled} onClick={onSelect}>
+      <FileText size={15} /><span>{item.title}<small>{label}</small></span>
+    </button>
+    {item.latest_version_id && onToggle && <input type="checkbox" role="switch"
+      aria-label={`用于本场 · ${item.title}`} title="用于本场" checked={item.enabled}
+      disabled={disabled} onChange={onToggle} />}
+  </div>;
+}
 
 const WARNINGS: Record<string, string> = {
   docx_images_headers_footers_not_extracted: "图片、页眉和页脚未转换成文字，请核对是否缺少关键内容。",
   pdf_partial_ocr_required: "部分 PDF 页面没有可提取文字；当前仅包含已提取部分，请补充文本版。",
   docx_complex_tables_review_required: "复杂表格已按文字顺序提取，合并或嵌套关系需要人工核对。",
 };
-export function MeetingAttachments({ api, meetingId, materialSet, onSetChange, onChanged, source, onSourceClosed, onRecoveryPending }: {
+export function MeetingAttachments({ api, meetingId, knowledgeApi, preflight, materialSet, onSetChange, onChanged, source, onSourceClosed, onRecoveryPending }: {
+  knowledgeApi?: KnowledgeApi; preflight?: boolean;
   api: MaterialsApi; meetingId: string | null; materialSet?: MaterialSet | null; onSetChange?(set: MaterialSet | null): void;
   onChanged?(): void; source?: MeetingAttachmentSourceEvidence | null; onSourceClosed?(): void; onRecoveryPending?(pending: boolean): void;
 }) {
@@ -31,7 +53,37 @@ export function MeetingAttachments({ api, meetingId, materialSet, onSetChange, o
   useEffect(() => { if (open && source) sourceAnchor.current?.scrollIntoView?.({ block: "nearest" }); }, [open, source, spans]);
   const dirty = edit && content !== spans.map((s) => s.text).join("\n\n");
   const selectedItem = items.find((item) => item.id === selected);
-  const close = () => { if (busy || dirty) { setError(dirty ? "正文有未保存修改，请保存或取消编辑后关闭。" : "正在保存，请稍候。"); return; } setOpen(false); onSourceClosed?.(); };
+  const project = usePreflightKnowledge(knowledgeApi, meetingId, open);
+  const [projectError, setProjectError] = useState("");
+  const close = () => {
+    if (busy || dirty) {
+      setError(dirty ? "正文有未保存修改，请保存或取消编辑后关闭。" : "正在保存，请稍候。");
+      return;
+    }
+    if (project?.dirty) {
+      setProjectError("项目范围尚未保存，请先保存或取消更改。");
+      return;
+    }
+    setOpen(false);
+    setProjectError("");
+    onSourceClosed?.();
+  };
+  const saveProject = async () => {
+    if (!meetingId || !project?.dirty || busy) return;
+    const owner = scope.current;
+    setBusy(true);
+    setProjectError("");
+    try {
+      await project.save(meetingId);
+      if (scope.current !== owner) return;
+      setNotice("资料范围已保存，后续回答使用这一范围。");
+      onChanged?.();
+    } catch {
+      if (scope.current === owner) setProjectError("未保存项目范围，请重试。");
+    } finally {
+      if (scope.current === owner) setBusy(false);
+    }
+  };
   const dialog = useModalDialog(open, close);
   useEffect(() => {
     if (!open) return;
@@ -123,9 +175,28 @@ export function MeetingAttachments({ api, meetingId, materialSet, onSetChange, o
       const freshSet = result.material_set ?? (await api.get(target.id)).material_set;
       if (scope.current !== owner) return;
       install(freshSet);
-      setSelected(result.attachment.id); setNotice("文件已上传，转换后检查正文，再用于本场背景。"); setRefresh((n) => n + 1);
+      setSelected(result.attachment.id); setNotice(""); setRefresh((n) => n + 1);
     } catch (reason) { if (scope.current === owner) setError(reason instanceof Error ? reason.message : "上传失败"); }
     finally { if (scope.current === owner) setBusy(false); uploading.current = false; }
+  };
+  const toggleUse = async (item: MeetingAttachment) => {
+    if (!set || busy || dirty) return;
+    const owner = scope.current;
+    setBusy(true);
+    setError("");
+    try {
+      // Re-enabling must preserve a previously restricted span selection.
+      const result = await api.use(set.id, item.id, item.active_version_id ?? item.latest_version_id,
+        !item.enabled, item.revision, item.selected_span_ids);
+      if (owner !== scope.current) return;
+      install(result.material_set);
+      setNotice(item.enabled ? "已停用，后续回答不再参考此文件。" : "已用于本场。");
+      onChanged?.();
+    } catch {
+      if (owner === scope.current) setError("未能更改附件状态，请核对后重试。");
+    } finally {
+      if (owner === scope.current) { setBusy(false); setRefresh((n) => n + 1); }
+    }
   };
   const mutate = async (operation: "save" | "use" | "disable") => {
     if (!set || !detail || busy) return; setBusy(true); setError(""); const owner = scope.current;
@@ -187,24 +258,34 @@ export function MeetingAttachments({ api, meetingId, materialSet, onSetChange, o
   const historical = Boolean(source && detail && source.versionId !== (detail.latest_version_id ?? detail.version?.id));
   const isSourceSpan = (span: AttachmentSpan) => Boolean(source && span.version_id === source.versionId && (source.ordinal !== undefined ? span.ordinal === source.ordinal : source.sourceId === span.id || source.sourceId === `material_span_${span.id}`));
   return <>
-    <button className="secondary-button" type="button" onClick={() => setOpen(true)}><Paperclip size={15} />本场资料{items.length ? ` · ${items.length}` : "（可选）"}</button>
-    {open ? createPortal(<div className="drawer-layer meeting-attachments-layer"><button className="drawer-scrim" aria-label="关闭本场资料" onClick={close} /><section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="meeting-attachments-title" className="meeting-attachments-dialog" tabIndex={-1}>
-      <header><div><h2 id="meeting-attachments-title">本场资料</h2><p>{meetingId ? "仅用于这场讨论，长期整理可在会后进行。" : "先准备文件；无需建项目，转换不阻塞开始录音。"}</p></div><button type="button" className="icon-button" onClick={close} aria-label="关闭资料抽屉"><X size={18} /></button></header>
-      <label className="attachment-upload"><span className="secondary-button">添加 DOCX、文本 PDF、TXT 或 MD</span><small>文件在后台转换，先核对正文再用于本场；录音无需等待转换。</small><input type="file" accept=".docx,.pdf,.txt,.md" disabled={busy || loading || dirty} onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = ""; }} /></label>
+    <button className="secondary-button" type="button" onClick={() => setOpen(true)}><Paperclip size={15} />{preflight ? "本场附件" : "本场资料"}{items.length ? ` · ${items.length}` : ""}</button>
+    {open ? createPortal(<div className="drawer-layer meeting-attachments-layer"><button className="drawer-scrim" aria-label="关闭本场资料" onClick={close} /><section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="meeting-attachments-title" className="meeting-attachments-dialog materials-drawer" tabIndex={-1}>
+      <header><div><h2 id="meeting-attachments-title">本场资料</h2></div><button type="button" className="icon-button" onClick={close} aria-label="关闭资料抽屉"><X size={18} /></button></header>
+      <div className="materials-scroll">
+      {project && knowledgeApi && <MeetingMaterialsProject api={knowledgeApi} scope={project} disabled={busy || dirty}
+        onSave={() => void saveProject()} onEdit={() => { setProjectError(""); setNotice(""); }} />}
+      {projectError && !project?.error && <p className="inline-error" role="alert">{projectError}</p>}
+      <div className="launch-label"><Paperclip size={16} />本场临时附件</div>
+      <label className="attachment-upload"><span className="secondary-button">添加 DOCX、文本 PDF、TXT 或 MD</span><small>提取成功后自动用于本场，可随时停用。</small><input type="file" accept=".docx,.pdf,.txt,.md" disabled={busy || loading || dirty} onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = ""; }} /></label>
       {loading || busy ? <p role="status"><LoaderCircle size={15} className="spin" />{busy ? "正在处理资料…" : "正在读取资料…"}</p> : null}
       {error ? <p role="alert" className="inline-error">{error}<button className="secondary-button" type="button" onClick={() => { setError(""); setRefresh((n) => n + 1); }}>刷新资料状态</button></p> : null}
       {notice ? <p role="status">{notice}</p> : null}
-      {set?.state === "draft" ? <div className="attachment-draft-tools"><small>{items.length} 个会前文件 · 原件约 {(items.reduce((bytes, item) => bytes + item.file_size_bytes, 0) / 1024 / 1024).toFixed(2)} MiB · 草稿保留到你删除或绑定会议</small>{confirmDraftRemoval ? <><p>删除这些会前文件、正文和转换任务，不会删除任何会议。</p><button className="danger-button" type="button" disabled={busy || dirty} onClick={() => void removeDraft()}>确认删除草稿资料</button><button className="secondary-button" type="button" disabled={busy} onClick={() => setConfirmDraftRemoval(false)}>保留草稿资料</button></> : <button className="secondary-button" type="button" disabled={busy || dirty} onClick={() => setConfirmDraftRemoval(true)}>删除会前草稿资料</button>}</div> : null}
-      <div className="meeting-attachments-content"><nav aria-label="本场附件">{items.map((item) => <button key={item.id} type="button" aria-pressed={selected === item.id} disabled={busy || dirty} onClick={() => { setSelected(item.id); onSourceClosed?.(); }}><FileText size={15} /><span>{item.title}<small>{item.enabled ? "用于本场" : item.latest_version_id ? "可预览 · 未启用" : item.import_status === "needs_ocr" ? "未提取文字" : item.error_message ?? "转换中"}</small></span></button>)}{!items.length && !loading ? <p>无需资料也能使用现场建议。有相关文件时再添加。</p> : null}</nav>
+      {set?.state === "draft" ? <div className="attachment-draft-tools"><small>{items.length} 个会前文件 · 开会时自动关联</small>{confirmDraftRemoval ? <><p>删除这些会前文件、正文和转换任务，不会删除任何会议。</p><button className="danger-button" type="button" disabled={busy || dirty} onClick={() => void removeDraft()}>确认删除草稿资料</button><button className="secondary-button" type="button" disabled={busy} onClick={() => setConfirmDraftRemoval(false)}>保留草稿资料</button></> : <button className="secondary-button" type="button" disabled={busy || dirty} onClick={() => setConfirmDraftRemoval(true)}>删除会前草稿资料</button>}</div> : null}
+      <div className="meeting-attachments-content"><nav aria-label="本场附件">{items.map((item) => (
+        <AttachmentRow key={item.id} item={item} selected={selected === item.id} disabled={busy || dirty}
+          onSelect={() => { setSelected(item.id); onSourceClosed?.(); }}
+          onToggle={source ? undefined : () => void toggleUse(item)} />
+      ))}{!items.length && !loading ? <p>无需资料也能使用现场建议。有相关文件时再添加。</p> : null}</nav>
       <section aria-label="附件正文">{detail ? <><div className="attachment-body-scroll"><h3>{detail.attachment.title}</h3><p>{source?.attachmentId === selected ? `来源第 ${source.version} 版` : detail.version ? `第 ${detail.version.number} 版` : "等待转换"}{historical ? " · 历史版本，仅供核对" : ""}</p>{detail.version?.warnings.map((warning, index) => <p className="inline-warning" key={index}>{WARNINGS[warning] ?? warning}</p>)}{detail.attachment.error_message ? <p className="inline-error">{detail.attachment.error_message}</p> : null}
-        {!source && detail.version ? <fieldset className="attachment-range"><legend>本场允许读取的范围</legend><label><input type="radio" name={`attachment-range-${detail.attachment.id}`} checked={rangeMode === "all"} disabled={busy || edit} onChange={() => setRangeMode("all")} />允许使用整个文件</label><label><input type="radio" name={`attachment-range-${detail.attachment.id}`} checked={rangeMode === "selected"} disabled={busy || edit} onChange={() => setRangeMode("selected")} />仅使用选中的正文片段</label>{rangeMode === "selected" ? <small>已选 {selectedSpans.length} 段；加载后续正文可继续选择，跨页选择会保留。</small> : null}<p>用于背景表示允许按相关片段取用，不代表 AI 已通读全文。</p>{detail.attachment.enabled ? <small>已启用{detail.attachment.active_version_id === detail.version.id ? `第 ${detail.version.number} 版` : "较早版本"} · {detail.attachment.selected_span_ids === null ? "允许整个文件" : `仅允许 ${detail.attachment.selected_span_ids.length} 段`}</small> : <small>尚未用于本场；上传和预览不会自动启用。</small>}</fieldset> : null}
+        {!source && detail.version ? <fieldset className="attachment-range"><legend>本场允许读取的范围</legend><label><input type="radio" name={`attachment-range-${detail.attachment.id}`} checked={rangeMode === "all"} disabled={busy || edit} onChange={() => setRangeMode("all")} />允许使用整个文件</label><label><input type="radio" name={`attachment-range-${detail.attachment.id}`} checked={rangeMode === "selected"} disabled={busy || edit} onChange={() => setRangeMode("selected")} />仅使用选中的正文片段</label>{rangeMode === "selected" ? <small>已选 {selectedSpans.length} 段；加载后续正文可继续选择，跨页选择会保留。</small> : null}{detail.attachment.enabled ? <small>已启用{detail.attachment.active_version_id === detail.version.id ? `第 ${detail.version.number} 版` : "较早版本"} · {detail.attachment.selected_span_ids === null ? "允许整个文件" : `仅允许 ${detail.attachment.selected_span_ids.length} 段`}</small> : <small>未启用，可选择引用范围。</small>}</fieldset> : null}
         {sectionTitles.length ? <details><summary>原文结构 · {detail?.version?.content_characters ?? 0} 字符</summary><ol>{sectionTitles.map((title, index) => <li key={index}>{title}</li>)}</ol><small>来自原文标题和页段；完整正文按页段加载。</small></details> : null}
         {edit ? <textarea aria-label="修正附件正文" value={content} maxLength={2_000_000} onChange={(event) => setContent(event.target.value)} /> : <div className="attachment-spans">{spans.map((span) => <article key={span.id} ref={isSourceSpan(span) ? sourceAnchor : null} className={isSourceSpan(span) ? "attachment-span-highlight" : undefined}><small>{!source && rangeMode === "selected" ? <label><input type="checkbox" disabled={busy} aria-label={`选用第 ${span.ordinal + 1} 段`} checked={selectedSpans.includes(span.id)} onChange={(event) => setSelectedSpans((old) => event.target.checked ? [...new Set([...old, span.id])] : old.filter((id) => id !== span.id))} />选用此段 · </label> : null}{typeof span.locator.page === "number" ? `第 ${span.locator.page} 页` : `第 ${span.ordinal + 1} 段`}</small><p>{span.text}</p></article>)}</div>}
         {nextOffset !== null ? <button className="secondary-button" type="button" disabled={busy} onClick={() => void more()}>加载后续正文</button> : null}
         {source ? <p>当前显示引用附近的原文，不代表全文。<button className="secondary-button" type="button" onClick={() => { onSourceClosed?.(); setRefresh((n) => n + 1); }}>查看当前完整正文</button></p> : null}
         </div>{detail.version && !historical && !source ? <footer>{edit ? <><button className="secondary-button" type="button" disabled={busy || !dirty} onClick={() => void mutate("save")}>保存新版本</button><button className="secondary-button" type="button" disabled={busy} onClick={() => { setEdit(false); setContent(spans.map((s) => s.text).join("\n\n")); }}>取消编辑</button></> : <button className="secondary-button" type="button" disabled={busy || nextOffset !== null} onClick={() => setEdit(true)}>修正正文</button>}<button className="primary-button" type="button" disabled={busy || dirty || (rangeMode === "selected" && !selectedSpans.length) || (usingPreviewRange)} onClick={() => void mutate("use")}>{usingPreviewRange ? `正在使用第 ${detail.version.number} 版` : "用于本场背景"}</button>{detail.attachment.enabled ? <button className="secondary-button" type="button" disabled={busy || dirty} onClick={() => void mutate("disable")}>停用本场资料</button> : null}</footer> : null}
         {!source ? <footer className="attachment-management">{detail.job && ["failed", "cancelled"].includes(detail.job.status) ? <button className="secondary-button" type="button" disabled={busy || dirty} onClick={() => void manage("retry")}>重试转换</button> : null}{detail.job && ["queued", "pending", "running"].includes(detail.job.status) ? <button className="secondary-button" type="button" disabled={busy || dirty} onClick={() => void manage("cancel")}>取消转换</button> : null}{confirmRemove ? <><span>移除后不再用于本场，原文也会清理。</span><button className="danger-button" type="button" disabled={busy || dirty} onClick={() => void manage("remove")}>确认移除</button><button className="secondary-button" type="button" disabled={busy} onClick={() => setConfirmRemove(false)}>保留附件</button></> : <button className="secondary-button" type="button" disabled={busy || dirty} onClick={() => setConfirmRemove(true)}>移除此附件</button>}</footer> : null}
-      </> : <p>选择文件查看转换正文和警告，然后决定是否用于本场。</p>}</section></div>
+      </> : items.length ? <p>选择文件预览正文或调整引用范围。</p> : null}</section></div>
+      </div>
     </section></div>, document.body) : null}
   </>;
 }

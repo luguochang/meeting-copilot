@@ -20,12 +20,14 @@ from meeting_copilot_web_mvp.transcript_normalizer import normalize as _normaliz
 
 from . import file_asr_profile, sherpa_batch_transcribe
 from .app_constants import _log
+from .file_import_upload import recording_suffix
 from .live_history import _post_meeting_asr_profile
 
 
 class FileSessionTranscriptionMixin:
     async def transcribe_file_session(self, file: UploadFile = File(...)) -> dict[str, Any]:
         """Upload, run the local file recognizer and persist a review session."""
+        suffix = recording_suffix(file.filename)
         ready, provider = await asyncio.to_thread(batch_transcribe.inspect_file_asr, self.data_dir_path)
         if not ready:
             message = (sherpa_batch_transcribe.MISSING_MODEL_MESSAGE
@@ -33,7 +35,6 @@ class FileSessionTranscriptionMixin:
             raise HTTPException(status_code=422, detail=message)
         import tempfile
 
-        suffix = Path(file.filename or "").suffix or ".wav"
         fd, tmp_path = tempfile.mkstemp(suffix=suffix)
         import os as _os
 

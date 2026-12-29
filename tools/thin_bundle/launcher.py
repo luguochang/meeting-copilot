@@ -27,6 +27,7 @@ def configure():
         "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TMP", "TEMP",
         "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "LANG", "APPDATA", "LOCALAPPDATA",
         "MEETING_COPILOT_MODEL_MIRROR_BASE_URL", "MEETING_COPILOT_ASR_IDLE_SECONDS",
+        "MEETING_COPILOT_REALTIME_COACH_ENABLED",
     }
     for key in list(os.environ):
         if key.upper() not in preserve:
@@ -45,7 +46,6 @@ def configure():
         MEETING_COPILOT_SHERPA_MODEL_DIR=str(model),
         MEETING_COPILOT_SHERPA_LAUNCH_DEFAULT=str(model),
         MEETING_COPILOT_REALTIME_COACH_RUNTIME="direct",
-        MEETING_COPILOT_REALTIME_COACH_ENABLED="0",
     )
     DATA.mkdir(exist_ok=True, mode=0o700)
     model.parent.mkdir(exist_ok=True)

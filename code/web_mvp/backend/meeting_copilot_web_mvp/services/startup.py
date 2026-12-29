@@ -11,6 +11,7 @@ from meeting_copilot_web_mvp import desktop_parent_watchdog, llm_service
 from meeting_copilot_web_mvp.pi_coach_runtime import configured_coach_runtime, pi_bridge_prewarm_enabled
 
 from .app_constants import _log
+from .copilot_settings import coach_available, legacy_runtime
 
 
 class StartupMixin:
@@ -84,20 +85,17 @@ class StartupMixin:
             status["reason"] = "disabled_by_environment"
             self.app.state.pi_coach_prewarm = status
             return
-        if configured_coach_runtime() != "pi":
+        if configured_coach_runtime() != "pi" and legacy_runtime():
             status["reason"] = "runtime_not_pi"
             self.app.state.pi_coach_prewarm = status
             return
-        if not self._realtime_coach_enabled():
+        if not self._realtime_coach_enabled() or not coach_available():
             status["reason"] = "coach_disabled"
             self.app.state.pi_coach_prewarm = status
             return
-        try:
-            provider_configured = llm_service.LlmConfig.from_env() is not None
-        except (TypeError, ValueError):
-            provider_configured = False
-        if not provider_configured:
-            status["reason"] = "provider_not_configured"
+        if not legacy_runtime():
+            status["enabled"] = False
+            status["reason"] = "python_runtime"
             self.app.state.pi_coach_prewarm = status
             return
 

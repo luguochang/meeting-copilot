@@ -1,24 +1,23 @@
 import type { KnowledgeApi } from "../../api/knowledge";
 import type { ProjectOutcomesApi } from "../../api/projectOutcomes";
-import { MeetingProjectState } from "../project-workspace/MeetingProjectState";
-import type { MemoryApi } from "../../api/memory";
-import { MemoryPanel } from "../memory/MemoryPanel";
 import { isTranscriptEvidence } from "../../api/sourceEvidence";
-import { MeetingKnowledgeScope } from "../knowledge-library/MeetingKnowledgeScope";
-import { ProjectBriefingCard } from "./ProjectBriefingCard";
-import { SourceEvidenceList } from "../knowledge-library/SourceEvidenceList";
-import { Check, ChevronDown, ChevronUp, Clock3, FileCheck2, ListTodo, LoaderCircle, MessageSquareText, Plus, Quote, Save, Send, Target } from "lucide-react";
-import { SaveAskNoteButton } from "../notes/SaveAskNoteButton";
+import { RecentDiscussion } from "./RecentDiscussion";
+import { LoaderCircle, MessageSquareText, Plus, Send, Sparkles } from "lucide-react";
+import { AskMessage } from "./AskMessage";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import type { MeetingApi } from "../../api/client";
-import type { AskAiMessage, AskAiScope, AskAiThread, MeetingChapter, MeetingPreparationSnapshot } from "../../domain/events";
+import type { AskAiMessage, AskAiScope, AskAiThread, MeetingChapter, MeetingNote, MeetingPreparationSnapshot } from "../../domain/events";
+import type { CopilotCard, CopilotState } from "../../domain/copilotV2";
+import "../../styles/meetingInteraction.css";
+import { CopilotV2Panel } from "./CopilotV2Panel";
 import { NowRail } from "./NowRail";
 import { MeetingFactsPanel } from "./MeetingFactsPanel";
 import type { TranscriptSelection, TranscriptSelectionAction } from "./TranscriptPane";
 
 interface AiWorkspaceProps extends ComponentProps<typeof NowRail> {
-  memoryApi?: MemoryApi;
+  copilotV2?: CopilotState;
+  captureInactive?: boolean;
   projectApi?: ProjectOutcomesApi;
   meetingId: string;
   api: MeetingApi;
@@ -27,7 +26,6 @@ interface AiWorkspaceProps extends ComponentProps<typeof NowRail> {
   selectionAction?: TranscriptSelectionAction;
   preparationRefreshKey?: number;
   knowledgeApi?: KnowledgeApi;
-  onKnowledgeContextSaved?: () => void;
   onEntitiesChanged?: () => void;
 }
 
@@ -40,13 +38,12 @@ const SCOPE_LABELS: Record<AskAiScope, string> = {
 };
 
 const SELECTION_ACTION_PROMPTS: Partial<Record<TranscriptSelectionAction, string>> = {
-  explain: "请解释选中内容的含义、上下文和影响，不要补充原文没有依据的信息。",
+  explain: "请用通俗清晰的分点方式解释这段内容的核心含义、涉及的专业概念和上下文影响。可结合通用背景知识讲透，并区分本场原话与背景补充。",
   extract_action_items: "请从选中内容提炼行动项，列出事项、负责人和截止时间；原文未说明的字段标记为待确认。",
   mark_pending: "请把选中内容整理为一条待确认事项，说明需要确认的问题、当前已知信息和原文依据。",
 };
 
-const CATCH_UP_PROMPT = "我刚错过了什么？请用 3 至 6 条简洁要点说明刚才讨论的主题、已确认结论和仍待确认的问题，并给出原文时间依据。";
-type WorkspaceTab = "ask" | "insights" | "context";
+type WorkspaceTab = "ask" | "insights";
 
 interface AiWorkspaceViewState {
   tab: WorkspaceTab;
@@ -59,7 +56,7 @@ function readWorkspaceViewState(meetingId: string): AiWorkspaceViewState {
     if (!raw) return { tab: "insights", threadId: null };
     const parsed = JSON.parse(raw) as Partial<AiWorkspaceViewState>;
     return {
-      tab: parsed.tab === "ask" || parsed.tab === "context" ? parsed.tab : "insights",
+      tab: parsed.tab === "ask" ? parsed.tab : "insights",
       threadId: typeof parsed.threadId === "string" ? parsed.threadId : null,
     };
   } catch {
@@ -67,27 +64,9 @@ function readWorkspaceViewState(meetingId: string): AiWorkspaceViewState {
   }
 }
 
-function assistantEvidence(message: AskAiMessage): string | null {
-  return message.evidence.find(isTranscriptEvidence)?.segmentId ?? null;
-}
-
-function recentContextKindLabel(kind: "topic" | "decision" | "question"): string {
-  if (kind === "decision") return "结论";
-  if (kind === "question") return "待确认";
-  return "主题";
-}
-
-function recentContextTime(updatedAtMs: number): string {
-  if (!updatedAtMs) return "刚刚";
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(new Date(updatedAtMs));
-}
-
 export function AiWorkspace({
-  memoryApi,
+  copilotV2,
+  captureInactive,
   projectApi,
   meetingId,
   api,
@@ -97,27 +76,25 @@ export function AiWorkspace({
   preparationRefreshKey = 0,
   knowledgeApi,
   onKnowledgeSource,
-  onKnowledgeContextSaved,
   onEntitiesChanged,
   onEvidence,
   onMessage,
   ...railProps
 }: AiWorkspaceProps) {
-  const [selectedTab, setTab] = useState<WorkspaceTab>(() => readWorkspaceViewState(meetingId).tab);
-  const coachDisabled = railProps.coachRuntime?.reason === "disabled_by_setting";
-  const tab = coachDisabled && selectedTab === "insights" ? "ask" : selectedTab;
+  const [selectedTab, setTab] = useState<WorkspaceTab>(() =>
+    !copilotV2 && railProps.coachRuntime?.reason === "disabled_by_setting" ? "ask" : readWorkspaceViewState(meetingId).tab,
+  );
+  const coachDisabled = !copilotV2 && railProps.coachRuntime?.reason === "disabled_by_setting";
+  const tab = selectedTab;
+  const legacy = !copilotV2 && !coachDisabled;
   const [scope, setScope] = useState<AskAiScope>("recent");
   const [includeKnowledge, setIncludeKnowledge] = useState(true);
-  const [knowledgeRefresh, setKnowledgeRefresh] = useState(0);
-  const [boundProject, setBoundProject] = useState<{ meetingId: string; projectId: string | null }>();
-  const memoryProjectId = boundProject?.meetingId === meetingId ? boundProject.projectId : null;
   const [recentMinutes, setRecentMinutes] = useState<1 | 3 | 5 | 10>(3);
-  const [recentContextOpen, setRecentContextOpen] = useState(true);
-  const [recentContextExpanded, setRecentContextExpanded] = useState(false);
   const [chapters, setChapters] = useState<MeetingChapter[]>([]);
   const [chapterId, setChapterId] = useState("");
   const [threads, setThreads] = useState<AskAiThread[]>([]);
   const [savedNoteMessageIds, setSavedNoteMessageIds] = useState<Set<string>>(new Set());
+  const [copilotNotes, setCopilotNotes] = useState<MeetingNote[]>([]);
   const [savedEntityKeys, setSavedEntityKeys] = useState<Set<string>>(new Set());
   const [threadId, setThreadId] = useState<string | null>(() => readWorkspaceViewState(meetingId).threadId);
   const [question, setQuestion] = useState("");
@@ -127,23 +104,12 @@ export function AiWorkspace({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [preparation, setPreparation] = useState<MeetingPreparationSnapshot | null>(null);
-  const [preparationVersionCount, setPreparationVersionCount] = useState(0);
-  const [contextGoal, setContextGoal] = useState("");
-  const [contextRole, setContextRole] = useState("");
-  const [contextFocus, setContextFocus] = useState("");
-  const [contextSaving, setContextSaving] = useState(false);
+  const selectionHandled = useRef(0);
+  const conversation = useRef<HTMLDivElement>(null);
   const askingRef = useRef(false);
   const [savedAnswerThread, setSavedAnswerThread] = useState<string | null>(null);
   const questionRef = useRef<HTMLTextAreaElement | null>(null);
   const workspaceId = useId();
-  useEffect(() => {
-    if (!knowledgeApi || tab !== "context") return;
-    const controller = new AbortController();
-    void knowledgeApi.getMeetingContext(meetingId, controller.signal).then((context) => {
-      if (!controller.signal.aborted) setBoundProject({ meetingId, projectId: context.projectId });
-    }).catch(() => { if (!controller.signal.aborted) setBoundProject(undefined); });
-    return () => controller.abort();
-  }, [knowledgeApi, knowledgeRefresh, meetingId, tab]);
   const addProjectCandidate = projectApi ? async (factType: "decision" | "action_item", factId: string) => {
     const fact = (factType === "decision" ? railProps.decisionCandidates : railProps.actionItems).find((value) => value.id === factId);
     try {
@@ -155,15 +121,8 @@ export function AiWorkspace({
       const task = factType === "action_item" ? railProps.actionItems.find((value) => value.id === factId) : null;
       await projectApi.createProposal(context.projectId, [{ action: "create", type: factType === "decision" ? "decision" : "task", text: fact.text, status: "active", ...(task ? { owner: task.owner, due: task.deadline } : {}), sourceRefs: [source] }], context.revision, meetingId);
       onMessage("已加入项目候选，请在资料库的项目状态中审核；尚未进入项目 Wiki。");
-      setKnowledgeRefresh((value) => value + 1);
     } catch (e) { onMessage(e instanceof Error ? e.message : "项目候选保存失败，请重试。"); }
   } : undefined;
-
-  useEffect(() => {
-    const stored = readWorkspaceViewState(meetingId);
-    setTab(stored.tab);
-    setThreadId(stored.threadId);
-  }, [meetingId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -198,6 +157,7 @@ export function AiWorkspace({
       api.listNotes?.({ meetingId, status: "all" }) ?? Promise.resolve([]),
     ]);
     setChapters(nextChapters);
+    setCopilotNotes(nextNotes.filter((note) => note.sourceKind === "manual" && note.title.startsWith("实时副驾 · ")));
     setSavedNoteMessageIds(new Set(nextNotes.flatMap((note) => note.sourceMessageId ? [note.sourceMessageId] : [])));
     setChapterId((current) => current || nextChapters.at(-1)?.chapterId || "");
   }, [api, meetingId, loadThreads]);
@@ -212,33 +172,16 @@ export function AiWorkspace({
       if (!cancelled) setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [loadWorkspace, knowledgeRefresh]);
+  }, [loadWorkspace, preparationRefreshKey]);
 
   useEffect(() => {
-    if (!api.getMeetingPreparation) return;
+    if (!legacy || !api.getMeetingPreparation) return;
     let cancelled = false;
-    void Promise.all([
-      api.getMeetingPreparation(meetingId),
-      api.getMeetingPreparationVersions?.(meetingId) ?? Promise.resolve([]),
-    ]).then(([nextPreparation, versions]) => {
-      if (cancelled) return;
-      setPreparation(nextPreparation);
-      setPreparationVersionCount(versions.length);
-      setContextGoal(nextPreparation.meetingGoal ?? "");
-      setContextRole(nextPreparation.participantRole ?? "");
-      setContextFocus(nextPreparation.focusPoints.join("、"));
+    void api.getMeetingPreparation(meetingId).then((value) => {
+      if (!cancelled) setPreparation(value);
     }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [api, meetingId, preparationRefreshKey]);
-
-  useEffect(() => {
-    if (!askSelectionNonce || !selection) return;
-    setTab("ask");
-    setScope("selection");
-    const prompt = SELECTION_ACTION_PROMPTS[selectionAction];
-    if (prompt) setQuestion(prompt);
-    window.requestAnimationFrame(() => questionRef.current?.focus());
-  }, [askSelectionNonce, selection, selectionAction]);
+  }, [api, meetingId, preparationRefreshKey, legacy]);
 
   useEffect(() => {
     if (scope === "selection" && !selection) setScope("recent");
@@ -272,7 +215,7 @@ export function AiWorkspace({
 
   const ask = async (questionOverride?: string) => {
     const normalizedQuestion = (questionOverride ?? question).trim();
-    const effectiveScope: AskAiScope = questionOverride === CATCH_UP_PROMPT ? "recent" : scope;
+    const effectiveScope: AskAiScope = questionOverride ? "selection" : scope;
     if (!normalizedQuestion || asking || askingRef.current) return;
     if (!api.askMeeting) {
       setError("当前版本未启用 Ask AI");
@@ -290,7 +233,7 @@ export function AiWorkspace({
     setAsking(true);
     setError(null);
     setPendingQuestion(normalizedQuestion);
-    setQuestion("");
+    if (!questionOverride) setQuestion("");
     setStreamText("");
     try {
       const result = await api.askMeeting(
@@ -302,7 +245,6 @@ export function AiWorkspace({
           segmentIds: effectiveScope === "selection" ? selection?.segmentIds : undefined,
           chapterId: effectiveScope === "chapter" ? chapterId : undefined,
           recentMinutes: effectiveScope === "recent" ? recentMinutes : undefined,
-          intent: questionOverride === CATCH_UP_PROMPT ? "catch_up" : undefined,
           includeKnowledge: effectiveScope === "project" || includeKnowledge,
         },
         (delta) => setStreamText((current) => current + delta),
@@ -310,10 +252,10 @@ export function AiWorkspace({
       await reloadAnswer(result.threadId);
       if (result.message.evidenceStatus === "stale" || result.message.errorClass === "EvidenceSuperseded") {
         onMessage("依据已变化，旧回答已保留供核对，请重新提问。");
-        setQuestion(normalizedQuestion);
+        setQuestion((draft) => draft || normalizedQuestion);
       } else if (result.message.status !== "completed") {
         setError("本次回答未完成，历史内容已保留。请重试提问。");
-        setQuestion(normalizedQuestion);
+        setQuestion((draft) => draft || normalizedQuestion);
       } else {
         onMessage("AI 回答已保存");
       }
@@ -325,7 +267,7 @@ export function AiWorkspace({
         return;
       }
       setError(askError instanceof Error ? askError.message : "AI 回答失败");
-      setQuestion(normalizedQuestion);
+      setQuestion((draft) => draft || normalizedQuestion);
     } finally {
       askingRef.current = false;
       setAsking(false);
@@ -354,37 +296,42 @@ export function AiWorkspace({
     }
   };
 
-  const saveMeetingContext = async () => {
-    if (!preparation || contextSaving) return;
-    setContextSaving(true);
-    try {
-      await api.saveMeetingPreparation(meetingId, {
-        hotwords: preparation.hotwords,
-        inputSource: preparation.inputSource,
-        inputDeviceId: preparation.inputDeviceId,
-        inputDeviceName: preparation.inputDeviceName,
-        noticeAcknowledged: true,
-        liveAnalysisProfile: preparation.liveAnalysisProfile ?? "legacy",
-        presetId: preparation.presetId,
-        meetingGoal: contextGoal.trim() || null,
-        participantRole: contextRole.trim() || null,
-        focusPoints: contextFocus.split(/[，,、;；\n]/).map((item) => item.trim()).filter(Boolean),
-        outputFormat: preparation.outputFormat,
-        proactiveSuggestionPolicy: preparation.proactiveSuggestionPolicy,
-      });
-      const [nextPreparation, versions] = await Promise.all([
-        api.getMeetingPreparation?.(meetingId),
-        api.getMeetingPreparationVersions?.(meetingId) ?? Promise.resolve([]),
-      ]);
-      if (nextPreparation) setPreparation(nextPreparation);
-      setPreparationVersionCount(versions.length);
-      onMessage("会议关注点已保存，新版本将用于后续 AI 理解");
-    } catch (saveError) {
-      onMessage(saveError instanceof Error ? saveError.message : "会议关注点保存失败");
-    } finally {
-      setContextSaving(false);
-    }
+  const focusQuestion = () => window.requestAnimationFrame(() => questionRef.current?.focus());
+
+  const followUp = (card: CopilotCard) => {
+    const excerpt = card.body.replace(/[*#`>]/g, "").trim().slice(0, 240);
+    const context = `关于副驾建议「${card.headline || "本场讨论"}」\n${excerpt}\n追问：`;
+    setScope("meeting");
+    setQuestion((draft) => (context + draft).slice(0, 4000));
+    setTab("ask");
+    focusQuestion();
   };
+
+  // Consume an explicit gesture once. Changes to the browser selection, a streamed
+  // answer or a snapshot refresh must never submit the same paid question twice.
+  useEffect(() => {
+    if (!askSelectionNonce || !selection || selectionHandled.current === askSelectionNonce) return;
+    setTab("ask");
+    setScope("selection");
+  }, [askSelectionNonce, selection]);
+
+  // Wait for the new tab to mount and any previous turn to settle. Read the
+  // current submit function so we never send against an outdated thread.
+  useEffect(() => {
+    if (!askSelectionNonce || !selection || selectionHandled.current === askSelectionNonce) return;
+    if (askingRef.current || tab !== "ask" || scope !== "selection") return;
+    selectionHandled.current = askSelectionNonce;
+    const prompt = SELECTION_ACTION_PROMPTS[selectionAction];
+    if (prompt) {
+      const quote = selection.text.slice(0, 3600);
+      void ask(`${prompt}\n\n选中原文：${quote}`);
+    } else focusQuestion();
+  });
+
+  useEffect(() => {
+    const el = conversation.current;
+    if (tab === "ask" && el && (pendingQuestion || currentThread)) el.scrollTop = el.scrollHeight;
+  }, [tab, pendingQuestion, currentThread]);
 
   const requestCoachRefinement = async (answerId: string, request: string) => {
     if (!api.requestRealtimeCoach) throw new Error("当前版本未启用 Pi 回答精修");
@@ -410,38 +357,7 @@ export function AiWorkspace({
     return api.updateDiscussion(meetingId, item, changes);
   }, [api, meetingId]);
 
-  const historyContext = railProps.recentContextHistory ?? [];
-  const fallbackContext = historyContext.length ? [] : [
-    railProps.currentTopic ? {
-      contextId: `topic:${railProps.currentTopic.id}`,
-      kind: "topic" as const,
-      title: railProps.currentTopic.text,
-      summary: null,
-      updatedAtMs: railProps.currentTopic.updatedAtMs ?? 0,
-      evidenceSegmentIds: railProps.currentTopic.evidenceSegmentIds,
-    } : null,
-    ...railProps.decisionCandidates.filter((item) => item.status === "confirmed").map((item) => ({
-      contextId: `decision:${item.id}`,
-      kind: "decision" as const,
-      title: item.text,
-      summary: null,
-      updatedAtMs: item.updatedAtMs,
-      evidenceSegmentIds: item.evidenceSegmentIds,
-    })),
-    ...railProps.openQuestions.filter((item) => ["open", "carried_over", "unknown"].includes(item.status)).map((item) => ({
-      contextId: `question:${item.id}`,
-      kind: "question" as const,
-      title: item.text,
-      summary: null,
-      updatedAtMs: item.updatedAtMs ?? 0,
-      evidenceSegmentIds: item.evidenceSegmentIds,
-    })),
-  ].filter((item): item is NonNullable<typeof item> => item !== null);
-  const recentContextItems = [...historyContext, ...fallbackContext]
-    .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
-    .slice(0, 10);
-  const visibleRecentContext = recentContextExpanded ? recentContextItems : recentContextItems.slice(0, 5);
-  const availableTabs: WorkspaceTab[] = coachDisabled ? ["ask", "context"] : ["insights", "ask", "context"];
+  const availableTabs: WorkspaceTab[] = ["insights", "ask"];
   const selectAdjacentTab = (event: ReactKeyboardEvent<HTMLButtonElement>, currentTab: WorkspaceTab) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
@@ -459,8 +375,7 @@ export function AiWorkspace({
   return (
     <aside className="ai-workspace" aria-label="会议 AI 工作区">
       <div className="ai-workspace-tabs" role="tablist" aria-label="AI 工作区视图">
-        {!coachDisabled && (
-          <button
+        <button
             id={`${workspaceId}-tab-insights`}
             type="button"
             role="tab"
@@ -471,9 +386,8 @@ export function AiWorkspace({
             onClick={() => setTab("insights")}
             onKeyDown={(event) => selectAdjacentTab(event, "insights")}
           >
-            实时教练
+            <Sparkles size={15} aria-hidden="true" />实时副驾
           </button>
-        )}
         <button
           id={`${workspaceId}-tab-ask`}
           type="button"
@@ -487,32 +401,22 @@ export function AiWorkspace({
         >
           <MessageSquareText size={15} />询问 AI
         </button>
-        {(
-          <button
-            id={`${workspaceId}-tab-context`}
-            type="button"
-            role="tab"
-            aria-selected={tab === "context"}
-            aria-controls={`${workspaceId}-panel-context`}
-            tabIndex={tab === "context" ? 0 : -1}
-            className={tab === "context" ? "is-selected" : ""}
-            onClick={() => setTab("context")}
-            onKeyDown={(event) => selectAdjacentTab(event, "context")}
-          >
-            <Target size={15} />会议目标
-          </button>
-        )}
       </div>
 
-      {tab === "insights" ? (
+      {tab === "insights" || copilotV2 ? (
         <div
           id={`${workspaceId}-panel-insights`}
           className="ai-workspace-panel"
+          hidden={tab !== "insights"}
           role="tabpanel"
           aria-labelledby={`${workspaceId}-tab-insights`}
           tabIndex={0}
         >
-          <NowRail
+          {copilotV2 ? <CopilotV2Panel key={meetingId} state={copilotV2} meetingId={meetingId}
+            captureInactive={captureInactive} api={api} onEvidence={onEvidence} notes={copilotNotes} onFollowUp={followUp}
+            onSaved={(note) => setCopilotNotes((current) => [...current, note])} /> : coachDisabled ? (
+              <p className="copilot-disabled-hint">实时副驾已关闭。可在 AI 设置中开启，或切换到「询问 AI」手动提问。</p>
+            ) : <NowRail
             key={meetingId}
             {...railProps}
             viewStateKey={meetingId}
@@ -530,46 +434,10 @@ export function AiWorkspace({
             onUpdateDiscussion={api.updateDiscussion ? updateDiscussion : undefined}
             onCoachRequestStatus={getCoachRequestStatus}
             onCoachRequestOutcome={api.getCoachRequestOutcome ? getCoachRequestOutcome : undefined}
-          />
+          />}
         </div>
-      ) : tab === "context" ? (
-        <section
-          id={`${workspaceId}-panel-context`}
-          className="meeting-context-panel"
-          role="tabpanel"
-          aria-labelledby={`${workspaceId}-tab-context`}
-          tabIndex={0}
-        >
-          {memoryProjectId && <ProjectBriefingCard projectId={memoryProjectId} currentMeetingId={meetingId} />}
-          {api.getMeetingPreparation ? <><header>
-            <div><span>会中上下文</span><strong>会议目标</strong></div>
-            <small>{preparation ? `版本 ${preparation.version} · 共 ${Math.max(preparationVersionCount, preparation.version)} 个版本` : "正在加载"}</small>
-          </header>
-          {preparation ? <p className="preflight-help">本场主要帮助：{preparation.liveAnalysisProfile === "participation" ? "帮助我参与讨论" : "优先回答听到的问题"}。会中修改目标或提出单次贡献会保留这个方式。</p> : null}
-          <label>
-            <span>本次会议目标</span>
-            <textarea value={contextGoal} onChange={(event) => setContextGoal(event.target.value)} maxLength={2_000} placeholder="明确本次会议需要达成的结果" />
-          </label>
-          <label>
-            <span>我的角色</span>
-            <input value={contextRole} onChange={(event) => setContextRole(event.target.value)} maxLength={200} placeholder="例如：产品负责人、技术评审人" />
-          </label>
-          <label>
-            <span>重点关注</span>
-            <textarea value={contextFocus} onChange={(event) => setContextFocus(event.target.value)} maxLength={1_200} placeholder="用逗号分隔关注点" />
-          </label>
-          <p>修改只影响后续 AI 理解，已生成内容和历史版本保持不变。</p>
-          <button className="primary-button" type="button" onClick={() => void saveMeetingContext()} disabled={!preparation || contextSaving}>
-            {contextSaving ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}
-            {contextSaving ? "正在保存" : "保存新版本"}
-          </button>
-          </> : <header><strong>会议上下文</strong></header>}
-          {knowledgeApi ? <MeetingKnowledgeScope api={knowledgeApi} meetingId={meetingId} onSaved={() => { setKnowledgeRefresh((value) => value + 1); onKnowledgeContextSaved?.(); }} /> : null}
-          {projectApi ? <MeetingProjectState api={projectApi} knowledgeApi={knowledgeApi} meetingId={meetingId} refreshKey={knowledgeRefresh + preparationRefreshKey} onDocument={onKnowledgeSource} /> : null}
-          {memoryApi ? <MemoryPanel key={`${meetingId}:${memoryProjectId}`} api={memoryApi} projectApi={projectApi} projectId={memoryProjectId} meetingId={meetingId} onChanged={() => { setKnowledgeRefresh((value) => value + 1); onKnowledgeContextSaved?.(); }} onDocument={(source) => { if (!knowledgeApi || !onKnowledgeSource || !source.documentId || !source.versionId) return; void knowledgeApi.getMeetingContext(meetingId).then((context) => onKnowledgeSource({ sourceType: "document", sourceId: source.sourceId, documentId: source.documentId!, projectId: source.projectId, title: source.title ?? "项目资料", versionId: source.versionId!, version: source.version, contentHash: source.contentHash, locator: source.locator, quote: source.quote, contextRevision: context.revision }, meetingId)).catch((e) => onMessage(e instanceof Error ? e.message : "来源不可用，请重新核对。")); }} /> : null}
-          <MeetingFactsPanel {...railProps} onProjectCandidate={addProjectCandidate} knowledgeApi={knowledgeApi} sourceMeetingId={meetingId} onKnowledgeSource={onKnowledgeSource} onEvidence={onEvidence} onMessage={onMessage} />
-        </section>
-      ) : (
+      ) : null}
+      {tab === "ask" && (
         <div
           id={`${workspaceId}-panel-ask`}
           className="ask-ai-panel"
@@ -587,79 +455,32 @@ export function AiWorkspace({
             </button>
           </div>
 
-          <section className="recent-context-strip" aria-label="刚刚讨论">
-            <button type="button" onClick={() => setRecentContextOpen((current) => !current)} aria-expanded={recentContextOpen}>
-              <span><Clock3 size={14} />刚刚讨论</span>
-              {recentContextOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-            </button>
-            {recentContextOpen ? (
-              <div className={recentContextItems.length ? undefined : "recent-context-strip__empty"}>
-                {recentContextItems.length ? (
-                  <ol className="recent-context-timeline" aria-label="最近讨论时间线">
-                    {visibleRecentContext.map((item) => {
-                      const evidenceId = item.evidenceSegmentIds[0];
-                      return (
-                        <li key={item.contextId} data-kind={item.kind}>
-                          <button type="button" disabled={!evidenceId} onClick={() => evidenceId && onEvidence(evidenceId)}>
-                            <span className="recent-context-kind">{recentContextKindLabel(item.kind)}</span>
-                            <span className="recent-context-copy">
-                              <strong>{item.title}</strong>
-                              {item.summary && item.summary !== item.title ? <small>{item.summary}</small> : null}
-                            </span>
-                            <time dateTime={item.updatedAtMs ? new Date(item.updatedAtMs).toISOString() : undefined}>{recentContextTime(item.updatedAtMs)}</time>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                ) : <span>暂无可用上下文</span>}
-                {recentContextItems.length > 5 ? (
-                  <button
-                    className="recent-context-more"
-                    type="button"
-                    onClick={() => setRecentContextExpanded((current) => !current)}
-                    aria-expanded={recentContextExpanded}
-                  >
-                    {recentContextExpanded ? <><ChevronUp size={13} />收起</> : <><ChevronDown size={13} />查看更早的 {recentContextItems.length - 5} 条</>}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-
-          <div className="ask-ai-conversation" aria-live="polite">
+          <RecentDiscussion {...railProps} onEvidence={onEvidence} />
+          <div className="ask-ai-conversation" aria-live="polite" ref={conversation}>
+            {railProps.actionItems.length + railProps.risks.length + railProps.decisionCandidates.length > 0 && (
+              <details className="ask-meeting-facts">
+                <summary>会议事实与待办</summary>
+                <MeetingFactsPanel {...railProps} onProjectCandidate={addProjectCandidate} knowledgeApi={knowledgeApi}
+                  sourceMeetingId={meetingId} onKnowledgeSource={onKnowledgeSource} onEvidence={onEvidence} onMessage={onMessage} />
+              </details>
+            )}
             {loading ? <p className="ask-ai-empty"><LoaderCircle className="spin" size={18} />正在加载对话</p> : null}
             {currentThread?.messages.map((message) => (
-              <article className={`ask-ai-message ask-ai-message--${message.role}`} key={message.messageId}>
-                <span>{message.role === "user" ? "你" : "AI"}</span>
-                <div><ReactMarkdown>{message.content || (message.status === "failed" ? "本次回答失败，请重试。" : "")}</ReactMarkdown></div>
-                {message.role === "assistant" && (message.evidenceStatus === "stale" || message.errorClass === "EvidenceSuperseded") ? <p className="inline-error" role="status">回答依据已变化或移出范围，此回答已过期，保留内容仅供历史核对。请重新提问。</p> : message.role === "assistant" && message.evidenceStatus === "unknown" ? <p>这一历史回答的依据版本未完整记录，请核对原文。</p> : null}
-                {message.role === "assistant" ? <SourceEvidenceList showBadges evidence={message.evidence} api={knowledgeApi} meetingId={meetingId} onTranscript={onEvidence} onDocument={onKnowledgeSource} stale={message.evidenceStatus === "stale" || message.errorClass === "EvidenceSuperseded"} /> : null}
-                {message.role === "assistant" && message.status === "completed" && message.evidenceStatus !== "stale" && message.errorClass !== "EvidenceSuperseded" ? (
-                  <footer>
-                    <button type="button" onClick={() => assistantEvidence(message) && onEvidence(assistantEvidence(message)!)} disabled={!assistantEvidence(message)}>
-                      <Quote size={13} />查看依据
-                    </button>
-                    <SaveAskNoteButton api={api} message={message} alreadySaved={savedNoteMessageIds.has(message.messageId)}
-                      onSaved={() => { setSavedNoteMessageIds((current) => new Set(current).add(message.messageId)); onMessage("已保存到笔记"); }} />
-                    <button type="button" onClick={() => void saveMessageAsEntity(message, "decision_candidate")} aria-pressed={savedEntityKeys.has(`${message.messageId}:decision_candidate`) || message.pinnedKind === "fact"} disabled={savedEntityKeys.has(`${message.messageId}:decision_candidate`) || message.pinnedKind === "fact"}>
-                      {savedEntityKeys.has(`${message.messageId}:decision_candidate`) || message.pinnedKind === "fact" ? <Check size={13} /> : <FileCheck2 size={13} />}
-                      {savedEntityKeys.has(`${message.messageId}:decision_candidate`) || message.pinnedKind === "fact" ? "已存事实" : "存为事实"}
-                    </button>
-                    <button type="button" onClick={() => void saveMessageAsEntity(message, "action_item")} aria-pressed={savedEntityKeys.has(`${message.messageId}:action_item`) || message.pinnedKind === "action_item"} disabled={savedEntityKeys.has(`${message.messageId}:action_item`) || message.pinnedKind === "action_item"}>
-                      {savedEntityKeys.has(`${message.messageId}:action_item`) || message.pinnedKind === "action_item" ? <Check size={13} /> : <ListTodo size={13} />}
-                      {savedEntityKeys.has(`${message.messageId}:action_item`) || message.pinnedKind === "action_item" ? "已存行动项" : "存为行动项"}
-                    </button>
-                  </footer>
-                ) : null}
-              </article>
+              <AskMessage key={message.messageId} message={message} api={api} meetingId={meetingId}
+                knowledgeApi={knowledgeApi} onEvidence={onEvidence} onDocument={onKnowledgeSource}
+                savedEntityKeys={savedEntityKeys} onSaveEntity={saveMessageAsEntity}
+                savedNote={savedNoteMessageIds.has(message.messageId)}
+                onSaved={() => {
+                  setSavedNoteMessageIds((current) => new Set(current).add(message.messageId));
+                  onMessage("已保存到笔记");
+                }} />
             ))}
             {asking ? (
               <>
                 <article className="ask-ai-message ask-ai-message--user"><span>你</span><p>{pendingQuestion}</p></article>
                 <article className="ask-ai-message ask-ai-message--assistant ask-ai-message--streaming">
                   <span>AI</span>
-                  {streamText ? <div><ReactMarkdown>{streamText}</ReactMarkdown></div> : <p><LoaderCircle className="spin" size={15} />正在读取会议上下文</p>}
+                  {streamText ? <div><ReactMarkdown skipHtml disallowedElements={["img"]}>{streamText}</ReactMarkdown></div> : <p><LoaderCircle className="spin" size={15} />正在读取会议上下文</p>}
                 </article>
               </>
             ) : null}
@@ -682,11 +503,8 @@ export function AiWorkspace({
                   {[1, 3, 5, 10].map((minutes) => <option value={minutes} key={minutes}>最近 {minutes} 分钟</option>)}
                 </select>
               ) : null}
-              <button className="catch-up-button" type="button" onClick={() => { setScope("recent"); void ask(CATCH_UP_PROMPT); }} disabled={asking}>
-                我刚错过了什么
-              </button>
             </div>
-            {scope !== "project" && knowledgeApi ? <label><input type="checkbox" checked={includeKnowledge} onChange={(event) => setIncludeKnowledge(event.target.checked)} disabled={asking} />同时参考本场已启用附件与所选项目的已确认资料</label> : scope === "project" ? <p>只询问本场已启用附件及所选项目范围内的已确认资料；不要求已有语音文字。</p> : null}
+            {scope !== "project" && knowledgeApi ? <label><input type="checkbox" checked={includeKnowledge} onChange={(event) => setIncludeKnowledge(event.target.checked)} disabled={asking} />同时参考本场附件和已确认的项目资料</label> : scope === "project" ? <p>只询问本场已启用附件及所选项目范围内的已确认资料；不要求已有语音文字。</p> : null}
             {scope === "selection" && selection ? <blockquote>{selection.text}</blockquote> : null}
             <div className="ask-ai-input-row">
               <textarea
@@ -694,7 +512,7 @@ export function AiWorkspace({
                 value={question}
                 onChange={(event) => setQuestion(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault();
                     void ask();
                   }
