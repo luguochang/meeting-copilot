@@ -51,4 +51,4 @@ def test_interview_role_contract_is_explicitly_user_research():
     skill = coach_skill_payload("interview")
     assert "用户研究访谈" in skill["role_guidance"]
     assert "中立追问" in skill["role_guidance"]
-    assert "不默认使用求职面试框架" in skill["role_guidance"]
+    assert "不默认使用求职回答框架" in skill["role_guidance"]

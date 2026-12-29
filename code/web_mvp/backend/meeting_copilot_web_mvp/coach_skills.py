@@ -71,7 +71,7 @@ _SKILLS: Mapping[str, Mapping[str, Any]] = MappingProxyType(
             "id": "interview",
             "version": 2,
             "name": "User interview coach",
-            "role_guidance": "用户研究访谈：用户作为访谈者或主持者时给中立追问，不替受访者编答案，也不默认使用求职面试框架。",
+            "role_guidance": "用户研究访谈：用户作为访谈者或主持者时给中立追问，不替受访者编答案，也不默认使用求职回答框架。",
             "objective": (
                 "Help the interviewer uncover concrete behavior, context, frequency, impact, and "
                 "counterexamples without leading the interviewee."

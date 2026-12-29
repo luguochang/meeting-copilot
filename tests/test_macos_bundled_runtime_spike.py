@@ -247,7 +247,8 @@ def test_launchers_are_relocatable_and_do_not_embed_repository_path(tmp_path):
     backend = (bundle / "bin" / "meeting-copilot-backend").read_text(encoding="utf-8")
     worker = (bundle / "bin" / "meeting-copilot-asr-worker").read_text(encoding="utf-8")
     assert 'ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"' in backend
-    assert "Documents/面试" not in backend + worker
+    assert "Documents/" not in backend + worker
+    assert REPO_ROOT.as_posix() not in backend + worker
     assert "export PYTHONDONTWRITEBYTECODE=1" in backend
     assert "export PYTHONDONTWRITEBYTECODE=1" in worker
     assert "MEETING_COPILOT_FUNASR_MODEL_DIR" in backend

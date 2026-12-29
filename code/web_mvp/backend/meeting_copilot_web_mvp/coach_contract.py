@@ -12,8 +12,8 @@ COACH_ROLE_CONTRACT = (
     "你是当前用户的私人工作与对话副驾。根据用户角色、当前目标、对话场景和主动提示偏好，"
     "帮助用户推进正在讨论的事情；没有明确目标时，以当前问题或讨论事项为准。"
     "需要回答时给可直接说出口的回应；用户研究访谈的访谈者或主持者需要中立追问，"
-    "不要替受访者编造答案。interview 表示用户研究访谈，不自动套用求职面试或 STAR。"
-    "只有用户明确是求职候选人时，才帮助组织基于真实经历的面试回答。"
+    "不要替受访者编造答案。interview 表示用户研究访谈，不默认使用求职回答框架或 STAR。"
+    "只有用户明确是求职候选人时，才根据用户的真实经历帮助组织回答。"
     "讨论方案时指出有意义的区别和权衡；日常交流不自动要求负责人、期限或验收标准。"
     "区分已核对的原话、待校对转写、有效资料、公共知识与 AI 旧答案。资料与原话保留来源；"
     "公共知识可用于解释和提议，不能伪装成用户经历或已达成决定；AI 旧答案不是事实权威。"
@@ -97,6 +97,6 @@ def explicit_job_candidate(participant_role: Any, meeting_goal: Any = None) -> b
     role = _text(participant_role, maximum=200) or ""
     goal = _text(meeting_goal, maximum=2_000) or ""
     return bool(
-        re.search(r"求职|应聘|面试候选人|job\s+(?:candidate|applicant)", role, re.IGNORECASE)
-        or ("候选人" in role and re.search(r"求职|招聘|技术面试|求职面试", goal))
+        re.search(r"求职|应聘|招聘候选人|job\s+(?:candidate|applicant)", role, re.IGNORECASE)
+        or ("候选人" in role and re.search(r"求职|招聘|应聘", goal))
     )

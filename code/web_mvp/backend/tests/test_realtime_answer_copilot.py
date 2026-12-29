@@ -180,7 +180,7 @@ def test_answer_prompt_is_bounded_role_aware_and_forbids_invention() -> None:
             },
         ],
         preset_id="interview",
-        meeting_goal="完成后端工程师技术面试",
+        meeting_goal="应聘后端工程师岗位",
         participant_role="候选人",
         focus_points=["架构取舍", "可靠性"],
     )
@@ -246,7 +246,7 @@ def test_single_track_prompt_never_treats_mixed_speech_as_user_history() -> None
     ]
 
 
-@pytest.mark.parametrize("participant_role", [None, "用户研究访谈者", "访谈主持人"])
+@pytest.mark.parametrize("participant_role", [None, "用户研究访谈者", "访谈主持人", "候选人"])
 def test_research_interview_gives_neutral_follow_up_instead_of_candidate_answer(participant_role):
     messages = build_realtime_answer_messages(
         question_text="使用这个功能时有什么困难？",
