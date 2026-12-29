@@ -8,7 +8,7 @@ const docNavigation = [
   { id: 'release', label: '选择安装方式' },
   { id: 'start', label: '启动言迹' },
   { id: 'offline', label: '安装语音模型' },
-  { id: 'workflow-docs', label: '双路收音与导入' },
+  { id: 'workflow-docs', label: '选择收音与导入' },
   { id: 'provider', label: '实时副驾与问答' },
   { id: 'library', label: '笔记与资料库' },
   { id: 'privacy', label: '隐私与备份' },
@@ -26,7 +26,7 @@ export function DocsPage() {
     <main className="container docs-page" id="main-content">
       <header className="docs-intro" id="release">
         <h1 className="enter">使用指南</h1>
-        <p className="enter enter-1">言迹 v{site.version} 在本机免费录音和转写。需要实时副驾、划词解释或整理纪要时，再连接自己的 AI。</p>
+        <p className="enter enter-1">言迹 v{site.version} 可在本机免费转写麦克风和电脑声音。需要实时副驾、划词解释或整理纪要时，再连接自己的 AI。</p>
         <div className="enter enter-2"><InstallBar /></div>
       </header>
 
@@ -55,7 +55,7 @@ function Installation() {
         <p>Windows 10/11 x64 电脑推荐配备 8 GB 及以上内存。便携版自带运行环境，无需独立显卡，也不用另装 Python 或 Node.js。</p>
         <h3>直接下载 Windows 版</h3>
         <p>
-          下载 <a href={site.windowsDownloadUrl}>ZIP 便携包</a>，<Link to="#checksum">核对校验值</Link>后解压到可写的新文件夹，双击 <code>启动言迹.bat</code>。
+          下载 <a href={site.windowsDownloadUrl}>Windows v{site.version} 便携包</a>，<Link to="#checksum">核对校验值</Link>后解压到可写的新文件夹，双击 <code>启动言迹.bat</code>。
           保留启动窗口，浏览器会自动打开工作台。如果没有打开，把窗口里的本机地址复制到浏览器。
         </p>
         <h3 id="command">一行命令或复制给 AI 安装</h3>
@@ -98,20 +98,21 @@ function RecordingAndCopilot() {
   return (
     <>
       <section id="workflow-docs" data-reveal>
-        <h2>同时录下自己和对方的声音</h2>
-        <p>录音或处理已有录音前，请先告知参会者并取得同意。</p>
-        <h3>现场开会</h3>
-        <p>
-          点「开始会议」，选择「仅麦克风」，允许浏览器访问麦克风。选好输入设备后，说一句话，看看音量有没有变化。
-          确认录音告知并开始，看到「正在录音」再进入正题。散会后点「结束并整理」，等录音和文字保存完成。
-        </p>
-        <h3>使用腾讯会议、Zoom 或网页版会议工具</h3>
+        <h2>选择要录的声音</h2>
+        <p>请先告知参会者并取得同意。用新版 Chrome 或 Edge 打开言迹，点「开始会议」，在「收音」里选择一种方式。</p>
+        <ul>
+          <li><strong>仅麦克风。</strong>适合现场开会。选好输入设备，点「检查麦克风」，说句话看音量条是否变化。</li>
+          <li><strong>仅电脑声音。</strong>只录浏览器标签页或系统播放的声音，不开启麦克风。停止共享时，收音也会停止。</li>
+          <li><strong>麦克风 + 电脑声音。</strong>适合在线讨论。默认 X-ASR 分开转写、保存两路声音。停止共享后，麦克风仍会继续录制。</li>
+        </ul>
+        <h3>怎样共享电脑声音？</h3>
         <ol>
-          <li>用新版 Chrome 或 Edge 打开言迹，选择「麦克风 + 会议声音」。</li>
-          <li>点开始后，网页会议选对应标签页，桌面会议软件选整个屏幕。勾选「共享标签页音频」或「同时共享系统音频」，再确认共享。</li>
-          <li>戴上耳机，请对方试说一句，确认会议文字里能看到双方发言。整个屏幕的共享音频可能包括通知等其他声音。</li>
+          <li>点「共享并检查」。如果声音来自网页，选正在播放的标签页，打开「共享标签页音频」。</li>
+          <li>如果用的是 Windows 桌面应用，如腾讯会议或 Zoom，选「整个屏幕」，打开「同时分享系统音频」或「共享时包含系统音频」。单独选窗口可能只有画面。</li>
+          <li>确认共享后播放一小段声音。双路收音时戴上耳机，再说一句话，确认「电脑声音」和「麦克风」两条音量都有变化。</li>
         </ol>
-        <p>停止共享后会继续录制麦克风。若浏览器没有音频选项，可切回「仅麦克风」，会后再导入会议软件保存的录音。</p>
+        <p>确认录音告知，点「开始会议」。看到「正在录音」后再进入正题。双轨转写会在每段文字上方标出声音来源。<a href="/product/talktrace-v1.2.1-preflight.webp" target="_blank" rel="noopener noreferrer">查看收音设置示例</a></p>
+        <p>散会时点「结束并整理」，等保存完成。双轨录音可在复盘的「录音」页分别播放「我的麦克风」和「会议声音」。<a href="/product/talktrace-v1.2.1-playback.webp" target="_blank" rel="noopener noreferrer">查看分轨回放示例</a></p>
         <h3>导入 WAV、MP3 或 M4A</h3>
         <p>在首页点「导入录音」，选好文件后等待本机转写。完成后从「会议记录」打开这场会议。</p>
         <h3>核对文字并导出</h3>
@@ -159,6 +160,9 @@ function ProjectsAndPrivacy() {
         <h2>隐私与备份</h2>
         <h3>哪些内容会发给服务商？</h3>
         <p>
+          浏览器共享电脑声音时会请求画面权限。言迹只处理声音，不保存或上传画面。共享整个屏幕的系统音频也会录到通知声，建议提前关闭通知。
+        </p>
+        <p>
           言迹默认只在本机地址 <code>127.0.0.1</code> 提供服务，本地转写不上传声音。
           配置并启用远程 AI 后，相关会议文字、提问和项目资料可能发给你选择的服务商。已生效资料的正文也可能用于后台生成摘要。
         </p>
@@ -188,7 +192,7 @@ function Questions() {
         <h2>常见问题</h2>
         <details>
           <summary>8 GB 内存的轻薄本能用吗？</summary>
-          <p>可以。实测后端闲置占用低于 100 MB，会中语音进程约 600 MB，会后空闲时自动释放模型。实际用量随设备和任务变化，浏览器另占内存。</p>
+          <p>建议配备 8 GB 及以上内存。双轨转写会同时运行两个本地识别进程，内存占用高于单路。电脑吃紧时可只录一路，或会后导入录音。会后空闲时模型会自动释放。</p>
         </details>
         <details>
           <summary>断网时可以继续转写吗？</summary>
@@ -197,6 +201,15 @@ function Questions() {
         <details>
           <summary>显示「已释放」要重装模型吗？</summary>
           <p>不用。模型文件还在磁盘上，言迹只释放了它占用的内存。准备下一场会议时会自动加载。</p>
+        </details>
+        <details>
+          <summary>为什么电脑声音很清楚，却没录到我说的话？</summary>
+          <p>先确认选了「麦克风 + 电脑声音」。戴上耳机，暂停电脑播放，点「共享并检查」后说句话，看「麦克风」音量条。没有变化时，换一个输入设备，检查浏览器权限和麦克风静音开关。</p>
+          <p>如果弹窗提示「合并两路转写」，请确认已启动新版言迹并启用默认 X-ASR。合并转写时，同时发言容易漏字。旧录音已经混在一条音轨里，无法通过升级分开回听。</p>
+        </details>
+        <details>
+          <summary>共享窗口里没有声音选项怎么办？</summary>
+          <p>网页改选对应标签页，Windows 桌面应用改选整个屏幕。若浏览器仍不支持共享音频，可先用「仅麦克风」，会后导入会议软件保存的录音。</p>
         </details>
         <details>
           <summary>录音有声音，但没有文字怎么办？</summary>
@@ -208,7 +221,7 @@ function Questions() {
         </details>
         <details>
           <summary>Mac 上能用吗？</summary>
-          <p>目前为 Apple Silicon提供<Link to="#macos">源码预览版</Link>。Intel 机型暂不支持。后续进展请看<Link to="/changelog">更新日志</Link>。</p>
+          <p>目前为 Apple Silicon 提供<Link to="#macos">源码预览版</Link>。Intel 机型暂不支持。后续进展请看<Link to="/changelog">更新日志</Link>。</p>
         </details>
         <details id="checksum" open>
           <summary>进阶校验（可选）</summary>

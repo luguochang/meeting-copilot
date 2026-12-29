@@ -1,7 +1,7 @@
 {
   "name": "言迹 Talktrace",
   "short_name": "Talktrace",
-  "description": "本地免费转写、双路收音、实时副驾与项目资料库",
+  "description": "本地免费转写、麦克风与电脑声音分轨录制、实时副驾与项目资料库",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F7F8FA",

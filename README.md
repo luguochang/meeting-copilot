@@ -38,7 +38,7 @@
 
 <br />
 
-<img src="docs/assets/release-v1.2.0/talktrace-v1.2-live.webp" width="100%" alt="Talktrace v1.2.0 双路收音与实时流式深度副驾" />
+<img src="docs/assets/release-v1.2.1/talktrace-v1.2.1-live.webp" width="100%" alt="Talktrace v1.2.1 双轨转写与实时流式深度副驾" />
 
 <p><sub>▲ 浏览器原生「麦克风 + 电脑声音」双路收音 · 本机免费中文转写 · 纯 Python 流式深度副驾（首字 &lt; 1s）</sub></p>
 
@@ -70,7 +70,7 @@
     <td width="50%" valign="top">
       <h3>🎯 划词即科普，追问不打断</h3>
       <p>会中听到陌生架构术语或业务概念？直接划词或点段落右上角「解释」，右侧立即流式展开原理与上下文拆解；副驾卡片一键「继续追问」，无缝带入 <code>询问 AI</code> 深聊。</p>
-      <img src="docs/assets/release-v1.2.0/talktrace-v1.2-explain.webp" width="100%" alt="划词解释与追问" />
+      <img src="docs/assets/release-v1.2.1/talktrace-v1.2.1-explain.webp" width="100%" alt="划词解释与追问" />
     </td>
     <td width="50%" valign="top">
       <h3>📝 零噪音复盘，会中干货全保留</h3>

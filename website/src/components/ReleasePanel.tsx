@@ -29,7 +29,7 @@ export function ReleasePanel() {
         </svg>
         {ready === false ? '前往 GitHub 发布页' : '免费下载 Windows 版'}
       </a>
-      <p className="install-hint">{ready === false ? '暂时无法核对版本，请在发布页选择便携包。' : 'Windows 10/11 · 约 74 MiB · 解压即用'}</p>
+      <p className="install-hint">{ready === false ? '暂时无法核对版本，请在发布页选择便携包。' : `v${site.version} · Windows 10/11 x64 · 约 74 MiB`}</p>
     </>
   )
 }

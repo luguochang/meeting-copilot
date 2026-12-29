@@ -6,16 +6,16 @@ import { site } from '../content/site'
 
 const pageMetadata: Record<string, { title: string; description: string }> = {
   '/': {
-    title: '言迹 Talktrace · 免费本地 AI 会议助手',
+    title: `言迹 Talktrace v${site.version} · 免费本地 AI 会议助手`,
     description: site.description,
   },
   '/docs': {
-    title: '使用指南 · 言迹 Talktrace',
-    description: '言迹 v1.2.0 使用指南，涵盖安装、双路收音、实时副驾、划词解释、笔记与项目资料备份。',
+    title: `使用指南 · 言迹 Talktrace v${site.version}`,
+    description: `言迹 v${site.version} 使用指南。了解如何安装语音模型、共享电脑声音、分别回放两路录音，以及使用实时副驾、笔记和项目资料库。`,
   },
   '/changelog': {
-    title: '更新日志 · 言迹 Talktrace',
-    description: '查看言迹 Talktrace 的产品、体验与官网更新。',
+    title: `更新日志 · 言迹 Talktrace v${site.version}`,
+    description: `查看言迹 Talktrace v${site.version} 的分轨录音、实时转写和回放更新，以及历次版本变化。`,
   },
 }
 
@@ -23,11 +23,12 @@ function PageMetadata() {
   const { pathname } = useLocation()
 
   useEffect(() => {
-    const metadata = pageMetadata[pathname] || {
-      title: '页面未找到 · 言迹 Talktrace',
-      description: '言迹 Talktrace 产品网站。',
+    const path = pathname.replace(/\/+$/, '') || '/'
+    const metadata = pageMetadata[path] || {
+      title: `页面未找到 · 言迹 Talktrace v${site.version}`,
+      description: site.description,
     }
-    const canonicalPath = pageMetadata[pathname] ? pathname : '/'
+    const canonicalPath = pageMetadata[path] ? path : '/'
     const canonicalUrl = new URL(canonicalPath, site.publicUrl).toString()
     document.title = metadata.title
     document.querySelector('meta[name="description"]')?.setAttribute('content', metadata.description)

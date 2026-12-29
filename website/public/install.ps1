@@ -63,9 +63,9 @@ later=准备好后，请双击安装目录中的「启动言迹.bat」。
     function Install-Application {
         Write-Host $msg.version
         $release = Invoke-RestMethod -Uri 'https://talktrace.codexai.club/releases/latest.json' -UseBasicParsing -TimeoutSec 30
-        $version = '1.2.0'
-        $expectedBytes = 77570578
-        $expected = '82fb2929f8c86e353b80edc1892baf0c6877868b05722fafe89905adfff5b7e8'
+        $version = '1.2.1'
+        $expectedBytes = 77580578
+        $expected = 'ecaa719e8057298547bc0d527f8004b1810f7b42e9ef199696302138ba4f3f8a'
         $windows = @($release.platforms | Where-Object { $_.id -eq 'windows-x64' -and $_.availability -eq 'public' })
         $name = "talktrace-web-v$version-win-x64.zip"
         $url = "https://github.com/luguochang/meeting-copilot/releases/download/v$version/$name"

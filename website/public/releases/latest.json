@@ -1,20 +1,20 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "status": "public",
-  "updatedAt": "2026-12-29",
-  "note": "Windows x64 便携版约 74 MiB，内置纯 Python 流式实时副驾，支持麦克风与会议声音双路收音。首次转写下载或导入约 128 MB 语音模型，AI 需自行配置。此版本未签名，请核对下载来源与 SHA-256。",
+  "updatedAt": "2026-12-30",
+  "note": "Windows x64 便携版约 74 MiB，支持仅录电脑声音，也可将麦克风和电脑声音分开转写、保存和回放。首次转写下载或导入约 128 MB 语音模型，AI 需自行配置。此版本未签名，请核对下载来源与 SHA-256。",
   "platforms": [
     {
       "id": "windows-x64",
       "label": "Windows 版",
       "availability": "public",
-      "url": "https://github.com/luguochang/meeting-copilot/releases/download/v1.2.0/talktrace-web-v1.2.0-win-x64.zip",
-      "sha256Url": "https://github.com/luguochang/meeting-copilot/releases/download/v1.2.0/talktrace-web-v1.2.0-win-x64.zip.sha256",
+      "url": "https://github.com/luguochang/meeting-copilot/releases/download/v1.2.1/talktrace-web-v1.2.1-win-x64.zip",
+      "sha256Url": "https://github.com/luguochang/meeting-copilot/releases/download/v1.2.1/talktrace-web-v1.2.1-win-x64.zip.sha256",
       "minimumOs": "Windows 10/11 (x64)",
       "architecture": "x64",
       "signatureStatus": "unsigned",
-      "sizeBytes": 77570578,
-      "sha256": "82fb2929f8c86e353b80edc1892baf0c6877868b05722fafe89905adfff5b7e8"
+      "sizeBytes": 77580578,
+      "sha256": "ecaa719e8057298547bc0d527f8004b1810f7b42e9ef199696302138ba4f3f8a"
     },
     {
       "id": "macos-arm64",

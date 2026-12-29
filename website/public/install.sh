@@ -24,7 +24,7 @@ main() {
   [[ ! -e "$dir" && ! -L "$dir" ]] || fail "$dir 已存在。为保护原有文件，请先检查该目录。"
   umask 077
   unset UV_PROJECT_ENVIRONMENT VIRTUAL_ENV
-  local version='v1.2.0'
+  local version='v1.2.1'
   printf '正在下载言迹 %s 源码至 %s…\n' "$version" "$dir"
   GIT_TERMINAL_PROMPT=0 git clone --depth 1 --single-branch --branch "$version" \
     https://github.com/luguochang/meeting-copilot.git "$dir"

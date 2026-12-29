@@ -3,6 +3,13 @@ import { readFileSync } from 'node:fs'
 
 const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8')
 const { version } = JSON.parse(read('package.json'))
+const lock = JSON.parse(read('package-lock.json'))
+assert.equal(lock.version, version)
+assert.equal(lock.packages[''].version, version)
+const latestEntry = read('src/content/changelog.ts').match(/version: '([^']+)'/)
+assert.equal(latestEntry?.[1], version, 'Latest changelog entry must match package.json')
+const metadata = read('index.html').match(/Talktrace v\d+\.\d+\.\d+/g) ?? []
+assert.ok(metadata.length >= 3 && metadata.every(label => label === 'Talktrace v' + version), 'Stale static site metadata')
 const manifest = read('public/latest.json')
 assert.equal(manifest, read('public/releases/latest.json'), 'Public release manifests differ')
 

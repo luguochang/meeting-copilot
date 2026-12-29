@@ -1,4 +1,4 @@
-# 言迹 Talktrace 官网与 Windows v1.2.0 便携版第三方声明
+# 言迹 Talktrace 官网与 Windows v1.2.1 便携版第三方声明
 
 第一方源码适用 [Talktrace Source License](../LICENSE)。第三方代码、二进制、字体、图标及模型分别适用各自的许可。便携版的组件范围和许可文本位置见 [NOTICE](../NOTICE)。
 

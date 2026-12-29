@@ -26,7 +26,7 @@ export function ChangelogPage() {
             <ul>
               {entry.items.map((item) => <li key={item}>{item}</li>)}
             </ul>
-            {!index && <a className="button button--primary" href={site.windowsDownloadUrl}>免费下载 Windows 版</a>}
+            {!index && <a className="button button--primary" href={site.windowsDownloadUrl}>下载 Windows 版 v{site.version}</a>}
           </div>
         </article>
       ))}

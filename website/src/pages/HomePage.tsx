@@ -7,7 +7,7 @@ import { useReveal } from '../hooks/useReveal'
 import { site } from '../content/site'
 
 const benefits = [
-  [AudioLines, '双方声音，一起转成文字', '网页原生双路收音。选「麦克风 + 会议声音」，共享标签页或系统音频，戴着耳机也能录下对方的问题。已有录音可直接导入。'],
+  [AudioLines, '两路声音，分开转写', '选「麦克风 + 电脑声音」，默认 X-ASR 会分别转写和保存两路声音。会中看来源，会后分开回听。只想录对方，也可以选「仅电脑声音」。'],
   [MessagesSquare, '遇到难题，边听边看解答', '便携包内置纯 Python 实时副驾，无需另装 Node.js。连接自己的 AI 后，副驾会逐段解释难题。选中陌生术语，还能继续追问。'],
   [FolderCheck, '把这次的回答带到下一场', '会后重看副驾卡片，一键保存为笔记。笔记加入项目资料后，从项目直接开始下一场会议，就能接着上次的进度聊。'],
 ] as const
@@ -37,8 +37,8 @@ function Hero() {
         <Link className="release-pill enter" to="/changelog">
           <span>v{site.version}</span> · 本地免费转写 · 源码公开 <ChevronRight size={14} />
         </Link>
-        <h1 className="enter enter-1" id="hero-title"><span>听清双方的每句话，</span><span>难题当场问副驾</span></h1>
-        <p className="lead enter enter-2">麦克风和会议声音一起录，中文转写在本机免费完成。<br />
+        <h1 className="enter enter-1" id="hero-title"><span>双方发言分开记，</span><span>难题当场问副驾</span></h1>
+        <p className="lead enter enter-2">麦克风和电脑声音分轨录制，中文转写在本机免费完成。<br />
           连接自己的 AI，实时看解答，会后一键整理纪要。</p>
         <div className="enter enter-3"><InstallBar /></div>
       </div>
@@ -86,7 +86,7 @@ export function HomePage() {
         <div className="container" data-reveal>
           <LockKeyhole size={28} strokeWidth={1.5} />
           <h2 id="trust-title">录音保存在本机</h2>
-          <p>安装语音模型后，断网也能转写。启用远程 AI 后，相关文字和资料可能发送给你选择的服务商，并产生费用。</p>
+          <p>共享电脑声音时，言迹不保存屏幕画面。安装语音模型后，断网也能转写。启用远程 AI 后，相关文字和资料可能发送给你选择的服务商，并产生费用。</p>
         </div>
       </section>
       <section className="section container download" id="download" aria-labelledby="download-title" data-reveal>

@@ -14,7 +14,7 @@ export const site = {
   publicUrl: 'https://talktrace.codexai.club/',
   version,
   stage: `Windows v${version} · 便携公开版`,
-  description: '言迹 Talktrace v1.2.0 · 本地免费中文转写，网页双路收音。连接自己的 AI，实时副驾帮你拆解问题、解释术语，散会后整理纪要和待办。',
+  description: `言迹 Talktrace v${version} · 麦克风和电脑声音分开录制，在本机免费转写中文。接入自己的 AI，会中随时提问，会后整理纪要和待办。`,
   windowsDownloadUrl,
   windowsChecksumUrl: windowsDownloadUrl + '.sha256',
   trialUrl: configuredTrialUrl || 'https://github.com/luguochang/meeting-copilot/issues',

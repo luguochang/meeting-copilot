@@ -13,13 +13,13 @@ const views = [
   },
   {
     id: 'live', label: '实时副驾', icon: 'audio-lines',
-    image: '/product/talktrace-v1.2-live.webp',
-    alt: '麦克风与会议声音双路收音，左侧实时转写，右侧副驾分点回答技术问题',
-    caption: '同时记录双方发言。遇到难题，实时副驾边生成边展示解答。',
+    image: '/product/talktrace-v1.2.1-live.webp',
+    alt: '麦克风与电脑声音分别转写，左侧显示会议文字，右侧是实时副驾',
+    caption: '看「麦克风」和「电脑声音」标签区分发言来源，遇到难题随时问副驾。',
   },
   {
     id: 'explain', label: '划词解释', icon: 'question',
-    image: '/product/talktrace-v1.2-explain.webp',
+    image: '/product/talktrace-v1.2.1-explain.webp',
     alt: '从左侧会议文字选择片段，在右侧询问 AI 中查看解释并追问',
     caption: '选中没听懂的术语，在「询问 AI」里结合上下文看解释、继续追问。',
   },

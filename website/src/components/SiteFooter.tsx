@@ -21,7 +21,7 @@ export function SiteFooter() {
         </div>
         <div className="footer-small">
           <div className="footer-legal">
-            <span>© 2026 言迹 Talktrace · luguochang</span>
+            <span>© 2026 言迹 Talktrace v{site.version} · luguochang</span>
             <a href={repository + '/blob/main/LICENSE'}>源码许可</a>
             <a href={repository + '/blob/main/NOTICE'}>第三方声明</a>
           </div>
