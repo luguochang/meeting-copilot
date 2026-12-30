@@ -35,11 +35,12 @@
 .mobile-menu nav { margin-top: 16px; }
 .mobile-menu nav a, .mobile-menu .github-link { display: flex; align-items: center; padding-block: 14px; border-top: 1px solid var(--color-border); }
 .mobile-menu .button { width: 100%; margin-top: 12px; }
-.site-footer { color: #fff; background: #161618; padding-block: 48px 32px; }
-.footer-row { justify-content: space-between; gap: 28px; }
+.site-footer { color: #fff; background: #161618; padding-block: 36px 24px; }
+.footer-row { justify-content: space-between; gap: 20px; }
+.site-footer__creator { margin-top: 24px; }
 .footer-row nav, .footer-small { gap: 24px; flex-wrap: wrap; font-size: 14px; color: #d2d3d8; }
 .footer-row small, .footer-small { color: #a7a8b0; }
-.footer-small { margin-top: 38px; padding-top: 24px; border-top: 1px solid #ffffff20; font-size: 13px; }
+.footer-small { padding-top: 16px; border-top: 1px solid #ffffff20; font-size: 13px; }
 .footer-small span { margin-right: auto; }
 .site-footer a:hover { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
 
