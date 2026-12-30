@@ -19,9 +19,12 @@ export function SiteFooter() {
             <a href={site.trialUrl}>{site.trialLabel}</a>
           </nav>
         </div>
+        <div className="site-footer__creator" style={{ marginTop: 32 }}>
+          <codexai-creator-bar mode="footer" theme="dark" current="talktrace" />
+        </div>
         <div className="footer-small">
           <div className="footer-legal">
-            <span>© 2026 言迹 Talktrace v{site.version} · luguochang</span>
+            <span>© 2026 言迹 Talktrace v{site.version} · 陆国昌 · 不止于模型</span>
             <a href={repository + '/blob/main/LICENSE'}>源码许可</a>
             <a href={repository + '/blob/main/NOTICE'}>第三方声明</a>
           </div>
