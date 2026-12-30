@@ -40,7 +40,6 @@
     github: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.5C6.2 1.5 1.5 6.2 1.5 12c0 4.64 3.01 8.58 7.18 9.97.53.1.72-.23.72-.51 0-.25-.01-1.08-.01-1.96-2.92.63-3.54-1.24-3.54-1.24-.48-1.21-1.17-1.54-1.17-1.54-.95-.65.07-.64.07-.64 1.06.07 1.61 1.09 1.61 1.09.94 1.6 2.46 1.14 3.06.87.1-.68.37-1.14.67-1.4-2.33-.26-4.78-1.17-4.78-5.19 0-1.15.41-2.08 1.08-2.82-.11-.27-.47-1.33.1-2.78 0 0 .88-.28 2.89 1.08a10.1 10.1 0 0 1 2.63-.35c.89 0 1.79.12 2.63.35 2.01-1.36 2.89-1.08 2.89-1.08.57 1.45.21 2.51.1 2.78.67.74 1.08 1.67 1.08 2.82 0 4.03-2.46 4.92-4.8 5.18.38.33.72.97.72 1.96 0 1.41-.01 2.55-.01 2.9 0 .28.19.61.73.51A10.5 10.5 0 0 0 22.5 12c0-5.8-4.7-10.5-10.5-10.5Z"/></svg>`,
     csdn: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5.5" stroke="currentColor" stroke-width="1.85"/><path d="M15.4 9.15A4.65 4.65 0 0 0 12.1 7.8c-2.55 0-4.45 1.82-4.45 4.2s1.9 4.2 4.45 4.2c1.3 0 2.47-.48 3.3-1.35" stroke="currentColor" stroke-width="2.15" stroke-linecap="round"/></svg>`,
     home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg>`,
-    ext: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 5.5h7v7m0-7L6 14"/></svg>`,
     copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
     close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>`
   }
@@ -209,20 +208,11 @@
         `
       } else {
         bodyHtml = `
-          <div class="cx-footer">
-            <a class="cx-brand" href="${BRAND.homeUrl}" target="_blank" rel="noopener noreferrer" title="访问个人主页">
-              <img class="cx-avatar" src="${avatarUrl}" alt="" width="24" height="24" />
-              <span class="cx-brand-copy">
-                <span class="cx-brand-main"><strong>${BRAND.author}</strong> · ${BRAND.brand}</span>
-                <span class="cx-ext">${ICONS.ext}</span>
-              </span>
-            </a>
-            <div class="cx-icons" role="group" aria-label="作者联系方式">
-              <button type="button" class="cx-icon-btn cx-wx" data-action="open-modal" title="公众号：${BRAND.brand}（点击扫码）" aria-label="公众号二维码">${ICONS.wechat}</button>
-              <button type="button" class="cx-icon-btn" data-action="copy-email" title="复制邮箱：${BRAND.email}" aria-label="复制邮箱">${ICONS.mail}</button>
-              <a class="cx-icon-btn" href="${BRAND.githubUrl}" target="_blank" rel="noopener noreferrer" title="作者的 GitHub 主页" aria-label="作者的 GitHub 主页">${ICONS.github}</a>
-              <a class="cx-icon-btn" href="${BRAND.csdnUrl}" target="_blank" rel="noopener noreferrer" title="CSDN 博客" aria-label="CSDN 博客">${ICONS.csdn}</a>
-            </div>
+          <div class="cx-footer" role="group" aria-label="联系方式">
+            <button type="button" class="cx-icon-btn cx-wx" data-action="open-modal" title="查看微信二维码" aria-label="公众号二维码">${ICONS.wechat}</button>
+            <button type="button" class="cx-icon-btn" data-action="copy-email" title="复制邮箱：${BRAND.email}" aria-label="复制邮箱">${ICONS.mail}</button>
+            <a class="cx-icon-btn" href="${BRAND.githubUrl}" target="_blank" rel="noopener noreferrer" title="作者的 GitHub 主页" aria-label="作者的 GitHub 主页">${ICONS.github}</a>
+            <a class="cx-icon-btn" href="${BRAND.csdnUrl}" target="_blank" rel="noopener noreferrer" title="CSDN 博客" aria-label="CSDN 博客">${ICONS.csdn}</a>
           </div>
         `
       }
@@ -271,25 +261,14 @@
           a { color: inherit; text-decoration: none; }
           button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 
-          .cx-footer {
-            display: flex; align-items: center; justify-content: space-between; gap: 12px 18px; flex-wrap: wrap;
-            padding: 18px 0; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px;
-          }
+          .cx-footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
           @media (max-width: 600px) {
-            .cx-footer { flex-direction: column; }
-            .cx-icons .cx-icon-btn { width: 40px; height: 40px; }
+            .cx-footer { justify-content: center; }
+            .cx-footer .cx-icon-btn { width: 40px; height: 40px; }
           }
-          .cx-brand {
-            display: inline-flex; align-items: center; gap: 9px; color: var(--muted); transition: color .18s ease;
-          }
-          .cx-brand:hover { color: var(--ink); }
-          .cx-brand strong { color: var(--ink); font-weight: 650; }
-          .cx-brand-copy { display: inline-flex; align-items: center; gap: 4px; }
-          .cx-ext { width: 14px; height: 14px; display: inline-flex; opacity: .65; }
           .cx-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); flex: none; }
           .cx-avatar-lg { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); flex: none; }
 
-          .cx-icons { display: inline-flex; align-items: center; gap: 6px; }
           .cx-icon-btn {
             width: 32px; height: 32px; border-radius: 999px; background: var(--bg-btn); color: var(--muted);
             display: inline-flex; align-items: center; justify-content: center;
