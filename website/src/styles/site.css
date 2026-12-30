@@ -35,11 +35,12 @@
 .mobile-menu nav { margin-top: 16px; }
 .mobile-menu nav a, .mobile-menu .github-link { display: flex; align-items: center; padding-block: 14px; border-top: 1px solid var(--color-border); }
 .mobile-menu .button { width: 100%; margin-top: 12px; }
-.site-footer { color: #fff; background: #161618; padding-block: 48px 32px; }
-.footer-row { justify-content: space-between; gap: 28px; }
+.site-footer { color: #fff; background: #161618; padding-block: 36px 24px; }
+.footer-row { justify-content: space-between; gap: 20px; }
+.site-footer__creator { margin-top: 24px; }
 .footer-row nav { gap: 24px; flex-wrap: wrap; font-size: 14px; color: #d2d3d8; }
 .footer-row small, .footer-small { color: #a7a8b0; }
-.footer-small { margin-top: 32px; padding-top: 18px; border-top: 1px solid #ffffff20; font-size: 13px; justify-content: space-between; gap: 16px; }
+.footer-small { padding-top: 16px; border-top: 1px solid #ffffff20; font-size: 13px; justify-content: space-between; gap: 16px; }
 .footer-legal, .footer-friends { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 20px; }
 .footer-small a { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; white-space: nowrap; }
 .footer-friends a { color: #d2d3d8; font-size: 14px; }
@@ -185,7 +186,7 @@
   .footer-small a { min-height: 40px; }
 }
 @media (max-width: 389px) {
-  .footer-row nav { max-width: 16rem; }
+  .footer-row nav { column-gap: 8px; font-size: 13px; }
   .footer-friends { column-gap: 10px; }
   .footer-friends a { font-size: 13px; }
 }

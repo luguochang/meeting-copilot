@@ -211,18 +211,17 @@
         bodyHtml = `
           <div class="cx-footer">
             <a class="cx-brand" href="${BRAND.homeUrl}" target="_blank" rel="noopener noreferrer" title="访问个人主页">
-              <img class="cx-avatar" src="${avatarUrl}" alt="${BRAND.author}" width="24" height="24" />
+              <img class="cx-avatar" src="${avatarUrl}" alt="" width="24" height="24" />
               <span class="cx-brand-copy">
-                <span class="cx-brand-main">由 <strong>${BRAND.author}</strong> · ${BRAND.brand} 构建</span>
+                <span class="cx-brand-main"><strong>${BRAND.author}</strong> · ${BRAND.brand}</span>
                 <span class="cx-ext">${ICONS.ext}</span>
               </span>
             </a>
             <div class="cx-icons" role="group" aria-label="作者联系方式">
               <button type="button" class="cx-icon-btn cx-wx" data-action="open-modal" title="公众号：${BRAND.brand}（点击扫码）" aria-label="公众号二维码">${ICONS.wechat}</button>
               <button type="button" class="cx-icon-btn" data-action="copy-email" title="复制邮箱：${BRAND.email}" aria-label="复制邮箱">${ICONS.mail}</button>
-              <a class="cx-icon-btn" href="${BRAND.githubUrl}" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">${ICONS.github}</a>
+              <a class="cx-icon-btn" href="${BRAND.githubUrl}" target="_blank" rel="noopener noreferrer" title="作者的 GitHub 主页" aria-label="作者的 GitHub 主页">${ICONS.github}</a>
               <a class="cx-icon-btn" href="${BRAND.csdnUrl}" target="_blank" rel="noopener noreferrer" title="CSDN 博客" aria-label="CSDN 博客">${ICONS.csdn}</a>
-              ${showHome ? `<a class="cx-icon-btn" href="${BRAND.homeUrl}" target="_blank" rel="noopener noreferrer" title="个人主页 home.codexai.club" aria-label="个人主页">${ICONS.home}</a>` : ''}
             </div>
           </div>
         `
@@ -250,7 +249,7 @@
               <button type="button" class="cx-chip-btn cx-grow" data-action="copy-email">
                 <span class="cx-ic">${ICONS.mail}</span><span>${BRAND.email}</span><span class="cx-ic-sm">${ICONS.copy}</span>
               </button>
-              <a class="cx-icon-btn" href="${BRAND.githubUrl}" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub">${ICONS.github}</a>
+              <a class="cx-icon-btn" href="${BRAND.githubUrl}" target="_blank" rel="noopener noreferrer" title="作者的 GitHub 主页" aria-label="作者的 GitHub 主页">${ICONS.github}</a>
               <a class="cx-icon-btn" href="${BRAND.csdnUrl}" target="_blank" rel="noopener noreferrer" title="CSDN" aria-label="CSDN">${ICONS.csdn}</a>
               ${showHome ? `<a class="cx-icon-btn" href="${BRAND.homeUrl}" target="_blank" rel="noopener noreferrer" title="个人主页" aria-label="个人主页">${ICONS.home}</a>` : ''}
             </div>
@@ -274,7 +273,11 @@
 
           .cx-footer {
             display: flex; align-items: center; justify-content: space-between; gap: 12px 18px; flex-wrap: wrap;
-            padding: 12px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px;
+            padding: 18px 0; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px;
+          }
+          @media (max-width: 600px) {
+            .cx-footer { flex-direction: column; }
+            .cx-icons .cx-icon-btn { width: 40px; height: 40px; }
           }
           .cx-brand {
             display: inline-flex; align-items: center; gap: 9px; color: var(--muted); transition: color .18s ease;
