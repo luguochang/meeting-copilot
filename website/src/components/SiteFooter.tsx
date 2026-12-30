@@ -17,8 +17,6 @@ export function SiteFooter() {
             <a href={repository}>GitHub 仓库</a>
             <a href={site.trialUrl}>{site.trialLabel}</a>
           </nav>
-        </div>
-        <div className="site-footer__creator">
           <codexai-creator-bar mode="footer" theme="dark" current="talktrace" />
         </div>
         <div className="footer-small">

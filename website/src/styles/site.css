@@ -37,10 +37,10 @@
 .mobile-menu .button { width: 100%; margin-top: 12px; }
 .site-footer { color: #fff; background: #161618; padding-block: 36px 24px; }
 .footer-row { justify-content: space-between; gap: 20px; }
-.site-footer__creator { margin-top: 24px; }
-.footer-row nav { gap: 24px; flex-wrap: wrap; font-size: 14px; color: #d2d3d8; }
+.footer-row codexai-creator-bar { padding-left: 20px; border-left: 1px solid #ffffff20; }
+.footer-row nav { margin-left: auto; gap: 24px; flex-wrap: wrap; font-size: 14px; color: #d2d3d8; }
 .footer-row small, .footer-small { color: #a7a8b0; }
-.footer-small { padding-top: 16px; border-top: 1px solid #ffffff20; font-size: 13px; justify-content: space-between; gap: 16px; }
+.footer-small { margin-top: 24px; padding-top: 16px; border-top: 1px solid #ffffff20; font-size: 13px; justify-content: space-between; gap: 16px; }
 .footer-legal, .footer-friends { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 20px; }
 .footer-small a { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; white-space: nowrap; }
 .footer-friends a { color: #d2d3d8; font-size: 14px; }
@@ -134,6 +134,8 @@
   .header-row nav { gap: 16px; }
   .brand small { display: none; }
   .story-intro, .footer-row { flex-direction: column; }
+  .footer-row nav { margin-left: 0; }
+  .footer-row codexai-creator-bar { padding-left: 0; border-left: 0; }
   .footer-small { flex-direction: column; }
   .story-panel { gap: 30px; }
   .trio { gap: 12px; }
