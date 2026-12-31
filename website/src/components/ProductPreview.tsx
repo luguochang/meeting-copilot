@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { Expand, ZoomIn, ZoomOut } from 'lucide-react'
 import { Icon } from './Icon'
 import { PreviewTabs } from './PreviewTabs'
@@ -54,19 +54,9 @@ export function ProductPreview() {
   const [zoom, setZoom] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const current = views[index]
-  const section = useRef<HTMLElement>(null)
-  const [near, setNear] = useState(() => !('IntersectionObserver' in window))
-  useEffect(() => {
-    if (near || !section.current) return
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) setNear(true)
-    }, { rootMargin: '300px' })
-    observer.observe(section.current)
-    return () => observer.disconnect()
-  }, [near])
 
   return (
-    <section ref={section} data-reveal className="product-preview section" id="product-preview" aria-labelledby="preview-title">
+    <section data-reveal className="product-preview section" id="product-preview" aria-labelledby="preview-title">
       <div className="container" id="product">
         <div className="section-heading section-heading--center">
           <h2 id="preview-title">从会议现场，到项目资料库</h2>
@@ -85,7 +75,7 @@ export function ProductPreview() {
               <strong>言迹 · {current.label}</strong>
               <Expand size={16} />
             </span>
-            {near && <ProductArtwork key={current.id} mode={current.id} />}
+            <ProductArtwork key={current.id} mode={current.id} />
           </button>
         </div>
         <p className="preview-caption" aria-live="polite">{current.caption}</p>
@@ -102,7 +92,7 @@ export function ProductPreview() {
             </button>
           </div>
           <div key={current.id} className={zoom ? 'preview-image is-zoomed' : 'preview-image'} tabIndex={0}>
-            {near && <ProductArtwork mode={current.id} />}
+            <ProductArtwork mode={current.id} />
           </div>
         </dialog>
       </div>

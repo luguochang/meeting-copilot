@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { InstallBar } from '../components/InstallBar'
+import { guidePath } from '../content/recording'
 import { site } from '../content/site'
 import { useReveal } from '../hooks/useReveal'
 import './DocsPage.css'
@@ -105,6 +106,7 @@ function RecordingAndCopilot() {
           <li><strong>仅电脑声音。</strong>只录浏览器标签页或系统播放的声音，不开启麦克风。停止共享时，收音也会停止。</li>
           <li><strong>麦克风 + 电脑声音。</strong>适合在线讨论。默认 X-ASR 分开转写、保存两路声音。停止共享后，麦克风仍会继续录制。</li>
         </ul>
+        <p>第一次用双轨？跟着<Link to={guidePath}>Windows 双轨录音教程</Link>试录两句话，检查两路声音和中文转写。</p>
         <h3>怎样共享电脑声音？</h3>
         <ol>
           <li>点「共享并检查」。如果声音来自网页，选正在播放的标签页，打开「共享标签页音频」。</li>

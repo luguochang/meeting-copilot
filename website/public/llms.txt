@@ -1,0 +1,16 @@
+# 言迹 Talktrace v1.2.1
+
+> 面向中文会议的本地录音与转写助手。Windows 便携版可同时录麦克风和电脑声音，分轨转写、保存和回放。
+
+本机 CPU 按需加载 X-ASR 960ms INT8（下载约 128 MB）。模型就绪后可离线免费转写中文。双轨只区分两个输入源，不自动识别远端多位说话人的身份。接入并启用自己的远程 AI 后，副驾、问答和纪要等功能才会调用外部模型，相关文字和资料可能发送给服务商并产生费用。
+
+## 官网与文档
+
+- [首页](https://talktrace.codexai.club/)
+- [使用指南](https://talktrace.codexai.club/docs)
+- [更新日志](https://talktrace.codexai.club/changelog)
+- [Windows 同时录麦克风和电脑声音并分轨转成中文](https://talktrace.codexai.club/guides/windows-record-mic-system-audio)
+
+## 下载
+
+- [Windows 10/11 x64 便携版](https://github.com/luguochang/meeting-copilot/releases/download/v1.2.1/talktrace-web-v1.2.1-win-x64.zip)

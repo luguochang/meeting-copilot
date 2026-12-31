@@ -16,6 +16,8 @@ npm run check
 
 ## Nginx 示例
 
+预渲染路由应在 SPA 回退前命中对应的 `index.html`。用不带尾斜杠的规范地址直接访问，确认返回 200 和各自的标题、正文与 canonical。
+
 ```nginx
 server {
     listen 80;
@@ -41,7 +43,7 @@ server {
     }
 
     location / {
-        try_files $uri $uri/ /index.html;
+        try_files $uri $uri/index.html /index.html;
     }
 
     location ~* \.(?:css|js|woff2|webp|png|ico)$ {

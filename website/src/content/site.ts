@@ -32,7 +32,7 @@ export const site = {
     blog: 'https://blog.csdn.net/luguochang',
   },
   friendLinks: [
-    { label: 'CODEX AI 首页', href: 'https://home.codexai.club/' },
+    { label: '不止于模型 · 陆国昌', href: 'https://home.codexai.club/' },
     { label: 'AI 赞助商', href: 'https://codexai.club/' },
     { label: 'AI 会员', href: 'https://wzyp.cn/shop/codexai' },
   ] satisfies SiteLink[],

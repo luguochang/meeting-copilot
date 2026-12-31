@@ -4,6 +4,7 @@ import { ProductArtwork, ProductPreview } from '../components/ProductPreview'
 import { InstallBar } from '../components/InstallBar'
 import { ScenarioExplorer } from '../components/ScenarioExplorer'
 import { useReveal } from '../hooks/useReveal'
+import { guidePath } from '../content/recording'
 import { site } from '../content/site'
 
 const benefits = [
@@ -60,11 +61,11 @@ export function HomePage() {
       <section className="section container benefits" aria-labelledby="benefits-title" data-reveal>
         <h2 id="benefits-title">为什么用言迹</h2>
         <div className="trio">
-          {benefits.map(([Glyph, title, text]) => (
+          {benefits.map(([Glyph, title, text], index) => (
             <article key={title}>
               <Glyph size={29} strokeWidth={1.65} aria-hidden="true" />
               <h3>{title}</h3>
-              <p>{text}</p>
+              <p>{text}{index === 0 && <Link className="text-link" to={guidePath}>Windows 双轨录音教程</Link>}</p>
             </article>
           ))}
         </div>

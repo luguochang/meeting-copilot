@@ -241,3 +241,33 @@
     font-size: 15px;
   }
 }
+
+.recording-guide h1 {
+  max-width: 19em;
+  margin-inline: auto;
+  text-wrap: balance;
+  font-size: clamp(28px, 4vw, 44px);
+  line-height: 1.35;
+}
+
+.recording-guide .button { margin-top: 24px; }
+.recording-guide figure { margin-block: 20px; }
+.recording-guide img { border: 1px solid var(--color-border); border-radius: 12px; }
+.recording-guide figcaption { margin-top: 6px; font-size: 14px; text-align: center; }
+.recording-guide table {
+  width: 100%;
+  margin-bottom: 18px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: clamp(14px, 2vw, 16px);
+  line-height: 1.65;
+}
+.recording-guide :is(th, td) {
+  padding: 12px clamp(6px, 1vw, 14px);
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+.recording-guide th { color: var(--color-text); }
+.recording-guide th:first-child { width: 21%; }
+.recording-guide th:last-child { width: 34%; }
+.recording-guide thead { background: var(--color-surface-subtle); }

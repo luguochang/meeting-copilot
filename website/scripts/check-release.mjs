@@ -8,8 +8,8 @@ assert.equal(lock.version, version)
 assert.equal(lock.packages[''].version, version)
 const latestEntry = read('src/content/changelog.ts').match(/version: '([^']+)'/)
 assert.equal(latestEntry?.[1], version, 'Latest changelog entry must match package.json')
-const metadata = read('index.html').match(/Talktrace v\d+\.\d+\.\d+/g) ?? []
-assert.ok(metadata.length >= 3 && metadata.every(label => label === 'Talktrace v' + version), 'Stale static site metadata')
+const llms = read('public/llms.txt')
+assert.ok(llms.includes('v' + version), 'Stale llms.txt version')
 const manifest = read('public/latest.json')
 assert.equal(manifest, read('public/releases/latest.json'), 'Public release manifests differ')
 
@@ -21,6 +21,7 @@ assert.equal(targets.length, 1)
 const [win] = targets
 assert.equal(win.availability, 'public')
 assert.equal(win.url, `https://github.com/luguochang/meeting-copilot/releases/download/v${version}/talktrace-web-v${version}-win-x64.zip`)
+assert.ok(llms.includes(win.url), 'Stale llms.txt download')
 assert.equal(win.sha256Url, win.url + '.sha256')
 assert.match(win.sha256, /^[0-9a-f]{64}$/)
 assert.ok(Number.isSafeInteger(win.sizeBytes) && win.sizeBytes > 0)

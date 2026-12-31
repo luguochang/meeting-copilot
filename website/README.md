@@ -16,7 +16,7 @@ npm run check
 npm run preview
 ```
 
-生产产物位于 `dist/`。
+Vite 先打包浏览器资源，再用临时服务端入口和 StaticRouter 生成四个页面。只需发布 `dist/`，无需在线运行 Node.js 或浏览器。新增页面时同步更新 `src/App.tsx`、`src/content/metadata.ts`、`public/sitemap.xml` 和 `public/llms.txt`。
 
 ## 公开配置
 
